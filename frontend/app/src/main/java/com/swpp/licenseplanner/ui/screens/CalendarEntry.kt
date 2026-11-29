@@ -61,6 +61,8 @@ internal data class CalendarEntry(
     val preview: Boolean = false,
     /** Overlaps the interval of the calendar move being previewed. */
     val moveOverlap: Boolean = false,
+    /** Located from the conflict list and outlined for a few seconds. */
+    val spotlight: Boolean = false,
 ) {
     val phone: Boolean get() = planOrdinal == null
 
@@ -136,6 +138,17 @@ internal fun CalendarEntryChip(entry: CalendarEntry, date: LocalDate, today: Loc
     Box(modifier
         .drawWithContent {
             drawContent()
+            if (entry.spotlight) {
+                val inset = (-2).dp.toPx()
+                drawRoundRect(Color(0x5573B88D), topLeft = Offset(inset * 2.5f, inset * 2.5f),
+                    size = androidx.compose.ui.geometry.Size(this.size.width - 5 * inset, this.size.height - 5 * inset),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(corner.toPx() + 5.dp.toPx()),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(5.dp.toPx()))
+                drawRoundRect(Color(0xFF2B8A57), topLeft = Offset(inset, inset),
+                    size = androidx.compose.ui.geometry.Size(this.size.width - 2 * inset, this.size.height - 2 * inset),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(corner.toPx() + 2.dp.toPx()),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(3.dp.toPx()))
+            }
             if (entry.preview) {
                 val inset = (-3).dp.toPx()
                 drawRoundRect(if (warningOverlap) CalendarWarning else PreviewOutline,

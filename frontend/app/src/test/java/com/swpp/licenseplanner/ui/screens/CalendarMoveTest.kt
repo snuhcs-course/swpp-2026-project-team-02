@@ -125,6 +125,43 @@ class CalendarMoveTest {
         assertTrue(calendarMoveGuidance(month, CalendarMoveProblem.Past, true, false).startsWith(CalendarMoveProblem.Past.message))
     }
 
+    @Test fun conflictsAreNoticesOrUpcomingOverlapsWithOtherPlansAndPhoneEvents() {
+        val other = SessionPlan(2, request, false, StudyPlanResponse(listOf(
+            ScheduleRow("study-1", "2026/11/27/18/30", "2026/11/27/19/30", "차트"))), "other.csv")
+        val phone = CalendarEntry(null, "phone-1", "팀 회의", LocalDateTime.of(2026, 11, 28, 19, 0), LocalDateTime.of(2026, 11, 28, 20, 0))
+        val past = CalendarEntry(null, "phone-2", "지난 약속", LocalDateTime.of(2026, 11, 20, 9, 0), LocalDateTime.of(2026, 11, 20, 10, 0))
+        val pastStudy = CalendarEntry(3, "study-9", "지난 공부", LocalDateTime.of(2026, 11, 20, 9, 30), LocalDateTime.of(2026, 11, 20, 10, 30))
+        val noticed = CalendarEntry(4, "study-4", "알림", LocalDateTime.of(2026, 12, 1, 9, 0), LocalDateTime.of(2026, 12, 1, 10, 0), conflict = true)
+        val listed = calendarEntries(listOf(plan, other)) + phone + past + pastStudy + noticed
+
+        val conflicts = calendarConflicts(listed, now)
+        assertEquals(setOf(1 to "study-1", 2 to "study-1", 1 to "study-2", 4 to "study-4"),
+            conflicts.map { it.entry.planOrdinal to it.entry.id }.toSet())
+        assertEquals(listOf("팀 회의 · 오후 7:00–오후 8:00"),
+            conflicts.single { it.entry.id == "study-2" }.overlaps.map(::calendarConflictLine))
+        assertTrue(conflicts.single { it.entry.id == "study-4" }.overlaps.isEmpty())
+        assertTrue(withConflictMarks(listed, conflicts).single { it.planOrdinal == 1 && it.id == "study-2" }.conflict)
+    }
+
+    @Test fun aMoveFromASessionNoticeStaysOpenUntilCancelled() {
+        val state = monthState()
+        state.open(CalendarMoveDraft(study1, study1.start, timed = false, origin = CalendarMoveOrigin.Detail))
+        val opened = state.draft!!
+        assertEquals("함수 · 이동할 날짜를 선택해주세요", calendarMoveSummary(opened, null, false))
+        // Dropping outside the dates keeps the preview at the original time.
+        state.begin(study1, pointer, Offset(250f, 150f), timed = false)
+        state.moveTo(Offset(250f, 500f))
+        state.release()
+        assertEquals(study1.start, state.draft!!.start)
+        state.pickDate(LocalDate.of(2026, 12, 1))
+        assertEquals(LocalDateTime.of(2026, 12, 1, 18, 0), state.draft!!.start)
+        state.adjustTime()
+        assertTrue(state.draft!!.timed)
+
+        val auto = CalendarMoveDraft(study1, LocalDateTime.of(2026, 12, 1, 20, 0), timed = true, origin = CalendarMoveOrigin.Detail, auto = true)
+        assertEquals("함수 · 자동 수정 제안", calendarMoveSummary(auto, null, false))
+    }
+
     // --- Following a confirmed move ---
 
     private val chosen = LocalDateTime.of(2026, 11, 30, 18, 0)

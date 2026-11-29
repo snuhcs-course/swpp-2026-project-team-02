@@ -123,18 +123,26 @@ internal fun HomeScreen(
     onMoveRecheck: () -> Unit = {},
     onMoveRetry: () -> Unit = {},
     onMoveCancel: () -> Unit = {},
+    /** Returns to a session's detail after a move opened from its conflict notice ends. */
+    onReturnToSession: (ordinal: Int, scheduleId: String) -> Unit = { _, _ -> },
 ) {
     val today = currentDate()
     val selectedDate = calendar.selectedDate
     val hidden = calendar.hiddenPlans
     val activePlans = remember(plans, hidden) { plans.filter { it.ordinal !in hidden } }
     val phone = (phoneDisplay as? CalendarDisplay.Ready)?.events.orEmpty()
-    val entries = remember(activePlans, notices, phone) { calendarEntries(activePlans, notices, phone) }
+    val listed = remember(activePlans, notices, phone) { calendarEntries(activePlans, notices, phone) }
+    val conflicts = remember(listed) { calendarConflicts(listed, currentMinute()).sortedBy { it.entry.start } }
+    val spotlight = calendar.spotlight
+    val entries = remember(listed, conflicts, spotlight) {
+        withConflictMarks(listed, conflicts).map { if (spotlight == it.planOrdinal to it.id) it.copy(spotlight = true) else it }
+    }
     val exams = remember(activePlans) {
         activePlans.mapNotNull { WireDateTime.parseOrNull(it.original.examDate)?.toLocalDate() }.toSet()
     }
     var createMenuOpen by remember { mutableStateOf(false) }
     val move = rememberCalendarMoveState()
+    val density = LocalDensity.current
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val plansByOrdinal = remember(plans) { plans.associateBy { it.ordinal } }
@@ -156,19 +164,47 @@ internal fun HomeScreen(
             calendarMoveProblem(current.copy(start = monthMoveStart(current.entry, date)), owner, LocalDate.MIN.atStartOfDay()) in
             setOf(CalendarMoveProblem.BeforePreparation, CalendarMoveProblem.AfterExam))
     }
+    fun finishMove(moved: CalendarMoveDraft?) {
+        move.cancel()
+        val ordinal = moved?.entry?.planOrdinal
+        if (moved?.origin == CalendarMoveOrigin.Detail && ordinal != null) onReturnToSession(ordinal, moved.entry.id)
+    }
     fun closeMove() {
         if (move.submission != null) onMoveCancel()
-        move.cancel()
+        finishMove(move.draft)
+    }
+    // 직접 수정하기 and 자동 수정하기 on a session's conflict notice open the move here.
+    LaunchedEffect(calendar.pendingMove, listed) {
+        val request = calendar.pendingMove ?: return@LaunchedEffect
+        calendar.pendingMove = null
+        val entry = listed.firstOrNull { it.planOrdinal == request.ordinal && it.id == request.scheduleId } ?: return@LaunchedEffect
+        if (!canStartCalendarMove(entry, plansByOrdinal[request.ordinal], currentMinute())) return@LaunchedEffect
+        val start = request.start ?: entry.start
+        calendar.show(CalendarView.Month, start.toLocalDate())
+        move.open(CalendarMoveDraft(entry, start, timed = start.toLocalTime() != entry.start.toLocalTime(),
+            origin = CalendarMoveOrigin.Detail, auto = request.start != null))
+    }
+    // A session located from the conflict list is scrolled into view and outlined for 4 seconds.
+    LaunchedEffect(spotlight) {
+        val key = spotlight ?: return@LaunchedEffect
+        val entry = listed.firstOrNull { it.planOrdinal == key.first && it.id == key.second }
+        if (entry != null) {
+            withFrameNanos { }
+            val minute = entry.start.hour * 60 + entry.start.minute
+            calendar.weekScroll.animateScrollTo(with(density) { (minute - 90).coerceAtLeast(0).dp.toPx() }.toInt())
+        }
+        delay(4000)
+        if (calendar.spotlight == key) calendar.spotlight = null
     }
     LaunchedEffect(progress) {
         when (move.follow(progress)) {
             CalendarMoveFollow.Moved -> {
                 val moved = move.draft
-                move.cancel()
-                if (moved != null) snackbar.showSnackbar("일정을 옮겼어요 · ${calendarMoveHeading(moved.start.toLocalDate())} " +
-                    calendarMoveTimes(moved.start, moved.end))
+                finishMove(moved)
+                if (moved != null && moved.origin == CalendarMoveOrigin.Calendar) snackbar.showSnackbar(
+                    "일정을 옮겼어요 · ${calendarMoveHeading(moved.start.toLocalDate())} " + calendarMoveTimes(moved.start, moved.end))
             }
-            CalendarMoveFollow.Close -> move.cancel()
+            CalendarMoveFollow.Close -> finishMove(move.draft)
             CalendarMoveFollow.Reopen -> move.reopen()
             CalendarMoveFollow.Stay -> Unit
         }
@@ -189,7 +225,6 @@ internal fun HomeScreen(
         CalendarView.Day -> calendar.dayScroll
         else -> null
     }
-    val density = LocalDensity.current
     move.edgeWidth = with(density) { 28.dp.toPx() }
     LaunchedEffect(move.dragging, timedScroll) {
         val scroll = timedScroll ?: return@LaunchedEffect
@@ -210,9 +245,12 @@ internal fun HomeScreen(
         }
     }
     BackHandler(enabled = move.active && progress != CalendarMoveProgress.Sending) { closeMove() }
+    if (calendar.conflictListOpen) CalendarConflictList(conflicts, onLocate = calendar::locate,
+        onClose = { calendar.conflictListOpen = false })
     CalendarPlanDrawer(plans, savedPlans.size, hidden, storage, calendar.view, currentDate, phoneDisplay.drawerNote(),
         { calendar.show(it, selectedDate) },
-        onOpenPlan, onCreate, onAdjust, onToggle = calendar::setPlanVisible) { openList ->
+        onOpenPlan, onCreate, onAdjust, onToggle = calendar::setPlanVisible, conflictCount = conflicts.size,
+        onConflicts = { calendar.conflictListOpen = true }) { openList ->
     Scaffold(
         modifier = Modifier.testTag("calendar-home"),
         containerColor = Color.White,
@@ -227,7 +265,7 @@ internal fun HomeScreen(
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 // The prototype marks the menu while a shown session has a calendar conflict.
-                CalendarIconButton(CalendarIcon.Menu, "계획 목록", dot = entries.any { it.conflict }, onClick = openList)
+                CalendarIconButton(CalendarIcon.Menu, "계획 목록", dot = conflicts.isNotEmpty(), onClick = openList)
                 val title = periodTitle(calendar.view, calendar.anchor)
                 Text(toolbarTitle(calendar.view, calendar.anchor),
                     Modifier.testTag("calendar-period-title").semantics { contentDescription = title }
@@ -255,6 +293,15 @@ internal fun HomeScreen(
                     problem = problem,
                     progress = progress,
                     timeline = calendar.view == CalendarView.Week || calendar.view == CalendarView.Day,
+                    onAdjustTime = {
+                        move.adjustTime()
+                        calendar.show(CalendarView.Day, draft.start.toLocalDate())
+                        scope.launch {
+                            withFrameNanos { }
+                            val minute = draft.start.hour * 60 + draft.start.minute
+                            calendar.dayScroll.animateScrollTo(with(density) { (minute - 90).coerceAtLeast(0).dp.toPx() }.toInt())
+                        }
+                    },
                     onConfirm = {
                         val ordinal = draft.entry.planOrdinal
                         if (ordinal != null && onMoveSubmit?.invoke(ordinal, draft.entry.id, draft.start) == true) {
@@ -332,6 +379,10 @@ internal fun HomeScreen(
                 }
             }
             if (move.dragging) CalendarEdgeZones(move.edge, Modifier.matchParentSize())
+            if (calendar.conflictReturn && !move.active) ConflictReturnNotice(
+                Modifier.align(Alignment.BottomCenter).padding(horizontal = 20.dp, vertical = 16.dp),
+                onReturn = { calendar.conflictReturn = false; calendar.conflictListOpen = true },
+                onDismiss = { calendar.conflictReturn = false })
             }
             // Evaluator builds only; ordinary builds pass no handler and show no entry.
             onEvaluator?.let { open ->

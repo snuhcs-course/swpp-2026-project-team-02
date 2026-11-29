@@ -26,11 +26,24 @@ private const val MINUTES_PER_DAY = 24 * 60
  * proposal came from the week or day timetable, so its time may differ from the original.
  * Nothing is sent until the learner confirms it.
  */
-internal data class CalendarMoveDraft(val entry: CalendarEntry, val start: LocalDateTime, val timed: Boolean) {
+internal data class CalendarMoveDraft(
+    val entry: CalendarEntry,
+    val start: LocalDateTime,
+    val timed: Boolean,
+    /** Where the move was started; a move from a session's conflict notice returns there. */
+    val origin: CalendarMoveOrigin = CalendarMoveOrigin.Calendar,
+    /** The start was suggested by 자동 수정하기 rather than chosen by the learner. */
+    val auto: Boolean = false,
+) {
     val duration: Duration get() = Duration.between(entry.start, entry.end)
     val end: LocalDateTime get() = start.plus(duration)
     val unchanged: Boolean get() = start == entry.start
 }
+
+internal enum class CalendarMoveOrigin { Calendar, Detail }
+
+/** A move the calendar should open, e.g. from a session's 직접 수정하기 or 자동 수정하기. */
+internal data class CalendarMoveRequest(val ordinal: Int, val scheduleId: String, val start: LocalDateTime? = null)
 
 /** Why a proposed destination cannot be confirmed; the server refuses the same destinations. */
 internal enum class CalendarMoveProblem(val message: String) {
@@ -127,7 +140,9 @@ internal fun calendarMoveDate(date: LocalDate): String =
 internal fun calendarMoveSummary(draft: CalendarMoveDraft, problem: CalendarMoveProblem?, dragging: Boolean): String {
     val title = draft.entry.title
     return when {
+        draft.origin == CalendarMoveOrigin.Detail && draft.unchanged && !dragging -> "$title · 이동할 날짜를 선택해주세요"
         problem != null -> "$title · 옮길 수 없는 시간 미리보기"
+        draft.auto && !dragging -> "$title · 자동 수정 제안"
         draft.timed -> "$title · " + if (dragging) calendarMoveTimes(draft.start, draft.end) else "변경 내용을 확인해주세요"
         draft.start.toLocalDate() == draft.entry.start.toLocalDate() -> "$title · 원래 날짜에 유지 예정"
         else -> "$title · ${draft.entry.start.monthValue}월 ${draft.entry.start.dayOfMonth}일에서 이동 예정"
@@ -136,6 +151,8 @@ internal fun calendarMoveSummary(draft: CalendarMoveDraft, problem: CalendarMove
 
 /** The guidance above the buttons, following calendar-prototype's wording. */
 internal fun calendarMoveGuidance(draft: CalendarMoveDraft, problem: CalendarMoveProblem?, overlap: Boolean, dragging: Boolean): String = when {
+    draft.origin == CalendarMoveOrigin.Detail && draft.unchanged && !dragging ->
+        "날짜를 누르거나 깜빡이는 일정을 드래그해주세요. 확인 전에는 일정이 바뀌지 않아요."
     problem != null -> "${problem.message} 다른 날짜나 시간으로 다시 옮겨주세요."
     overlap -> "같은 시간에 다른 일정이 있어요. " + when {
         dragging -> "손을 놓으면 이동 여부를 선택할 수 있어요."
@@ -201,3 +218,33 @@ internal fun calendarMoveProgress(
         else -> CalendarMoveProgress.Closed
     }
 }
+
+/** A study session that overlaps other entries, with what it overlaps. */
+internal data class CalendarConflict(val entry: CalendarEntry, val overlaps: List<CalendarEntry>)
+
+/**
+ * The shown study sessions that conflict, as in the prototype: a session with a current calendar
+ * conflict notice, or an upcoming session overlapping an entry of another plan or a phone event
+ * shown on the calendar. Within one plan the server never lets study sessions overlap.
+ */
+internal fun calendarConflicts(entries: List<CalendarEntry>, now: LocalDateTime): List<CalendarConflict> =
+    entries.filter { !it.phone && !it.allDay }.mapNotNull { entry ->
+        val overlaps = entries.filter { other ->
+            !other.allDay && other.planOrdinal != entry.planOrdinal && other.start < entry.end && other.end > entry.start
+        }
+        when {
+            entry.conflict -> CalendarConflict(entry, overlaps)
+            entry.end > now && overlaps.isNotEmpty() -> CalendarConflict(entry, overlaps)
+            else -> null
+        }
+    }
+
+/** [entries] with every conflicting session marked, so the calendar shows its warning. */
+internal fun withConflictMarks(entries: List<CalendarEntry>, conflicts: List<CalendarConflict>): List<CalendarEntry> {
+    val keys = conflicts.map { it.entry.planOrdinal to it.entry.id }.toSet()
+    return entries.map { if (!it.conflict && (it.planOrdinal to it.id) in keys) it.copy(conflict = true) else it }
+}
+
+/** `팀 회의 · 오후 6:30–오후 7:30`, one overlapped entry in the prototype's conflict text. */
+internal fun calendarConflictLine(entry: CalendarEntry): String =
+    if (entry.allDay) "${entry.title} · 종일" else "${entry.title} · ${calendarTimeLabel(entry.start)}–${calendarTimeLabel(entry.end)}"

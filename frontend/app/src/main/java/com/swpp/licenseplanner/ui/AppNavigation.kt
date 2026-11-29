@@ -27,6 +27,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
@@ -68,6 +69,12 @@ import com.swpp.licenseplanner.ui.components.CreationExitDialog
 import com.swpp.licenseplanner.ui.screens.AvailabilityActions
 import com.swpp.licenseplanner.ui.screens.CheckInRows
 import com.swpp.licenseplanner.ui.screens.CalendarEntry
+import com.swpp.licenseplanner.ui.screens.CalendarDisplay
+import com.swpp.licenseplanner.ui.screens.CalendarMoveRequest
+import com.swpp.licenseplanner.ui.screens.ConflictFixUi
+import com.swpp.licenseplanner.ui.screens.calendarConflicts
+import com.swpp.licenseplanner.ui.screens.calendarEntries
+import com.swpp.licenseplanner.ui.screens.canStartCalendarMove
 import com.swpp.licenseplanner.ui.screens.CalendarFollowUpReturn
 import com.swpp.licenseplanner.ui.screens.CalendarSearchScreen
 import com.swpp.licenseplanner.ui.screens.calendarAnimationsEnabled
@@ -95,6 +102,7 @@ import com.swpp.licenseplanner.ui.screens.StudyCheckInScreen
 import com.swpp.licenseplanner.ui.screens.SessionDetailScreen
 
 /** One route per step, plus home, plan list, one plan view per plan ordinal, and adjustment. */
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 
 private object Routes {
@@ -546,6 +554,7 @@ fun AppNavigation(
                 onMoveRecheck = { viewModel.submitManualMove() },
                 onMoveRetry = viewModel::retryAdjustment,
                 onMoveCancel = viewModel::cancelManualMove,
+                onReturnToSession = { ordinal, id -> nav.go("session/$ordinal/${Uri.encode(id)}") },
             )
             val reportPrompt = evaluator?.reportPrompt?.collectAsStateWithLifecycle()?.value == true
             if (evaluator != null && evaluatorOpen && evaluatorPanel != null) {
@@ -631,7 +640,49 @@ fun AppNavigation(
                     sessions.firstOrNull { it.scheduleId == placed.replacementId &&
                         savedPlan?.isStudy(placed.replacementId) == true }
                 }
+                // The same conflicts as the calendar: notices, other shown plans and shown phone events.
+                val display by viewModel.calendarDisplay.display.collectAsStateWithLifecycle()
+                val hidden = viewModel.calendarHome.hiddenPlans
+                val shown = remember(plans, hidden) { plans.filter { it.ordinal !in hidden } }
+                val phone = (display as? CalendarDisplay.Ready)?.events.orEmpty()
+                val listed = remember(shown, notices, phone) { calendarEntries(shown, notices, phone) }
+                val conflict = remember(listed, ordinal, scheduleId) {
+                    calendarConflicts(listed, viewModel.currentLocalDateTime())
+                        .firstOrNull { it.entry.planOrdinal == ordinal && it.entry.id == scheduleId }
+                }
+                var fixSearching by remember(ordinal, scheduleId) { mutableStateOf(false) }
+                var fixMessage by remember(ordinal, scheduleId) { mutableStateOf<String?>(null) }
+                val fixScope = rememberCoroutineScope()
+                fun openOnCalendar(start: java.time.LocalDateTime?) {
+                    viewModel.calendarHome.pendingMove = CalendarMoveRequest(ordinal, scheduleId, start)
+                    nav.popBackStack(Routes.HOME, inclusive = false)
+                }
+                val fix = ConflictFixUi(
+                    canMove = conflict != null && canStartCalendarMove(conflict.entry, plan, viewModel.currentLocalDateTime()) &&
+                        storage == PlanStorage.Ready,
+                    searching = fixSearching,
+                    message = fixMessage,
+                    onManual = { if (nav.canGoBack(entry)) openOnCalendar(null) },
+                    onAuto = {
+                        fixSearching = true
+                        fixMessage = null
+                        fixScope.launch {
+                            val result = viewModel.calendarAutoFix(ordinal, scheduleId)
+                            fixSearching = false
+                            when (result) {
+                                is CalendarAutoFix.Suggested -> if (nav.canGoBack(entry)) openOnCalendar(result.start)
+                                CalendarAutoFix.NoTime -> fixMessage = "시험일 전까지 옮길 빈 시간을 찾지 못했어요. 직접 수정해 주세요."
+                                CalendarAutoFix.Unavailable -> fixMessage = "지금은 이 학습 일정을 옮길 수 없어요."
+                            }
+                        }
+                    },
+                    // Only a calendar conflict notice can be kept; overlaps with other plans are moved.
+                    onKeep = conflict?.takeIf { notices[ordinal]?.conflicts?.matches?.any { match -> match.target.scheduleId == scheduleId } == true }
+                        ?.let { { viewModel.keepCurrentConflict(ordinal, scheduleId); Unit } },
+                )
                 SessionDetailScreen(
+                    conflict = conflict,
+                    conflictFix = fix,
                     ordinal = ordinal,
                     session = sessions.firstOrNull { it.scheduleId == scheduleId && !it.isExternal } ?: receipt?.source,
                     report = report,

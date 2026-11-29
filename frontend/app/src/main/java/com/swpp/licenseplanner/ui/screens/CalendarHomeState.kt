@@ -30,6 +30,21 @@ internal class CalendarHomeState(today: LocalDate, private val visibility: Calen
     val searchScroll = LazyListState()
     var searchQuery by mutableStateOf("")
     var followUpReturn by mutableStateOf<CalendarFollowUpReturn?>(null)
+    /** A move to open on the calendar, requested from a session's conflict notice. */
+    var pendingMove by mutableStateOf<CalendarMoveRequest?>(null)
+    /** The session located from the conflict list; it is outlined for a few seconds. */
+    var spotlight by mutableStateOf<Pair<Int?, String>?>(null)
+    var conflictListOpen by mutableStateOf(false)
+    /** Shows the button back to the conflict list after locating a session from it. */
+    var conflictReturn by mutableStateOf(false)
+
+    /** Shows [entry] from the conflict list: its week, scrolled to its time, outlined. */
+    fun locate(entry: CalendarEntry) {
+        conflictListOpen = false
+        show(CalendarView.Week, entry.start.toLocalDate())
+        spotlight = entry.planOrdinal to entry.id
+        conflictReturn = true
+    }
 
     fun show(view: CalendarView, date: LocalDate) {
         this.view = view

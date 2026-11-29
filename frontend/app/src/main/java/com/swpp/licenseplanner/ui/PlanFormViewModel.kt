@@ -34,6 +34,7 @@ import com.swpp.licenseplanner.data.AdjustmentInput
 import com.swpp.licenseplanner.data.AdjustmentOutcome
 import com.swpp.licenseplanner.data.AdjustmentRepository
 import com.swpp.licenseplanner.data.ApiError
+import com.swpp.licenseplanner.data.CalendarOccurrence
 import com.swpp.licenseplanner.data.AvailabilityWire
 import com.swpp.licenseplanner.data.AndroidCalendarExportRepository
 import com.swpp.licenseplanner.data.AndroidCalendarReadRepository
@@ -265,6 +266,15 @@ data class AdjustmentSelection(
  * for this exact destination; choosing another time clears it.
  */
 data class ManualDraft(val newStart: LocalDateTime? = null, val confirmOutsideAvailability: Boolean = false)
+
+/** The result of looking for a 자동 수정하기 time; see [PlanFormViewModel.calendarAutoFix]. */
+sealed interface CalendarAutoFix {
+    data class Suggested(val start: LocalDateTime, val outsideWindows: Boolean) : CalendarAutoFix
+    /** No free time fits before the exam. */
+    data object NoTime : CalendarAutoFix
+    /** The plan cannot be adjusted as it stands. */
+    data object Unavailable : CalendarAutoFix
+}
 
 /** Why the report being edited cannot be saved as entered. */
 enum class CheckInInputError {
@@ -1868,6 +1878,31 @@ class PlanFormViewModel(
         if (submitManualMove()) return true
         cancelManualMove()
         return false
+    }
+
+    /**
+     * The earliest free start for 자동 수정하기 on the calendar: inside the plan's study windows when
+     * possible, before the exam, avoiding the plan's other rows, the other shown plans' sessions and,
+     * when calendar access is already granted, phone events. Nothing is sent or saved; the learner
+     * previews the time and applies it through [moveFromCalendar], where the server checks it again.
+     */
+    suspend fun calendarAutoFix(ordinal: Int, scheduleId: String): CalendarAutoFix {
+        val plan = plan(ordinal)?.takeIf { it.canAdjust && it.isStudy(scheduleId) } ?: return CalendarAutoFix.Unavailable
+        val original = plan.original
+        val availability = AvailabilityWire.context(original) ?: return CalendarAutoFix.Unavailable
+        val exam = WireDateTime.parseOrNull(original.examDate) ?: return CalendarAutoFix.Unavailable
+        val preparation = WireDateTime.parseOrNull(original.preparationStart) ?: return CalendarAutoFix.Unavailable
+        val now = currentMinute()
+        // Never prompts: without access the phone calendar is simply not considered.
+        val phone = (readCalendar(CalendarReadWindow(now.toLocalDate(), exam.toLocalDate().plusDays(1))) as? CalendarReadOutcome.Loaded)
+            ?.snapshot?.occurrences.orEmpty()
+        val otherPlans = _plans.value.filter { it.ordinal != ordinal && it.ordinal !in calendarHome.hiddenPlans }
+            .flatMap { other -> PlanGrouping.sessions(other.current.schedules) }
+            .mapIndexed { index, session -> CalendarOccurrence("plan-session-$index", null, session.start, session.end, false) }
+        val suggestions = FreeTime.suggest(availability, plan.current.schedules, scheduleId, phone + otherPlans,
+            preparation, exam, now, limit = 7)
+        val pick = suggestions.firstOrNull { !it.outsideWindows } ?: suggestions.firstOrNull() ?: return CalendarAutoFix.NoTime
+        return CalendarAutoFix.Suggested(pick.start, pick.outsideWindows)
     }
 
     /** Opens a chosen-time move for the selected study row. Nothing is sent until [submitManualMove]. */

@@ -116,7 +116,8 @@ internal class CalendarMoveState {
             minute - minutesFrom(column.key, entry.start)
         } else 0f
         val previous = draft?.takeIf { it.entry.id == entry.id && it.entry.planOrdinal == entry.planOrdinal }
-        draft = CalendarMoveDraft(previous?.entry ?: entry, previous?.start ?: entry.start, timed || previous?.timed == true)
+        // Dragging makes the time the learner's own choice, also after 자동 수정하기.
+        draft = previous?.copy(timed = timed || previous.timed, auto = false) ?: CalendarMoveDraft(entry, entry.start, timed)
         dragging = true
         retarget()
     }
@@ -126,13 +127,33 @@ internal class CalendarMoveState {
         retarget()
     }
 
-    /** Ends the drag. A drop outside any date, or back where it started, closes the preview. */
+    /**
+     * Ends the drag. A drop outside any date, or back where it started, closes a preview started on
+     * the calendar; one opened from a session's notice stays open at its original time.
+     */
     fun release() {
         dragging = false
         pointerId = null
         edge = 0
         val current = draft ?: return
-        if (!overDate || current.unchanged) cancel()
+        if (!overDate || current.unchanged) {
+            if (current.origin == CalendarMoveOrigin.Detail) draft = current.copy(start = current.entry.start) else cancel()
+        }
+    }
+
+    /** Opens a preview without a drag, e.g. for 직접 수정하기 or a 자동 수정하기 suggestion. */
+    fun open(value: CalendarMoveDraft) {
+        if (dragging) return
+        draft = value
+        submission = null
+        submissionSeen = false
+        sheetExpanded = true
+    }
+
+    /** Lets the timetable adjust the time of a month-view proposal on its date. */
+    fun adjustTime() {
+        val current = draft?.takeIf { !dragging && submission == null } ?: return
+        draft = current.copy(timed = true)
     }
 
     /** Proposes [date] for a month-view preview that is open but not being dragged. */

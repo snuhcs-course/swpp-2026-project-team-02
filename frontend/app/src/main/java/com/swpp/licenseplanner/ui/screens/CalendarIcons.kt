@@ -16,7 +16,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /** Line icons of calendar-prototype, drawn on its 24-unit grid with a 1.8 stroke. */
-internal enum class CalendarIcon { Menu, Prev, Next, Search, Help }
+internal enum class CalendarIcon { Menu, Prev, Next, Search, Help, Alert, Back }
 
 @Composable
 internal fun CalendarIconGlyph(icon: CalendarIcon, color: Color = Color(0xFF202124), size: Dp = 23.dp, modifier: Modifier = Modifier) {
@@ -38,6 +38,12 @@ internal fun CalendarIconGlyph(icon: CalendarIcon, color: Color = Color(0xFF2021
                 line(4f to 18f, 20f to 18f)
             }
             CalendarIcon.Prev -> line(14f to 7f, 9f to 12f, 14f to 17f)
+            CalendarIcon.Back -> line(15f to 5f, 8f to 12f, 15f to 19f)
+            CalendarIcon.Alert -> {
+                drawCircle(color, 9f * unit, p(12f, 12f), style = stroke)
+                line(12f to 7f, 12f to 13f)
+                drawCircle(color, 0.9f * unit, p(12f, 17f))
+            }
             CalendarIcon.Next -> line(10f to 7f, 15f to 12f, 10f to 17f)
             CalendarIcon.Search -> {
                 drawCircle(color, 6.5f * unit, p(10.5f, 10.5f), style = stroke)

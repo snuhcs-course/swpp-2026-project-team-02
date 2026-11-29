@@ -62,6 +62,8 @@ internal object CalendarMoveText {
     const val EYEBROW = "이동 미리보기"
     const val CANCEL = "취소"
     const val CONFIRM = "확인"
+    const val APPLY = "적용하기"
+    const val ADJUST_TIME = "일 보기에서 시간 수정"
     const val SENDING = "옮기는 중…"
     const val CONFIRM_OUTSIDE = "옮기기"
     const val RECHECK = "다시 확인"
@@ -87,6 +89,7 @@ internal fun CalendarMoveSheet(
     problem: CalendarMoveProblem?,
     progress: CalendarMoveProgress?,
     timeline: Boolean,
+    onAdjustTime: () -> Unit = {},
     onConfirm: () -> Unit,
     onCancel: () -> Unit,
     onConfirmOutside: () -> Unit,
@@ -149,6 +152,12 @@ internal fun CalendarMoveSheet(
             Column(Modifier.fillMaxWidth().padding(start = if (compact) 18.dp else 22.dp, end = if (compact) 18.dp else 22.dp,
                 top = if (compact) 6.dp else 8.dp, bottom = if (compact) 14.dp else 16.dp)) {
                 MoveStatus(draft, problem, overlaps.isNotEmpty(), dragging, progress, compact)
+                // A date move that overlaps another entry can have its time adjusted in day view first.
+                if (!timeline && !dragging && !draft.timed && progress == null && problem == null && overlaps.isNotEmpty()) {
+                    Text(CalendarMoveText.ADJUST_TIME, Modifier.padding(bottom = 8.dp).clip(RoundedCornerShape(8.dp))
+                        .clickable(role = Role.Button, onClick = onAdjustTime).padding(vertical = 4.dp),
+                        fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = SheetGreen)
+                }
                 // As in calendar-prototype, cancel and confirm appear once the session is dropped.
                 if (!dragging) MoveActions(draft, problem, progress, compact, onConfirm, onCancel, onConfirmOutside,
                     onRecheck, onRetry, onChooseAgain)
@@ -308,7 +317,7 @@ private fun MoveActions(
             }
             else -> {
                 secondary(CalendarMoveText.CANCEL, onCancel)
-                primary(CalendarMoveText.CONFIRM, problem == null && !draft.unchanged, onConfirm)
+                primary(if (draft.auto) CalendarMoveText.APPLY else CalendarMoveText.CONFIRM, problem == null && !draft.unchanged, onConfirm)
             }
         }
     }
