@@ -100,6 +100,7 @@ data class StudyPlanResponse(
     @SerialName("agent_summary") val agentSummary: String? = null,
     @SerialName("schedule_csv_file") val scheduleCsvFile: String? = null,
     @SerialName("availability_snapshot") val availabilitySnapshot: AvailabilitySnapshot? = null,
+    @SerialName("time_adjustment") val reassessmentTimeAdjustment: ReassessmentTimeAdjustment? = null,
 )
 
 /**
@@ -231,4 +232,15 @@ data class ReassessmentResponse(
     @SerialName("availability_snapshot") val availabilitySnapshot: AvailabilitySnapshot,
     @SerialName("agent_summary") val agentSummary: String? = null,
     @SerialName("preview_token") val previewToken: String? = null,
+    @SerialName("time_adjustment") val timeAdjustment: ReassessmentTimeAdjustment? = null,
+)
+
+@Serializable
+data class ReassessmentTimeAdjustment(
+    val mode: String,
+    @SerialName("score_group") val scoreGroup: String,
+    @SerialName("before_minutes") val beforeMinutes: Int,
+    @SerialName("after_minutes") val afterMinutes: Int,
+    @SerialName("threshold_percent") val thresholdPercent: Double,
+    val reason: String,
 )

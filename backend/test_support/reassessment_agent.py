@@ -3,7 +3,7 @@ from datetime import datetime
 
 from schedule_adjuster.csv_io import parse_schedule_rows
 from schedule_adjuster.reassessment import resplit_study
-from schedule_adjuster.reassessment_agent import duration, validate_proposal
+from schedule_adjuster.reassessment_agent import duration, validate_proposal, materialize_budgets, reduction_context
 
 
 class ScriptedReassessmentAgent:
@@ -11,6 +11,17 @@ class ScriptedReassessmentAgent:
 
     def run(self, context):
         self.contexts.append(context)
+        if context.get("score_group") == "all_high":
+            active = reduction_context(context)
+            budgets = {t["topic"]: max(15, t["revisable_minutes"]//2) if t["review_only_reasons"] else t["revisable_minutes"]
+                       for t in context["topics"]}
+            proposal = {"topic_minutes": budgets, "rationale": "오프라인 고득점 계약 테스트: 남는 시간을 채우지 않는 고정 제안"}
+            reviews = [{"topic": t["topic"], "minutes": budgets[t["topic"]], "reason": "오프라인 복습량"}
+                       for t in context["topics"] if t["review_only_reasons"]]
+            if reviews:
+                proposal["review_sessions"] = reviews
+            allocation = materialize_budgets(active, proposal)
+            return validate_proposal(active, allocation), proposal["rationale"], [{"tool": "propose_topic_budgets", "arguments": proposal}]
         source = parse_schedule_rows(context["schedules"])
         results = [(t["topic"], points, correct) for t in context["topics"]
                    for points, correct in ((t["new_score_percent"], True), (100-t["new_score_percent"], False))]

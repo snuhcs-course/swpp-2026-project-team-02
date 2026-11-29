@@ -22,7 +22,7 @@ from schedule_adjuster.models import AdjustmentRequest, ScheduleEntry
 from schedule_adjuster.availability import load_personal_availability as load_adjuster_availability
 from schedule_adjuster.remaining_study import RemainingSession, place_remaining_sessions, validate_remaining_destinations
 from schedule_adjuster.reassessment import ReassessmentPreviewExpired
-from schedule_adjuster.reassessment_agent import ReassessmentAgent, build_context
+from schedule_adjuster.reassessment_agent import ReassessmentAgent, build_context, time_adjustment
 from schedule_adjuster import reassessment_preview
 from schedule_adjuster.schedule_logic import move_study_entry, place_study_entry_manually, remove_external_entry
 from study_availability import (
@@ -467,13 +467,18 @@ def _adjust_reassessment(payload: dict[str, Any], store: StudyPlanStore) -> dict
         # Show only facts we can establish from the input/output. The model's
         # free-form explanation remains in the proposal trace, not product copy.
         actual = sum(topic["actual_study_minutes"] or 0 for topic in agent_context["topics"])
-        summary = (f"학습 기록 {len(agent_context['study_reports'])}건(실제 학습 {actual}분)과 새 진단 결과를 "
-                   f"에이전트에 전달해 남은 {agent_context['total_remaining_minutes']}분의 배분을 제안받았어요. "
-                   "기존 시간대와 총학습 시간은 유지돼요.")
+        adjustment = time_adjustment(agent_context, revised)
+        time_note = (f"모든 토픽이 {'고득점' if adjustment['score_group'] == 'all_high' else '저득점'}인 경우의 총시간 보존 예외로 "
+                     f"남은 공부를 {adjustment['before_minutes']}분에서 {adjustment['after_minutes']}분으로 줄였어요. "
+                     "기존 배정 시간대 밖에 새 공부를 추가하지 않았어요.") if adjustment else "기존 시간대와 총학습 시간은 유지돼요."
+        summary = (f"학습 기록 {len(agent_context['study_reports'])}건(보고된 실제 학습 {actual}분)과 새 진단 결과를 "
+                   f"에이전트에 전달해 남은 {agent_context['total_remaining_minutes']}분의 배분을 제안받았어요. " + time_note)
+    adjustment = time_adjustment(agent_context, revised)
     return {"schedules": _csv_rows(csv_text), "schedule_csv": csv_text, **plan_fields(snapshot.identifier),
             "availability_snapshot": context_payload(snapshot.availability, include_end=True),
             "action": "reassessed" if payload["commit"] else "reassessment_preview",
-            "preview_token": token, "agent_summary": summary, "tool_calls": trace}
+            "preview_token": token, "agent_summary": summary, "tool_calls": trace,
+            **({"time_adjustment": adjustment} if adjustment else {})}
 
 
 # AI-assisted with Codex, 2026-10-17; execution verification pending.

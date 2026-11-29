@@ -1,6 +1,7 @@
 package com.swpp.licenseplanner.domain
 
 import com.swpp.licenseplanner.data.model.ScheduleRow
+import com.swpp.licenseplanner.data.model.ReassessmentTimeAdjustment
 import java.math.BigDecimal
 import java.time.Duration
 import java.time.LocalDateTime
@@ -36,6 +37,7 @@ data class ReassessmentPreview(
     val sessions: List<RevisedSession>,
     val previewToken: String? = null,
     val rationale: String? = null,
+    val timeAdjustment: ReassessmentTimeAdjustment? = null,
 ) {
     val hasChanges: Boolean get() = sessions.isNotEmpty()
     val totalMinutes: Int get() = topics.sumOf { it.after }
@@ -220,8 +222,9 @@ object Reassessment {
 
     /**
      * Whether [revised] is a well-formed re-split of [current]: non-revisable rows are unchanged, each
-     * revisable row is either kept exactly or fully covered by new pieces without gaps or overlaps, and
-     * every new piece has a fresh study ID from [firstNewStudyId] upward.
+     * revisable row is either kept exactly or covered by new pieces without gaps or overlaps, and
+     * every new piece has a fresh study ID from [firstNewStudyId] upward. With [allowTimeReduction],
+     * an original interval may have an unused tail or be removed entirely; otherwise coverage is exact.
      */
     fun isValidRevision(
         current: List<ScheduleRow>,
@@ -229,6 +232,7 @@ object Reassessment {
         replanFrom: LocalDateTime,
         firstNewStudyId: String,
         revised: List<ScheduleRow>,
+        allowTimeReduction: Boolean = false,
     ): Boolean = runCatching {
         if (revised.map { it.scheduleId }.toSet().size != revised.size) return false
         val floor = studyId.matchEntire(firstNewStudyId)?.groupValues?.get(1)?.toLong() ?: return false
@@ -256,9 +260,10 @@ object Reassessment {
             var cursor = start
             for (piece in inside) {
                 if (parse(piece.startDate) != cursor) return false
+                if (allowTimeReduction && minutes(piece) < minOf(15, minutes(row))) return false
                 cursor = parse(piece.endDate)
             }
-            if (cursor != end) return false
+            if (cursor.isAfter(end) || (!allowTimeReduction && cursor != end)) return false
             covered += inside.size
         }
         covered == pieces.size

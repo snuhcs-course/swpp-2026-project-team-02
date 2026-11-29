@@ -169,6 +169,42 @@ class ReassessmentUpdateViewModelTest {
     private fun newIds(o: Opened, plan: SessionPlan = a) =
         o.vm.plans.value[0].current.schedules.map { it.scheduleId } - plan.current.schedules.map { it.scheduleId }.toSet()
 
+    @Test fun homogeneousReductionSavesAndRestoresRowsReportsAndExceptionMetadata() = runTest(dispatcher) {
+        val revised = a.current.schedules.take(2) + a.current.schedules.drop(2).mapIndexed { i, row ->
+            row.copy(scheduleId = "study-${16+i}", endDate = WireDateTime.format(WireDateTime.parseOrNull(row.startDate)!!.plusMinutes(30)))
+        }
+        val adjustment = ReassessmentTimeAdjustment("homogeneous_reduction", "all_high", 180, 90, 70.0,
+            "exact_conservation_conflicts_with_homogeneous_proposal")
+        val repository = object : ReassessmentRepository {
+            override suspend fun questions(certificationId: String) = ReassessmentQuestionsOutcome.Loaded(items)
+            override suspend fun preview(input: ReassessmentInput) = ReassessmentOutcome.Previewed(
+                Reassessment.preview(input.source.current.schedules, input.keep, input.replanFrom, revised)
+                    .copy(previewToken = "signed-reduction", timeAdjustment = adjustment))
+            override suspend fun commit(input: ReassessmentInput, previewed: List<ScheduleRow>): ReassessmentOutcome {
+                assertEquals("signed-reduction", input.previewToken)
+                assertEquals(revised, previewed)
+                return ReassessmentOutcome.Committed(StudyPlanResponse(revised, remainingCsv(revised),
+                    scheduleCsvFile = input.source.scheduleCsvFile, reassessmentTimeAdjustment = adjustment))
+            }
+        }
+        val o = open(repository = repository)
+        assertTrue(o.vm.startReassessment(1))
+        advanceUntilIdle()
+        items.forEach { o.vm.answerReassessment(it.question.id, "B") }
+        assertTrue(o.vm.finishReassessmentQuiz())
+        assertTrue(o.vm.previewReassessment())
+        advanceUntilIdle()
+        assertEquals(90, (o.vm.reassessment.value as ReassessmentState.Preview).preview.totalMinutes)
+        assertTrue(o.vm.confirmReassessment())
+        advanceUntilIdle()
+        assertTrue(o.vm.reassessment.value is ReassessmentState.Done)
+        val disk = o.store.disk
+        val next = open(disk = disk)
+        assertEquals(revised, next.vm.plans.value[0].current.schedules)
+        assertEquals(a.checkIns, next.vm.plans.value[0].checkIns)
+        assertEquals(adjustment, next.vm.plans.value[0].current.reassessmentTimeAdjustment)
+    }
+
     @Test fun previewListsTopicMinutesAndEveryChangedSessionWithoutChangingAnything() = runTest(dispatcher) {
         val o = open()
         val bytes = o.store.disk.committed!!.copyOf()

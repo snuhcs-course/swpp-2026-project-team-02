@@ -137,7 +137,9 @@ class AgentReassessmentTests(unittest.TestCase):
     def test_agent_can_choose_different_review_durations_not_a_fixed_15_minutes(self):
         self.context = self.review_context(actual=10)
         for amount in (20, 35):
-            (rows, _, trace), _ = self.run_agent([self.reply(self.review_proposal(self.context, amount))])
+            proposal = self.review_proposal(self.context, amount)
+            proposal["allocations"][0]["pieces"] = []
+            (rows, _, trace), _ = self.run_agent([self.reply(proposal)])
             self.assertEqual(trace[0]["arguments"]["review_sessions"][0]["minutes"], amount)
             self.assertEqual(sum(int((r.end_datetime-r.start_datetime).total_seconds()/60) for r in rows if r.topic == "A" and r.start_datetime > self.now), amount)
 
@@ -155,11 +157,13 @@ class AgentReassessmentTests(unittest.TestCase):
             with self.subTest(kind=kind), self.assertRaises(ValueError):
                 validate_proposal(context, proposal)
 
-    def test_review_reductions_do_not_silently_remove_time(self):
+    def test_all_high_review_conflict_requests_an_explicit_reduction_exception(self):
         row = ScheduleEntry("study-1", self.now+timedelta(days=1), self.now+timedelta(days=1, minutes=60), "A")
-        with self.assertRaisesRegex(ValueError, "no eligible topic"):
-            build_context((row,), set(), [("A", 1, True)], replan_from=self.now, now=self.now,
-                          first_new_study_id="study-2", reports={}, passing_score=60)
+        context = build_context((row,), set(), [("A", 1, True)], replan_from=self.now, now=self.now,
+                                first_new_study_id="study-2", reports={}, passing_score=60)
+        self.assertTrue(context["time_exception_required"])
+        self.assertEqual(context["score_group"], "all_high")
+        self.assertEqual(context["time_preservation_mode"], "exact")
 
     def test_explicit_low_study_with_zero_remainder_gets_one_agent_chosen_review(self):
         context = self.review_context(remaining=0, actual=10)
@@ -193,15 +197,18 @@ class AgentReassessmentTests(unittest.TestCase):
                 self.assertNotIn("A", context["required_topic_names"])
                 proposal = {"rationale": "고득점이며 두 복습 조건에 해당하지 않아 미래 배정을 모두 다른 학습에 사용", "allocations": [
                     {"schedule_id": r["schedule_id"], "pieces": [{"topic": "C", "minutes": r["minutes"]}]} for r in context["revisable_intervals"]]}
+                context = context | {"time_preservation_mode": "allow_reduction"}
+                proposal["allocations"][0]["pieces"] = []
                 rows = validate_proposal(context, proposal)
                 self.assertFalse(any(r.topic == "A" and r.start_datetime > self.now for r in rows))
-                self.assertEqual(sum(int((r.end_datetime-r.start_datetime).total_seconds()/60) for r in rows if r.start_datetime > self.now), 170)
+                self.assertEqual(sum(int((r.end_datetime-r.start_datetime).total_seconds()/60) for r in rows if r.start_datetime > self.now), 120)
 
     def test_rule_three_has_no_partial_reduction_floor_and_keeps_model_choice(self):
         self.context = self.review_context(remaining=50, actual=11, score=80)
         for amount in (15, 20, 35, 50):
             proposal = self.review_proposal(self.context, amount)
             del proposal["review_sessions"]
+            proposal["allocations"][0]["pieces"] = []
             (rows, _, _), _ = self.run_agent([self.reply(proposal)])
             self.assertEqual(sum(int((r.end_datetime-r.start_datetime).total_seconds()/60) for r in rows if r.topic == "A" and r.start_datetime > self.now), amount)
 

@@ -873,11 +873,33 @@ yield `409 PLAN_CONFLICT`.
 Only study rows starting at or after `replan_from` and absent from
 `keep_schedule_ids` can change. Reported IDs come from the device; the backend
 does not retain study reports. Past rows, in-progress rows, external rows and
-kept rows remain identical. Each revisable row keeps its exact time coverage;
+kept rows remain identical. By default each revisable row keeps its exact time coverage;
 only topic boundaries may split it into adjacent pieces. Unchanged single-topic
 rows keep their IDs; changed pieces receive fresh IDs from `first_new_study_id`,
 which must exceed every current study ID. FE may reserve a higher number for
 retained reports. Preparation dates, exam date and study windows cannot change.
+
+If every diagnostic topic is high-scoring or every topic is low-scoring and exact
+conservation blocks an otherwise valid smaller proposal, remaining time may decrease.
+For all-high scores the agent may reduce time immediately: a topic without a
+review-only reason cannot grow beyond its original revisable minutes to absorb
+released time. Review-only topics still use their declared single-review amount.
+The high-score threshold is `min(certification_passing_score + 10, 100)`. This
+exception can leave original interval tails or entire intervals empty; it never
+extends an interval, adds a new time window or increases total time. Mixed scores
+cannot use it. Review minima, low-score coverage and protected rows still apply.
+Both preview and commit then return an optional `time_adjustment` object:
+`{"mode":"homogeneous_reduction","score_group":"all_high","before_minutes":480,"after_minutes":240,"threshold_percent":70,"reason":"exact_conservation_conflicts_with_homogeneous_proposal"}`.
+`score_group` can also be `all_low`. The object is absent when total time is unchanged.
+FE displays the reduction before confirmation, validates interval containment and
+the declared totals, and persists the metadata with the confirmed plan. Commit
+still requires the exact signed `previewed_schedules`; the exception is not a
+client request switch and does not cause another model call.
+
+Internally, model tools use explicit ASCII topic IDs and an array of topic budgets
+to avoid provider-dependent rewriting of topic names used as JSON property keys.
+The server maps only exact IDs (or legacy exact names), rejects duplicates and
+unknown IDs, and never repairs the model's arithmetic or changes its chosen budgets.
 
 The model receives each topic's current planned minutes, reported actual study minutes,
 completed planned work, unmet planned work, revisable minutes and new score.

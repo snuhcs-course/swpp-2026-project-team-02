@@ -16,6 +16,13 @@ def intervals(lengths, adjacent=False):
 
 
 class ReviewPlacementTests(unittest.TestCase):
+    def test_equal_eight_topic_budgets_fit_generated_plan_without_search_explosion(self):
+        result = place(intervals([40, 80, 120, 40, 80, 120, 40, 80]), list("ABCDEFGH"), [75]*8, [75]*8)
+        self.assertIsNotNone(result)
+        for name in "ABCDEFGH":
+            self.assertEqual(sum(p["minutes"] for row in result for p in row["pieces"] if p["topic"] == name), 75)
+        self.assertTrue(all(p["minutes"] >= 15 for row in result for p in row["pieces"]))
+
     def test_exact_budgets_fit_without_changing_interval_totals(self):
         result = place(intervals([40, 20]), ["A", "B"], [35, 25], [35, 25])
         self.assertIsNotNone(result)
@@ -37,3 +44,11 @@ class ReviewPlacementTests(unittest.TestCase):
     def test_search_limit_is_unknown_not_a_proof_of_impossibility(self):
         with self.assertRaises(PlacementSearchLimit):
             place(intervals([60]), ["A"], [60], [60], limit=0)
+
+    def test_unused_interval_tails_are_allowed_only_explicitly(self):
+        windows = intervals([60, 60])
+        self.assertIsNone(place(windows, ["A", "B"], [30, 30], [30, 30]))
+        result = place(windows, ["A", "B"], [30, 30], [30, 30], single=["A", "B"], allow_unused=True)
+        self.assertIsNotNone(result)
+        self.assertEqual(sum(p["minutes"] for r in result for p in r["pieces"]), 60)
+        self.assertTrue(any(not r["pieces"] for r in result))

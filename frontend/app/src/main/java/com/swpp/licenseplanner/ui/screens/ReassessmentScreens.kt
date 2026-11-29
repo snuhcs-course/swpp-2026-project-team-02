@@ -62,6 +62,8 @@ internal const val REASSESSMENT_SERVER_UPDATE = "이 서버는 아직 다시 진
 /** What a reassessment never changes, shown with every preview. */
 internal const val REASSESSMENT_UNCHANGED_NOTE = "공부 시간은 그대로이고 주제만 바뀌어요. 지난 공부와 이미 기록한 공부, " +
     "캘린더에 내보낸 일정은 바뀌지 않아요."
+internal const val REASSESSMENT_REDUCED_NOTE = "기존 배정 시간대 안에서 공부 시간을 줄여 여유 시간을 남겨요. " +
+    "지난 공부와 이미 기록한 공부, 캘린더에 내보낸 일정은 바뀌지 않아요."
 
 internal const val REASSESSMENT_CALENDAR_NOTE = "이전에 캘린더로 내보낸 일정은 예전 주제 그대로예요. 캘린더 내보내기는 " +
     "계획 화면에서 따로 할 수 있어요."
@@ -285,6 +287,7 @@ private fun ReassessmentPreviewScreen(
 ) {
     val preview = state.preview
     val pieces = changedPieces(preview)
+    val removed = preview.sessions.filter { it.pieces.isEmpty() }
     AppScreen(
         title = "남은 공부에 반영해 보기",
         onNav = onClose,
@@ -303,14 +306,24 @@ private fun ReassessmentPreviewScreen(
             }
         }
         ReassessmentTopicMinutes(preview)
-        Text("바뀌는 일정 ${pieces.size}개", style = MaterialTheme.typography.titleSmall, color = Ink)
+        preview.timeAdjustment?.let { adjustment ->
+            val group = if (adjustment.scoreGroup == "all_high") "고득점" else "저득점"
+            Note("모든 토픽이 ${group}이고, 총시간을 유지하면 이번 제안을 배정할 수 없어 남는 시간을 비웠어요.")
+        }
+        Text("바뀌는 일정 ${pieces.size + removed.size}개", style = MaterialTheme.typography.titleSmall, color = Ink)
         for ((before, piece) in pieces) {
             MutedBox {
                 Text(reassessmentSessionTime(piece), style = MaterialTheme.typography.titleSmall, color = Ink)
                 Note("$before → ${piece.topic}")
             }
         }
-        Note(REASSESSMENT_UNCHANGED_NOTE)
+        for (session in removed) {
+            MutedBox {
+                Text(reassessmentSessionTime(session.original), style = MaterialTheme.typography.titleSmall, color = Ink)
+                Note("${session.original.topic} → 여유 시간")
+            }
+        }
+        Note(if (preview.timeAdjustment == null) REASSESSMENT_UNCHANGED_NOTE else REASSESSMENT_REDUCED_NOTE)
     }
 }
 
@@ -341,11 +354,13 @@ private fun ReassessmentDone(
 ) {
     val pieces = changedPieces(state.preview)
     val saving = state.save == MoveSave.Saving
+    val changedText = if (state.preview.timeAdjustment == null) reassessmentChangedText(pieces.size)
+        else "남은 공부 시간을 ${state.preview.totalMinutes}분으로 줄였어요"
     ReassessmentShell(state, "다시 진단하기", if (saving) null else onClose) {
         if (state.save == MoveSave.Unsaved) {
-            AlertCard(reassessmentChangedText(pieces.size), remainingSaveText(state.save))
+            AlertCard(changedText, remainingSaveText(state.save))
         } else MutedBox {
-            Text(reassessmentChangedText(pieces.size), style = MaterialTheme.typography.titleSmall, color = Ink)
+            Text(changedText, style = MaterialTheme.typography.titleSmall, color = Ink)
             Note(remainingSaveText(state.save))
         }
         for ((_, piece) in pieces) {

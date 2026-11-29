@@ -15,7 +15,7 @@ from .reassessment import ReassessmentPreviewExpired
 from .settings import DATETIME_FORMAT, load_api_key, load_model
 from .reassessment_placement import place
 
-REVIEW_POLICY_VERSION = "review-sized-weak-additions-v5"
+REVIEW_POLICY_VERSION = "homogeneous-agent-budgets-v7"
 
 SYSTEM_PROMPT = """You revise the remaining topics of an existing study plan using actual progress and new diagnostic scores.
 Choose the allocation yourself; do not mechanically repeat a fixed score-weight formula.
@@ -57,6 +57,27 @@ These are authored sample questions: do not declare mastery/숙달 or predict pa
 Only revise the supplied revisable_schedule_ids. Cover each original interval exactly; never move, remove,
 extend or add time. Keep protected rows and reports untouched. Choose a small number of useful pieces per
 interval, each at least 15 whole minutes. An original interval shorter than 15 minutes must stay indivisible.
+TIME EXCEPTION: the default remains EXACT conservation. Only when every topic is high-scoring OR every
+topic is low-scoring and exact conservation prevents an otherwise valid smaller proposal, the backend can
+allow REDUCTION within the ORIGINAL intervals. If time_preservation_mode is allow_reduction, interval tails
+or whole intervals may be empty. Never increase total time or add/move an interval. Mixed scores cannot
+use this exception. All other review, coverage, report and session constraints still apply.
+ALL-HIGH: reduction is available immediately. Do NOT fill the original total by increasing another
+high-scoring topic. Non-review-only topics may not exceed their original revisable minutes; zero stays
+zero. Choose useful review amounts and leave released time empty, even if one topic has no review-only
+reason. No need to prove that another high-scoring topic cannot absorb the surplus.
+ALL-LOW: the ALL-HIGH zero-stays-zero rule does NOT apply. EVERY low-scoring topic, INCLUDING topics
+with ORIGINAL revisable_minutes=0 or completed past sessions, MUST receive positive future study.
+Reserve at least one valid session (normally 15 minutes) for EACH such topic by taking time from other
+topics. This is reassignment inside existing intervals, NOT adding a new interval or increasing total time.
+Include all topics in weak_topic_allocations with positive minutes and positive review_minutes.
+Do not repeat the original allocation if it leaves any low-scoring topic at zero.
+WIRE FORMAT: use the exact ASCII topic_id supplied alongside each topic, never invent a spelling or alias.
+For propose_topic_budgets use topic_minutes as an array of {topic,minutes}, exactly once per topic.
+Use those same IDs in review_sessions and weak_topic_allocations. Review-only budgets MUST equal
+MAX(the declared review minutes,15). Weak-topic declared minutes MUST equal their budget.
+Sum budgets before submitting: never exceed total_remaining_minutes. All-low normally retains that total;
+if a smaller proposal is necessary, explain the reduction. Prefer budgets over hand-written interval pieces.
 Use only the provided topic names. Call propose_reassessment with one entry for EVERY revisable interval.
 RULE 3: A topic scoring >= high_score_threshold_percent WITHOUT review_only_reasons has NO per-topic
 reduction limit or review floor: you may reduce its future allocation all the way to ZERO, even at scores
@@ -141,10 +162,13 @@ def build_context(schedule, keep, results, *, replan_from, now, first_new_study_
                        "revisable_minutes": remaining, "has_study_reports": has_reports,
                        "review_only_reasons": review_reasons})
     required_names = [t["topic"] for t in topics if t["new_score_percent"] < high_score_threshold or t["review_only_reasons"]]
+    high_count = sum(t["new_score_percent"] >= high_score_threshold for t in topics)
+    score_group = "all_high" if high_count == len(topics) else "all_low" if high_count == 0 else "mixed"
     total_remaining = sum(map(duration, revisable))
     capacity = sum((t["revisable_minutes"] - 1 if t["revisable_minutes"] > 15 else 15 if t["revisable_minutes"] else total_remaining)
                    if t["review_only_reasons"] else total_remaining for t in topics)
-    if capacity < total_remaining:
+    conservation_conflict = capacity < total_remaining
+    if conservation_conflict and score_group == "mixed":
         raise ValueError("NOT_ENOUGH_TIME: review reductions cannot preserve the total remaining time; no eligible topic can absorb released minutes")
     if sum(max(1, duration(r) // 15) for r in revisable) < len(required_names):
         raise ValueError("NOT_ENOUGH_TIME: intervals cannot cover required reviews without short sessions")
@@ -153,6 +177,8 @@ def build_context(schedule, keep, results, *, replan_from, now, first_new_study_
             "revisable_intervals": [wire(r) | {"minutes": duration(r)} for r in revisable],
             "required_topic_names": required_names,
             "review_policy_version": REVIEW_POLICY_VERSION,
+            "score_group": score_group, "time_preservation_mode": "exact",
+            "time_exception_required": conservation_conflict or score_group == "all_high",
             "weak_addition_policy": {"fallback_minimum_minutes": 15, "minimum_source": "agent_review_minutes",
                                      "maximum_equal_share_fraction": 1.5, "original_weak_minutes": sum(t["revisable_minutes"] for t in topics if t["new_score_percent"] < high_score_threshold)},
             "certification_passing_score": passing_score, "high_score_threshold_percent": high_score_threshold,
@@ -162,6 +188,7 @@ def build_context(schedule, keep, results, *, replan_from, now, first_new_study_
 
 
 def validate_proposal(context, proposal, *, validation_info=None):
+    allow_reduction = context.get("time_preservation_mode") == "allow_reduction" and context.get("score_group") in ("all_high", "all_low")
     review_topics = {t["topic"]: t for t in context["topics"] if t["review_only_reasons"]}
     weak_topics = {t["topic"]: t for t in context["topics"] if t["new_score_percent"] < context["high_score_threshold_percent"]}
     expected_keys = {"allocations", "rationale"} | ({"review_sessions"} if review_topics else set()) | ({"weak_topic_allocations"} if weak_topics else set())
@@ -189,7 +216,7 @@ def validate_proposal(context, proposal, *, validation_info=None):
             revised.append(row)
             continue
         pieces = by_id[row.schedule_id]
-        if not isinstance(pieces, list) or not pieces:
+        if not isinstance(pieces, list) or (not pieces and not allow_reduction):
             raise ValueError("each interval needs at least one piece")
         normalized = []
         for piece in pieces:
@@ -199,11 +226,12 @@ def validate_proposal(context, proposal, *, validation_info=None):
                 normalized[-1]["minutes"] += piece["minutes"]
             else:
                 normalized.append(dict(piece))
-        if sum(p["minutes"] for p in normalized) != duration(row):
+        allocated_minutes = sum(p["minutes"] for p in normalized)
+        if allocated_minutes > duration(row) or (not allow_reduction and allocated_minutes != duration(row)):
             raise ValueError(f"{row.schedule_id}: expected {duration(row)} minutes, got {sum(p['minutes'] for p in normalized)}; preserve every interval exactly")
         if any(p["minutes"] < min(15, duration(row)) for p in normalized):
             raise ValueError("new pieces must be at least 15 minutes; keep an existing shorter interval indivisible")
-        if len(normalized) == 1 and normalized[0]["topic"] == row.topic:
+        if len(normalized) == 1 and normalized[0]["topic"] == row.topic and allocated_minutes == duration(row):
             revised.append(row)
         else:
             cursor = row.start_datetime
@@ -218,6 +246,14 @@ def validate_proposal(context, proposal, *, validation_info=None):
         raise ValueError(f"missing weak topics {missing}; give EACH some future study, taking minutes from other topics without changing interval totals")
     if review_topics:
         validate_reviews(context, proposal["review_sessions"], review_topics, revised)
+    if context.get("score_group") == "all_high":
+        amounts = defaultdict(int)
+        for row in revised:
+            if row.schedule_id not in context["protected_schedule_ids"]:
+                amounts[row.topic] += duration(row)
+        for topic in context["topics"]:
+            if not topic["review_only_reasons"] and amounts[topic["topic"]] > topic["revisable_minutes"]:
+                raise ValueError(f"{topic['topic']}: all-high topics cannot absorb released time; cap={topic['revisable_minutes']}, proposed={amounts[topic['topic']]}; reduce total instead")
     if weak_topics:
         decision = validate_weak_additions(context, proposal, weak_topics, revised)
         if validation_info is not None:
@@ -248,7 +284,8 @@ def effective_weak_minimums(context, proposal, topics, declarations):
     def feasible(minimums):
         lower = [topics[t]["revisable_minutes"] + minimums[t] if t in topics else reviews.get(t, 0) for t in names]
         upper = [reviews.get(t, total) for t in names]
-        return place(context["revisable_intervals"], names, lower, upper, single=reviews, review_runs=minimums)
+        return place(context["revisable_intervals"], names, lower, upper, single=reviews, review_runs=minimums,
+                     allow_unused=context.get("time_preservation_mode") == "allow_reduction")
 
     full = {t: max(15, declarations[t]["review_minutes"]) for t in topics}
     if feasible(full) is not None:
@@ -321,8 +358,10 @@ def materialize_budgets(context, proposal):
     budgets = proposal.get("topic_minutes")
     if (not isinstance(budgets, dict) or set(budgets) != set(names)
             or any(type(n) is not int or n < 0 for n in budgets.values())
-            or sum(budgets.values()) != context["total_remaining_minutes"]):
-        raise ValueError(f"topic_minutes must cover every topic, use nonnegative whole minutes and sum to {context['total_remaining_minutes']}")
+            or sum(budgets.values()) > context["total_remaining_minutes"]
+            or (context.get("time_preservation_mode") != "allow_reduction" and sum(budgets.values()) != context["total_remaining_minutes"])):
+        rule = "not exceed" if context.get("time_preservation_mode") == "allow_reduction" else "equal"
+        raise ValueError(f"topic_minutes must cover exact topic IDs once, use nonnegative whole minutes and {rule} {context['total_remaining_minutes']}; check topic spellings and arithmetic")
     high = {t["topic"]: t for t in context["topics"] if t["review_only_reasons"]}
     reviews = declared_reviews(proposal.get("review_sessions", []), high)
     if any(budgets[t] != n for t, n in reviews.items()):
@@ -330,19 +369,108 @@ def materialize_budgets(context, proposal):
     weak = {t["topic"]: t for t in context["topics"] if t["new_score_percent"] < context["high_score_threshold_percent"]}
     minimums = {}
     if weak:
+        omitted = [t for t in weak if budgets[t] <= 0]
+        if omitted:
+            raise ValueError(f"low-scoring topics {omitted} have ZERO future minutes. Original remainder 0 does NOT mean prohibited or completed. Assign EACH a valid session (normally >=15 minutes), taking minutes from other topics; do not increase the total. Include positive weak_topic_allocations and review_minutes for ALL weak topics.")
         declarations = weak_declarations(proposal.get("weak_topic_allocations"), weak)
         if any(budgets[t] != declarations[t]["minutes"] for t in weak):
             raise ValueError("weak declarations must equal topic_minutes")
         if sum(budgets[t]-weak[t]["revisable_minutes"] for t in weak) > 0:
             minimums = effective_weak_minimums(context, proposal, weak, declarations)["minimums"]
     allocations = place(context["revisable_intervals"], names, [budgets[t] for t in names], [budgets[t] for t in names],
-                        single=reviews, review_runs=minimums)
+                        single=reviews, review_runs=minimums, allow_unused=context.get("time_preservation_mode") == "allow_reduction")
     if allocations is None:
         raise ValueError("chosen exact budgets cannot be placed in existing intervals with 15-minute pieces; revise budgets; this does not itself authorize a shorter review minimum")
     result = dict(proposal)
     del result["topic_minutes"]
     result["allocations"] = allocations
     return result
+
+
+def reduction_context(context):
+    if context.get("score_group") not in ("all_high", "all_low"):
+        raise ValueError("time reduction exception is only available for homogeneous scores")
+    return context | {"time_preservation_mode": "allow_reduction"}
+
+
+def decode_topic_ids(proposal, names):
+    """Decode explicit wire IDs, retaining exact-name compatibility for older captures.
+
+    Never guess aliases, repair arithmetic or change any agent-chosen budget.
+    """
+    proposal = copy.deepcopy(proposal)
+    mapping = {f"t{i+1}": name for i, name in enumerate(names)}
+    def topic(value):
+        if not isinstance(value, str):
+            raise ValueError("topic must be an explicit string ID")
+        if value in mapping:
+            return mapping[value]
+        if value in names:
+            return value
+        raise ValueError(f"unknown topic ID {value!r}; use {mapping}")
+    budgets = proposal.get("topic_minutes")
+    if isinstance(budgets, list):
+        decoded = {}
+        for item in budgets:
+            if not isinstance(item, dict) or set(item) != {"topic", "minutes"}:
+                raise ValueError("topic_minutes entries need exactly topic and minutes")
+            name = topic(item["topic"])
+            if name in decoded:
+                raise ValueError(f"duplicate topic budget: {name}")
+            decoded[name] = item["minutes"]
+        proposal["topic_minutes"] = decoded
+    elif isinstance(budgets, dict):
+        decoded = {}
+        for key, value in budgets.items():
+            name = topic(key)
+            if name in decoded:
+                raise ValueError(f"duplicate topic budget: {name}")
+            decoded[name] = value
+        proposal["topic_minutes"] = decoded
+    for key in ("review_sessions", "weak_topic_allocations"):
+        if not isinstance(proposal.get(key, []), list):
+            raise ValueError(f"{key} must be a list")
+        for item in proposal.get(key, []):
+            if not isinstance(item, dict):
+                raise ValueError(f"{key} entries must be objects")
+            item["topic"] = topic(item.get("topic"))
+    if not isinstance(proposal.get("allocations", []), list):
+        raise ValueError("allocations must be a list")
+    for interval in proposal.get("allocations", []):
+        if not isinstance(interval, dict) or not isinstance(interval.get("pieces", []), list):
+            raise ValueError("intervals need a list of pieces")
+        for piece in interval.get("pieces", []):
+            if not isinstance(piece, dict):
+                raise ValueError("pieces must be objects")
+            piece["topic"] = topic(piece.get("topic"))
+    return proposal
+
+
+def proposed_total(proposal):
+    if isinstance(proposal.get("topic_minutes"), dict):
+        amounts = list(proposal["topic_minutes"].values())
+    elif isinstance(proposal.get("allocations"), list):
+        amounts = []
+        for row in proposal["allocations"]:
+            if not isinstance(row, dict) or not isinstance(row.get("pieces"), list):
+                return None
+            amounts.extend(p.get("minutes") if isinstance(p, dict) else None for p in row["pieces"])
+    else:
+        return None
+    return sum(amounts) if all(type(n) is int and n >= 0 for n in amounts) else None
+
+
+def time_adjustment(context, revised):
+    before = context["total_remaining_minutes"]
+    after = sum(duration(r) for r in revised if r.schedule_id not in context["protected_schedule_ids"])
+    if after == before:
+        return None
+    if after > before or context.get("score_group") not in ("all_high", "all_low"):
+        raise ValueError("unauthorized reassessment total-time change")
+    return {"mode": "homogeneous_reduction", "score_group": context["score_group"],
+            "before_minutes": before, "after_minutes": after,
+            "threshold_percent": context["high_score_threshold_percent"],
+            "reason": "exact_conservation_conflicts_with_homogeneous_proposal"}
 
 
 class ReassessmentAgent:
@@ -353,27 +481,31 @@ class ReassessmentAgent:
         self.validation_errors = []
 
     def run(self, context):
-        history = [{"role": "user", "content": json.dumps(context, ensure_ascii=False)}]
+        active = reduction_context(context) if context.get("time_exception_required") else context
+        names = [t["topic"] for t in context["topics"]]
+        topic_ids = {name: f"t{i+1}" for i, name in enumerate(names)}
+        wire_context = active | {"topics": [t | {"topic_id": topic_ids[t["topic"]]} for t in active["topics"]]}
+        history = [{"role": "user", "content": json.dumps(wire_context, ensure_ascii=False)}]
         seen, trace = set(), []
         key = load_api_key()
         self.model = load_model()
         tool = copy.deepcopy(TOOL)
         item = tool["parameters"]["properties"]["allocations"]["items"]["properties"]
         item["schedule_id"]["enum"] = context["revisable_schedule_ids"]
-        item["pieces"]["items"]["properties"]["topic"]["enum"] = [t["topic"] for t in context["topics"]]
+        item["pieces"]["items"]["properties"]["topic"]["enum"] = list(topic_ids.values())
         review_topics = [t["topic"] for t in context["topics"] if t["review_only_reasons"]]
         if review_topics:
             tool["parameters"]["required"].append("review_sessions")
             tool["parameters"]["properties"]["review_sessions"] = {"type": "array", "items": {
                 "type": "object", "required": ["topic", "minutes", "reason"], "additionalProperties": False,
-                "properties": {"topic": {"type": "string", "enum": review_topics}, "minutes": {"type": "integer", "minimum": 1},
+                "properties": {"topic": {"type": "string", "enum": [topic_ids[t] for t in review_topics]}, "minutes": {"type": "integer", "minimum": 1},
                                "reason": {"type": "string"}}}}
         weak_topics = [t["topic"] for t in context["topics"] if t["new_score_percent"] < context["high_score_threshold_percent"]]
         if weak_topics:
             tool["parameters"]["required"].append("weak_topic_allocations")
             tool["parameters"]["properties"]["weak_topic_allocations"] = {"type": "array", "items": {
                 "type": "object", "required": ["topic", "minutes", "review_minutes", "reason"], "additionalProperties": False,
-                "properties": {"topic": {"type": "string", "enum": weak_topics}, "minutes": {"type": "integer", "minimum": 1},
+                "properties": {"topic": {"type": "string", "enum": [topic_ids[t] for t in weak_topics]}, "minutes": {"type": "integer", "minimum": 1},
                                "review_minutes": {"type": "integer", "minimum": 1},
                                "reason": {"type": "string"}}}}
         budget_tool = copy.deepcopy(tool)
@@ -382,8 +514,10 @@ class ReassessmentAgent:
         params = budget_tool["parameters"]
         params["required"] = [k if k != "allocations" else "topic_minutes" for k in params["required"]]
         del params["properties"]["allocations"]
-        params["properties"]["topic_minutes"] = {"type": "object", "additionalProperties": False,
-            "required": [t["topic"] for t in context["topics"]], "properties": {t["topic"]: {"type": "integer", "minimum": 0} for t in context["topics"]}}
+        params["properties"]["topic_minutes"] = {"type": "array", "items": {
+            "type": "object", "additionalProperties": False, "required": ["topic", "minutes"],
+            "properties": {"topic": {"type": "string", "enum": list(topic_ids.values())},
+                           "minutes": {"type": "integer", "minimum": 0}}}}
         tools = [budget_tool, tool]
         for _ in range(4):
             self.api_request_count += 1
@@ -397,13 +531,29 @@ class ReassessmentAgent:
             for call in calls:
                 call_id, name, proposal = decode_call(call, [t["name"] for t in tools], seen)
                 try:
-                    allocation = materialize_budgets(context, proposal) if name == "propose_topic_budgets" else proposal
+                    proposal = decode_topic_ids(proposal, names)
+                    allocation = materialize_budgets(active, proposal) if name == "propose_topic_budgets" else proposal
                     info = {}
-                    rows = validate_proposal(context, allocation, validation_info=info)
+                    rows = validate_proposal(active, allocation, validation_info=info)
                 except ValueError as error:
                     self.validation_errors.append(str(error))
-                    history.append(function_output(call_id, {"error": str(error)}))
-                    continue
+                    total = proposed_total(proposal)
+                    if (context.get("score_group") in ("all_high", "all_low") and total is not None
+                            and 0 <= total < context["total_remaining_minutes"] and active is context):
+                        try:
+                            relaxed = reduction_context(context)
+                            allocation = materialize_budgets(relaxed, proposal) if name == "propose_topic_budgets" else proposal
+                            info = {}
+                            rows = validate_proposal(relaxed, allocation, validation_info=info)
+                            active = relaxed
+                        except ValueError as reduction_error:
+                            history.append(function_output(call_id, {"error": str(error), "reduction_exception_error": str(reduction_error),
+                                "hint": "A smaller total is allowed for these homogeneous scores if all other rules pass. Fix the specific error; do not pad the total."}))
+                            continue
+                    else:
+                        history.append(function_output(call_id, {"error": str(error)}))
+                        continue
+                info["time_adjustment"] = time_adjustment(context, rows)
                 trace.append({"tool": name, "arguments": proposal, "validated_allocation": allocation, "validation": info})
                 return rows, proposal["rationale"], trace
         raise RuntimeError("Reassessment agent exhausted its proposal validation attempts: " + "; ".join(self.validation_errors))

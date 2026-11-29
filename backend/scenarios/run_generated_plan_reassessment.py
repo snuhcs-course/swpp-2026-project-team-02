@@ -28,6 +28,7 @@ from assessment_service import get_public_questions
 from license_planner.agent import PlanningAgent
 from license_planner import settings
 from schedule_adjuster import settings as adjuster_settings
+from schedule_adjuster import reassessment_agent as agent_module
 from schedule_adjuster.reassessment_agent import ReassessmentAgent
 from schedule_adjuster.csv_io import parse_schedule_rows
 from test_support.admission import roomy_admission
@@ -50,7 +51,16 @@ class RecordingReassessmentAgent(ReassessmentAgent):
     def run(self, context):
         REASSESSMENT_AGENTS.append(self)
         self.captured_context = context
-        return super().run(context)
+        self.captured_responses = []
+        real_response = agent_module.create_response
+
+        def recording_response(*args, **kwargs):
+            response = real_response(*args, **kwargs)
+            self.captured_responses.append(response)
+            return response
+
+        with patch.object(agent_module, "create_response", recording_response):
+            return super().run(context)
 
 
 def stamp(value):
@@ -92,6 +102,8 @@ def main():
                         help="Reuse a captured real model generation; reassessment still uses live model requests")
     parser.add_argument("--low-reported-study", action="store_true",
                         help="Report only 10 actual study minutes for the first elapsed topic")
+    parser.add_argument("--homogeneous", action="store_true",
+                        help="Compare all-correct and all-incorrect answers, allowing validated time reductions")
     options = parser.parse_args()
     options.output.parent.mkdir(parents=True, exist_ok=True)
     public = get_public_questions(CERT)["questions"]
@@ -178,7 +190,8 @@ def main():
                   "original_total_topic_minutes": totals(original), "original_remaining_topic_minutes": totals(revisable),
                   "original_remaining_minutes": sum(minutes(r) for r in revisable), "profiles": []}
         before_metadata = {p.name: p.read_bytes() for p in store.directory.glob("*.json")}
-        for label, weak in (("A", set(topics[:4])), ("B", set(topics[4:]))):
+        profiles = (("all_high", set()), ("all_low", set(topics))) if options.homogeneous else (("A", set(topics[:4])), ("B", set(topics[4:])))
+        for label, weak in profiles:
             print(f"Live reassessment: {label}", flush=True)
             store.update(store.snapshot(plan_id), generated["schedule_csv"])
             baseline_files = {p.name: p.read_bytes() for p in store.directory.iterdir() if p.is_file()}
@@ -189,7 +202,18 @@ def main():
                        "study_reports": {key: {"status": value["status"].lower(), "actual_minutes": value["actualMinutes"]}
                                          for key, value in check_ins.items()},
                        "assessment_results": {"certification_id": CERT, "results": answers(questions, weak)}}
-            preview = call("/schedules/adjust", payload)
+            try:
+                preview = call("/schedules/adjust", payload)
+            except Exception as error:
+                agent = REASSESSMENT_AGENTS[-1]
+                report["profiles"].append({"label": label, "failed": True, "error": str(error),
+                    "agent_context": agent.captured_context, "agent_validation_errors": agent.validation_errors,
+                    "agent_model_requests": agent.api_request_count, "agent_model": agent.model,
+                    "model_responses": agent.captured_responses,
+                    "preview_read_only": baseline_files == {p.name: p.read_bytes() for p in store.directory.iterdir() if p.is_file()}})
+                dump(options.output, report)
+                print(f"Profile failed: {label}; details recorded; continuing independently", flush=True)
+                continue
             assert baseline_files == {p.name: p.read_bytes() for p in store.directory.iterdir() if p.is_file()}
             rows = preview["schedules"]
             for protected in fixed:
@@ -197,13 +221,28 @@ def main():
             for key in check_ins:
                 assert next(r for r in rows if r["schedule_id"] == key) == next(r for r in original if r["schedule_id"] == key)
             changed = [r for r in rows if r not in fixed]
+            reduction = preview.get("time_adjustment")
+            covered = 0
+            exact_coverage = True
             for source in revisable:
                 pieces = [r for r in changed if stamp(source["start_date"]) <= stamp(r["start_date"]) < stamp(source["end_date"])]
-                assert pieces[0]["start_date"] == source["start_date"] and pieces[-1]["end_date"] == source["end_date"]
+                if pieces:
+                    assert pieces[0]["start_date"] == source["start_date"]
+                    assert stamp(pieces[-1]["end_date"]) <= stamp(source["end_date"])
+                exact_coverage &= bool(pieces) and pieces[-1]["end_date"] == source["end_date"]
                 assert all(a["end_date"] == b["start_date"] for a, b in zip(pieces, pieces[1:]))
                 assert all(minutes(r) >= min(15, minutes(source)) for r in pieces)
+                covered += len(pieces)
+            assert covered == len(changed)
             allocation = {t: totals(changed).get(t, 0) for t in topics}
-            assert sum(allocation.values()) == report["original_remaining_minutes"]
+            after_total = sum(allocation.values())
+            assert after_total <= report["original_remaining_minutes"]
+            if after_total < report["original_remaining_minutes"]:
+                assert options.homogeneous and reduction
+                assert reduction["score_group"] == label
+                assert (reduction["before_minutes"], reduction["after_minutes"]) == (report["original_remaining_minutes"], after_total)
+            else:
+                assert exact_coverage and reduction is None
             assert all(a.api_request_count > 0 for a in REASSESSMENT_AGENTS)
             assert REASSESSMENT_AGENTS[-1].captured_context["study_reports"] == payload["study_reports"]
             agents_before_commit = len(REASSESSMENT_AGENTS)
@@ -212,6 +251,7 @@ def main():
             readback = call("/study-plans?" + urlencode({"schedule_csv_file": plan_id}))["plans"][0]
             assert preview["action"] == "reassessment_preview" and saved["action"] == "reassessed"
             assert saved["schedules"] == readback["schedules"] == rows
+            assert saved.get("time_adjustment") == reduction
             assert len(REASSESSMENT_AGENTS) == agents_before_commit
             assert store.snapshot(plan_id).entries == parse_schedule_rows(rows)
             assert before_metadata == {p.name: p.read_bytes() for p in store.directory.glob("*.json")}
@@ -222,17 +262,24 @@ def main():
                 "agent_context": REASSESSMENT_AGENTS[-1].captured_context,
                 "agent_model_requests": REASSESSMENT_AGENTS[-1].api_request_count,
                 "agent_validation_errors": REASSESSMENT_AGENTS[-1].validation_errors,
+                "model_responses": REASSESSMENT_AGENTS[-1].captured_responses,
                 "agent_model": REASSESSMENT_AGENTS[-1].model,
                 "minimum_remaining_session_minutes": min(map(minutes, changed)),
                 "new_short_sessions": sum(minutes(r) < 15 for r in changed if r not in revisable),
                 "checks": {"preview_read_only": True, "protected_rows_and_reported_ids_preserved": True,
-                           "every_original_interval_covered": True, "remaining_minutes_preserved": True,
+                           "every_original_interval_covered": exact_coverage,
+                           "within_original_intervals": True, "remaining_minutes_preserved": after_total == report["original_remaining_minutes"],
                            "progress_sent_to_agent": True, "commit_did_not_resample": True, "metadata_preserved": True,
                            "preview_saved_readback_and_disk_equal": True}})
+            dump(options.output, report)
+        if any(p.get("failed") for p in report["profiles"]):
+            print("One or more live profiles failed; see report", flush=True)
+            return 1
         a, b = [r["topic_minutes"] for r in report["profiles"]]
-        assert a != b
-        assert sum(a[t] for t in topics[:4]) > sum(b[t] for t in topics[:4])
-        assert sum(a[t] for t in topics[4:]) < sum(b[t] for t in topics[4:])
+        if not options.homogeneous:
+            assert a != b
+            assert sum(a[t] for t in topics[:4]) > sum(b[t] for t in topics[:4])
+            assert sum(a[t] for t in topics[4:]) < sum(b[t] for t in topics[4:])
         dump(options.output, report)
         if options.fixture_output:
             fixture = {k: report[k] for k in ("provenance", "creation_request", "generated", "replan_from", "check_ins", "questions")}
