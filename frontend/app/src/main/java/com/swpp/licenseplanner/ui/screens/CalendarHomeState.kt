@@ -38,11 +38,24 @@ internal class CalendarHomeState(today: LocalDate, private val visibility: Calen
     /** Shows the button back to the conflict list after locating a session from it. */
     var conflictReturn by mutableStateOf(false)
 
+    /** The plan detail routes, outermost first, to return to after locating one of its sessions. */
+    var planReturn by mutableStateOf<List<String>?>(null)
+
+    /** Shows a plan's session from its detail screen: its week, scrolled to its time, outlined. */
+    fun locateFromPlan(ordinal: Int, scheduleId: String, date: LocalDate, returnRoutes: List<String>) {
+        conflictListOpen = false
+        conflictReturn = false
+        show(CalendarView.Week, date)
+        spotlight = ordinal to scheduleId
+        planReturn = returnRoutes
+    }
+
     /** Shows [entry] from the conflict list: its week, scrolled to its time, outlined. */
     fun locate(entry: CalendarEntry) {
         conflictListOpen = false
         show(CalendarView.Week, entry.start.toLocalDate())
         spotlight = entry.planOrdinal to entry.id
+        planReturn = null
         conflictReturn = true
     }
 

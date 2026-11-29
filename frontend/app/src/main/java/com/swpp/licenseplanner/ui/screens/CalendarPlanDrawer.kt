@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -93,7 +94,14 @@ internal fun CalendarPlanDrawer(
                                 horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                                 CertificateIcon()
                                 Column {
-                                    Text(CERTIFICATION_NAME, style = MaterialTheme.typography.titleSmall)
+                                    val behind = remember(plan, displayDate) {
+                                        com.swpp.licenseplanner.domain.PlanStats.of(plan, displayDate).overall.behind
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(CERTIFICATION_NAME, style = MaterialTheme.typography.titleSmall)
+                                        if (behind) Box(Modifier.padding(start = 6.dp).size(7.dp).clip(CircleShape)
+                                            .background(Color(0xFFD7373F)).semantics { contentDescription = "예상보다 뒤처짐" })
+                                    }
                                     Text("계획 ${plan.ordinal}", style = MaterialTheme.typography.bodySmall)
                                     val date = WireDateTime.parseOrNull(plan.original.examDate)?.toLocalDate()
                                     val countdown = date?.let { examCountdown(it, displayDate) }

@@ -65,6 +65,12 @@ import com.swpp.licenseplanner.ui.components.ManualConflictDialog
 import com.swpp.licenseplanner.ui.components.PlanConflictNotices
 import com.swpp.licenseplanner.ui.components.Note
 import com.swpp.licenseplanner.ui.components.CalendarExportDialog
+import com.swpp.licenseplanner.domain.PlanStats
+import com.swpp.licenseplanner.domain.PlanStudy
+import com.swpp.licenseplanner.ui.screens.PlanDetailActions
+import com.swpp.licenseplanner.ui.screens.PlanDetailScreen
+import com.swpp.licenseplanner.ui.screens.PlanTopicScreen
+import com.swpp.licenseplanner.ui.screens.PlanTopicsScreen
 import com.swpp.licenseplanner.ui.components.CreationExitDialog
 import com.swpp.licenseplanner.ui.screens.AvailabilityActions
 import com.swpp.licenseplanner.ui.screens.CheckInRows
@@ -119,6 +125,13 @@ private object Routes {
     const val PLAN_ORDINAL = "ordinal"
     const val PLAN = "plan/{$PLAN_ORDINAL}"
     fun plan(ordinal: Int) = "plan/$ordinal"
+    const val TOPIC = "topic"
+    const val PLAN_DETAIL = "plan-detail/{$PLAN_ORDINAL}"
+    fun planDetail(ordinal: Int) = "plan-detail/$ordinal"
+    const val PLAN_TOPICS = "plan-topics/{$PLAN_ORDINAL}"
+    fun planTopics(ordinal: Int) = "plan-topics/$ordinal"
+    const val PLAN_TOPIC = "plan-topic/{$PLAN_ORDINAL}/{$TOPIC}"
+    fun planTopic(ordinal: Int, topic: String) = "plan-topic/$ordinal/${Uri.encode(topic)}"
     const val SHORTFALL = "shortfall"
     const val EDIT_EXAM_DATE = "edit-exam-date"
     const val CHECK_IN = "check-in"
@@ -269,6 +282,10 @@ fun AppNavigation(
     val draftDecision by viewModel.draftDecision.collectAsStateWithLifecycle()
     // A draft write leaves the plan collection unchanged and owns its feedback in the dialog.
     val planStorage = if (draftDecision == null) storage else PlanStorage.Ready
+    fun locateFromPlan(ordinal: Int, study: PlanStudy, returnRoutes: List<String>) {
+        viewModel.calendarHome.locateFromPlan(ordinal, study.session.scheduleId, study.session.start.toLocalDate(), returnRoutes)
+        nav.popBackStack(Routes.HOME, false)
+    }
     fun openCalendarEntry(entry: CalendarEntry) {
         val ordinal = entry.planOrdinal
         if (ordinal == null) {
@@ -536,7 +553,7 @@ fun AppNavigation(
                 onAdjust = { nav.fromHome(Routes.PLAN_LIST) },
                 onOpenPlan = { ordinal ->
                     viewModel.openSavedPlan(ordinal)
-                    nav.go(Routes.plan(ordinal))
+                    nav.go(Routes.planDetail(ordinal))
                 },
                 onRetryLoad = viewModel::retryLoad,
                 onRetrySave = viewModel::retrySave,
@@ -555,6 +572,7 @@ fun AppNavigation(
                 onMoveRetry = viewModel::retryAdjustment,
                 onMoveCancel = viewModel::cancelManualMove,
                 onReturnToSession = { ordinal, id -> nav.go("session/$ordinal/${Uri.encode(id)}") },
+                onReturnToPlan = { routes -> routes.forEach { nav.go(it) } },
             )
             val reportPrompt = evaluator?.reportPrompt?.collectAsStateWithLifecycle()?.value == true
             if (evaluator != null && evaluatorOpen && evaluatorPanel != null) {
@@ -713,7 +731,7 @@ fun AppNavigation(
                 onOpen = { ordinal ->
                     viewModel.dismissDeletionNotice()
                     viewModel.openSavedPlan(ordinal)
-                    nav.go(Routes.plan(ordinal))
+                    nav.go(Routes.planDetail(ordinal))
                 },
                 onCreate = { viewModel.dismissDeletionNotice(); createPlan() },
                 onBack = ::back,
@@ -876,6 +894,63 @@ fun AppNavigation(
                     }
                 },
             )
+        }
+        // The plan detail screens read the stored plan by ordinal; a missing plan returns.
+        screen(nav, Routes.PLAN_DETAIL, arguments = listOf(navArgument(Routes.PLAN_ORDINAL) { type = NavType.IntType })) { entry ->
+            val plans by viewModel.plans.collectAsStateWithLifecycle()
+            val ordinal = entry.arguments?.getInt(Routes.PLAN_ORDINAL)
+            val plan = plans.firstOrNull { it.ordinal == ordinal }
+            if (plan == null) {
+                LaunchedEffect(entry) { nav.goBackAfterResume(entry) }
+            } else {
+                val today = viewModel.currentLocalDate()
+                val stats = remember(plan, today) { PlanStats.of(plan, today) }
+                val route = Routes.planDetail(plan.ordinal)
+                PlanDetailScreen(plan, stats, today, PlanDetailActions(
+                    onBack = { nav.goBack(entry) },
+                    onManage = { nav.go(Routes.plan(plan.ordinal)) },
+                    onRemainingStudy = { if (viewModel.startRemainingStudy(plan.ordinal)) nav.go(Routes.REMAINING_STUDY) },
+                    remainingStudyReason = viewModel.remainingStudyBlockReason(plan.ordinal),
+                    onReassess = { if (viewModel.startReassessment(plan.ordinal)) nav.go(Routes.REASSESSMENT) },
+                    reassessmentReason = viewModel.reassessmentBlockReason(plan.ordinal),
+                    onExport = { viewModel.startCalendarExport(plan.ordinal) },
+                    exportEnabled = exportBlocks.blockFor(plan.ordinal) == null && exportCount(plan) > 0,
+                    onTopics = { nav.go(Routes.planTopics(plan.ordinal)) },
+                    onTopic = { nav.go(Routes.planTopic(plan.ordinal, it)) },
+                    onLocate = { locateFromPlan(plan.ordinal, it, listOf(route)) },
+                ))
+            }
+        }
+        screen(nav, Routes.PLAN_TOPICS, arguments = listOf(navArgument(Routes.PLAN_ORDINAL) { type = NavType.IntType })) { entry ->
+            val plans by viewModel.plans.collectAsStateWithLifecycle()
+            val plan = plans.firstOrNull { it.ordinal == entry.arguments?.getInt(Routes.PLAN_ORDINAL) }
+            if (plan == null) {
+                LaunchedEffect(entry) { nav.goBackAfterResume(entry) }
+            } else {
+                val today = viewModel.currentLocalDate()
+                val stats = remember(plan, today) { PlanStats.of(plan, today) }
+                PlanTopicsScreen(plan, stats, onBack = { nav.goBack(entry) },
+                    onTopic = { nav.go(Routes.planTopic(plan.ordinal, it)) })
+            }
+        }
+        screen(nav, Routes.PLAN_TOPIC, arguments = listOf(navArgument(Routes.PLAN_ORDINAL) { type = NavType.IntType },
+            navArgument(Routes.TOPIC) { type = NavType.StringType })) { entry ->
+            val plans by viewModel.plans.collectAsStateWithLifecycle()
+            val plan = plans.firstOrNull { it.ordinal == entry.arguments?.getInt(Routes.PLAN_ORDINAL) }
+            val name = entry.arguments?.getString(Routes.TOPIC)
+            val today = viewModel.currentLocalDate()
+            val topic = plan?.let { remember(it, today) { PlanStats.of(it, today) } }?.topic(name.orEmpty())
+            if (plan == null || topic == null) {
+                LaunchedEffect(entry) { nav.goBackAfterResume(entry) }
+            } else {
+                PlanTopicScreen(plan, topic, onBack = { nav.goBack(entry) }, onLocate = {
+                    val routes = nav.currentBackStack.value.mapNotNull { stacked ->
+                        stacked.destination.route?.takeIf { it == Routes.PLAN_DETAIL || it == Routes.PLAN_TOPICS }
+                            ?.let { if (it == Routes.PLAN_DETAIL) Routes.planDetail(plan.ordinal) else Routes.planTopics(plan.ordinal) }
+                    }.distinct()
+                    locateFromPlan(plan.ordinal, it, routes + Routes.planTopic(plan.ordinal, topic.name))
+                })
+            }
         }
         // The route names the plan, so every plan view on the stack keeps its own plan; it reads
         // the stored plan, so an adjustment made above it is shown on return.

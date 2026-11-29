@@ -14,6 +14,15 @@ current on-screen choice in effect for the process.
 Use the toolbar or swipe an empty part of the calendar to page. Weeks run from
 Sunday to Saturday, as in the month grid and calendar-prototype.
 
+Opening a plan from the drawer or the saved-plan list shows its detail: preparation
+start and exam date with D-N, overall progress against the expected progress
+(the share of minutes scheduled up to today; unreported sessions count as 0%),
+counts by report status, time per topic, and the collapsible session list. A
+status filters the list; a session opens its week outlined, with a button back
+to the detail. Topics open their own progress and sessions. 주별 일정 · 계획 관리
+opens the previous plan screen (adjust, reports, delete). The drawer marks a
+plan that is behind with a red dot.
+
 Long-press a future study session of an adjustable plan and drag it to move it.
 Month view proposes the date under the finger and keeps the time; week and day
 views move it in 15-minute steps from its own time, also across days. Resting

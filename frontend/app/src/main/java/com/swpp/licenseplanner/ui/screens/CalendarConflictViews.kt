@@ -84,14 +84,19 @@ internal fun CalendarConflictList(conflicts: List<CalendarConflict>, onLocate: (
 
 /** The prototype's bottom button back to the conflict list after a session was located. */
 @Composable
-internal fun ConflictReturnNotice(modifier: Modifier, onReturn: () -> Unit, onDismiss: () -> Unit) {
+internal fun ConflictReturnNotice(
+    modifier: Modifier,
+    label: String = "충돌 일정 목록으로 돌아가기",
+    onReturn: () -> Unit,
+    onDismiss: () -> Unit,
+) {
     Row(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFFEAF5ED))
         .border(1.dp, Color(0xFFC9DECF), RoundedCornerShape(14.dp)).testTag("calendar-conflict-return"),
         verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).clickable(role = Role.Button, onClick = onReturn).padding(vertical = 14.dp, horizontal = 12.dp),
             horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
             CalendarIconGlyph(CalendarIcon.Back, Color(0xFF357548), 19.dp)
-            Text("충돌 일정 목록으로 돌아가기", Modifier.padding(start = 9.dp), fontSize = 13.sp,
+            Text(label, Modifier.padding(start = 9.dp), fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold, color = Color(0xFF357548))
         }
         Box(Modifier.size(44.dp).clickable(onClick = onDismiss).semantics { contentDescription = "돌아가기 안내 닫기" },

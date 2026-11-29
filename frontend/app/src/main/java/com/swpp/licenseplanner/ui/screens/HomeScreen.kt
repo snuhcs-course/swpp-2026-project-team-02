@@ -125,13 +125,22 @@ internal fun HomeScreen(
     onMoveCancel: () -> Unit = {},
     /** Returns to a session's detail after a move opened from its conflict notice ends. */
     onReturnToSession: (ordinal: Int, scheduleId: String) -> Unit = { _, _ -> },
+    onReturnToPlan: (routes: List<String>) -> Unit = {},
 ) {
     val today = currentDate()
     val selectedDate = calendar.selectedDate
     val hidden = calendar.hiddenPlans
     val activePlans = remember(plans, hidden) { plans.filter { it.ordinal !in hidden } }
     val phone = (phoneDisplay as? CalendarDisplay.Ready)?.events.orEmpty()
-    val listed = remember(activePlans, notices, phone) { calendarEntries(activePlans, notices, phone) }
+    val located = calendar.spotlight?.first?.takeIf { it in hidden }
+    val listed = remember(activePlans, notices, phone, located, calendar.spotlight) {
+        val shown = calendarEntries(activePlans, notices, phone)
+        // A session of a hidden plan located from its detail screen is shown alone while outlined.
+        val extra = plans.firstOrNull { it.ordinal == located }?.let { plan ->
+            calendarEntries(listOf(plan), notices).filter { it.id == calendar.spotlight?.second }
+        }.orEmpty()
+        (shown + extra).sortedWith(compareBy({ it.start }, { it.planOrdinal }, { it.id }))
+    }
     val conflicts = remember(listed) { calendarConflicts(listed, currentMinute()).sortedBy { it.entry.start } }
     val spotlight = calendar.spotlight
     val entries = remember(listed, conflicts, spotlight) {
@@ -383,6 +392,12 @@ internal fun HomeScreen(
                 Modifier.align(Alignment.BottomCenter).padding(horizontal = 20.dp, vertical = 16.dp),
                 onReturn = { calendar.conflictReturn = false; calendar.conflictListOpen = true },
                 onDismiss = { calendar.conflictReturn = false })
+            val planReturn = calendar.planReturn
+            if (planReturn != null && !calendar.conflictReturn && !move.active) ConflictReturnNotice(
+                Modifier.align(Alignment.BottomCenter).padding(horizontal = 20.dp, vertical = 16.dp),
+                label = "계획 상세로 돌아가기",
+                onReturn = { calendar.planReturn = null; onReturnToPlan(planReturn) },
+                onDismiss = { calendar.planReturn = null })
             }
             // Evaluator builds only; ordinary builds pass no handler and show no entry.
             onEvaluator?.let { open ->
