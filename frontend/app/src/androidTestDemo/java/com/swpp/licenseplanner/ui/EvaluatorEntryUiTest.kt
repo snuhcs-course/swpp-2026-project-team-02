@@ -71,6 +71,7 @@ class EvaluatorEntryUiTest {
             onResume = {},
             onCreate = {},
             onAdjust = {},
+            onOpenPlan = {},
             onRetryLoad = {},
             onRetrySave = {},
             onEvaluator = panel?.let { { open = true } },
