@@ -1,21 +1,19 @@
-"""P9 plan-quality adjustments for diagnosed plans (Iteration 5).
-
-Three changes on top of the P10 topic split, all keeping every topic's total
-and the weak-topic order. They apply when the plan has at least
-MIN_DATES_FOR_BUFFER study dates; shorter plans keep using all usable time.
-
-1. Buffer days: the end of the last study date, the last date before the final review
-   window and every BUFFER_EVERY-th date counting back from it are left empty,
-   so a missed session has a later free slot to move to.
-2. Final review: the dates holding the last FINAL_SHARE of the study minutes
-   rotate through the weakest topics, the weakest last, in sessions of about
-   REVIEW_SESSION minutes, instead of finishing one topic's contiguous block.
-3. Session cap: blocks longer than MAX_SESSION_MINUTES are split into equal
-   back-to-back sessions so that a missed one fits a buffer day.
-"""
+"""Reserve usable recovery time for diagnosed plans when placement improves."""
 from __future__ import annotations
 
-from .topic_budget import rebalance_topic_minutes
+from dataclasses import replace
+from datetime import date, datetime, timedelta
+from fractions import Fraction
+
+from schedule_adjuster.models import ScheduleEntry
+from schedule_adjuster.schedule_logic import move_study_entry
+from schedule_adjuster.study_sessions import MIN_STUDY_SESSION, study_sessions
+
+from .catalog import Certification
+from .models import PlanRequest, StudyBlock, TopicStatistics
+from .scheduler import generate_schedule, usable_segments_by_date
+from .settings import EXTERNAL_SCHEDULE_ID_PREFIX
+from .topic_budget import rebalance_topic_minutes, validate_topic_budget
 
 FINAL_SHARE = 0.2
 MIN_DATES_FOR_BUFFER = 6  # shorter plans keep using all usable time
@@ -23,6 +21,8 @@ BUFFER_EVERY = 4
 MIN_REVIEW_MINUTES = 30
 REVIEW_SESSION = 45
 MAX_SESSION_MINUTES = 60
+SHORT_BLOCK_MINUTES = 15
+MAX_RECOVERY_CHECKS = 8
 
 
 def final_window_dates(workload: list[dict]) -> set[str]:
@@ -37,30 +37,114 @@ def final_window_dates(workload: list[dict]) -> set[str]:
     return chosen
 
 
-def reserve_buffer_days(workload: list[dict], minimum_total: int) -> list[dict]:
-    """Leave buffer dates empty so a missed session has somewhere to go.
+def _buffered_workloads(workload: list[dict], segments_by_day: dict[date, list[tuple[datetime, datetime]]]):
+    """Reserve the tail of the last continuous interval, even across midnight."""
+    segments = [segment for day in sorted(segments_by_day) for segment in segments_by_day[day]]
+    start, end = segments[-1]
+    for earlier_start, earlier_end in reversed(segments[:-1]):
+        if earlier_end != start:
+            break
+        start = earlier_start
+    tried = set()
+    review_window_minutes = FINAL_SHARE * sum(item["minutes"] for item in workload)
+    for duration in (timedelta(minutes=MAX_SESSION_MINUTES), MIN_STUDY_SESSION):
+        buffer_start = end - duration
+        if buffer_start - start < MIN_STUDY_SESSION:
+            buffer_start = start
+        # Reserve recovery time inside the final window without consuming the whole window.
+        if buffer_start in tried or (end - buffer_start).total_seconds() / 60 >= review_window_minutes:
+            continue
+        tried.add(buffer_start)
+        late_only = []
+        for item in workload:
+            day = datetime.strptime(item["date"], "%Y/%m/%d").date()
+            remaining = sum(int((min(right, buffer_start) - left).total_seconds() // 60)
+                            for left, right in segments_by_day[day] if left < buffer_start)
+            if remaining:
+                late_only.append({**item, "minutes": remaining})
+        earlier = [item for item in workload if item["date"] < buffer_start.strftime("%Y/%m/%d")]
+        final = final_window_dates(earlier)
+        early = [item for item in earlier if item["date"] not in final]
+        buffers = {item["date"] for back, item in enumerate(reversed(early)) if back % BUFFER_EVERY == 0}
+        if buffers:
+            yield buffer_start, [item for item in late_only if item["date"] not in buffers]
+        yield buffer_start, late_only
 
-    The adjuster moves a missed session only after the last session of the
-    same topic, so the end of the last study date (MAX_SESSION_MINUTES, or the
-    whole date when it is short) stays free: it lies after every review session. Earlier buffers are the last date before
-    the final window and every BUFFER_EVERY-th date counting back from it.
-    """
-    ordered = sorted(workload, key=lambda row: row["date"])
-    if len(ordered) < 3:
-        return workload
-    last = ordered[-1]
-    rest = ordered[:-1]
-    final = final_window_dates(rest)
-    early = [item for item in rest if item["date"] not in final]
-    buffers = {item["date"] for back, item in enumerate(reversed(early)) if back % BUFFER_EVERY == 0}
-    kept = [item for item in rest if item["date"] not in buffers]
-    # Keep the last MAX_SESSION_MINUTES of the last date free (the whole date when it is short),
-    # so the final day still holds review and a missed session still fits after it.
-    if last["minutes"] - MAX_SESSION_MINUTES >= MIN_REVIEW_MINUTES:
-        kept.append({**last, "minutes": last["minutes"] - MAX_SESSION_MINUTES})
-    if sum(item["minutes"] for item in kept) < minimum_total or not kept:
-        return workload  # too little time: keep the original workload
-    return kept
+
+def _study_entries(schedule: list[StudyBlock]) -> tuple[ScheduleEntry, ...]:
+    return tuple(ScheduleEntry(row.schedule_id, row.start_datetime, row.end_datetime, row.topic) for row in schedule)
+
+
+def _short_block_count(entries: tuple[ScheduleEntry, ...]) -> int:
+    minimum = timedelta(minutes=SHORT_BLOCK_MINUTES)
+    return sum(row.end_datetime - row.start_datetime < minimum for row in entries)
+
+
+def _recovery_rate(study: tuple[ScheduleEntry, ...], busy: tuple[ScheduleEntry, ...],
+                   request: PlanRequest, before: datetime) -> Fraction:
+    """Check up to eight topics using the actual adjuster and the longest earlier row per topic."""
+    representatives = {}
+    for row in study:
+        if row.end_datetime > before:
+            continue
+        current = representatives.get(row.topic)
+        if current is None or row.end_datetime - row.start_datetime > current.end_datetime - current.start_datetime:
+            representatives[row.topic] = row
+    sample = list(representatives.values())[:MAX_RECOVERY_CHECKS]
+    moved = 0
+    entries = busy + study
+    for row in sample:
+        try:
+            move_study_entry(entries, row.schedule_id, request.weekly_availability, request.exam_date)
+        except ValueError:
+            continue
+        moved += 1
+    return Fraction(moved, len(sample)) if sample else Fraction(0)
+
+
+def improve_diagnosed_plan(request: PlanRequest, cert: Certification, statistics: tuple[TopicStatistics, ...],
+                           workload: list[dict], baseline: tuple[list[StudyBlock], list[dict], dict[str, int]],
+                           ) -> tuple[list[StudyBlock], list[dict], dict[str, int]]:
+    """Keep a buffer only if it improves recovery without eroding study blocks."""
+    baseline_schedule, _, baseline_budget = baseline
+    # A plan with less than one full study session per topic on average is already tight.
+    if sum(baseline_budget.values()) < len(baseline_budget) * MIN_REVIEW_MINUTES:
+        return baseline
+    baseline_entries = _study_entries(baseline_schedule)
+    baseline_short = _short_block_count(baseline_entries)
+    baseline_rate = Fraction(baseline_short, len(baseline_entries))
+    minimum = {topic: min(minutes, SHORT_BLOCK_MINUTES) for topic, minutes in baseline_budget.items()}
+    segments = usable_segments_by_date(request)
+    busy = tuple(ScheduleEntry(f"{EXTERNAL_SCHEDULE_ID_PREFIX}-{row.schedule_id}", row.start_datetime,
+                               row.end_datetime, row.topic) for row in request.busy_periods)
+    weakest_first = [s.topic for s in sorted(statistics, key=lambda s: (s.score_percent, s.topic.casefold()))]
+    baseline_recovery = {}
+    for buffer_start, candidate_workload in _buffered_workloads(workload, segments):
+        total = sum(row["minutes"] for row in candidate_workload)
+        if total < sum(minimum.values()):
+            continue
+        plan, budget = rebalance_topic_minutes(statistics, candidate_workload)
+        if any(budget[topic] < minutes for topic, minutes in minimum.items()):
+            continue
+        validate_topic_budget(statistics, budget, total)
+        review_options = []
+        for duration in (REVIEW_SESSION, MIN_REVIEW_MINUTES, MAX_SESSION_MINUTES):
+            reviewed = add_final_review(plan, weakest_first, statistics, duration)
+            if reviewed != plan and reviewed not in review_options:
+                review_options.append(reviewed)
+        for candidate in (*review_options, plan):
+            schedule = split_long_blocks(generate_schedule(request, cert, statistics, candidate, preserve_topic_order=True))
+            study = _study_entries(schedule)
+            short = _short_block_count(study)
+            if short > baseline_short or Fraction(short, len(study)) > baseline_rate:
+                continue
+            if any(end - start < MIN_STUDY_SESSION for start, end in study_sessions(study)):
+                continue
+            if buffer_start not in baseline_recovery:
+                baseline_recovery[buffer_start] = _recovery_rate(baseline_entries, busy, request, buffer_start)
+            if _recovery_rate(study, busy, request, buffer_start) > baseline_recovery[buffer_start]:
+                return schedule, candidate, budget
+    return baseline
 
 
 def _merge(rows: list[dict]) -> list[dict]:
@@ -75,7 +159,8 @@ def _merge(rows: list[dict]) -> list[dict]:
     return merged
 
 
-def add_final_review(plan: list[dict], weakest_first: list[str], statistics) -> list[dict]:
+def add_final_review(plan: list[dict], weakest_first: list[str], statistics,
+                     review_minutes: int = REVIEW_SESSION) -> list[dict]:
     """Rotate the final window through the weakest topics, keeping every topic and date total.
 
     The final dates are split into sessions of about REVIEW_SESSION minutes,
@@ -97,7 +182,7 @@ def add_final_review(plan: list[dict], weakest_first: list[str], statistics) -> 
     sessions = []
     for day in final:
         capacity = per_date[day]
-        pieces = max(1, capacity // REVIEW_SESSION)
+        pieces = max(1, capacity // review_minutes)
         base, extra = divmod(capacity, pieces)
         sessions += [(day, base + (1 if k < extra else 0)) for k in range(pieces)]
     # Fill the sessions from the exam backwards, weakest topic first, so the
@@ -128,8 +213,6 @@ def split_long_blocks(schedule: list, max_minutes: int = MAX_SESSION_MINUTES) ->
     A missed 120-minute block then needs two 60-minute free slots instead of one
     120-minute slot; each piece stays at least max_minutes / 2 long.
     """
-    from dataclasses import replace
-    from datetime import timedelta
     pieces = []
     for block in schedule:
         minutes = int((block.end_datetime - block.start_datetime).total_seconds() // 60)

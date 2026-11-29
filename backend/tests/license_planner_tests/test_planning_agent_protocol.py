@@ -13,7 +13,6 @@ import openrouter_client
 from api_service import build_plan_request
 from license_planner.agent import AGENT_MAX_STEPS, PlanningAgent
 from license_planner.settings import load_model as planner_load_model
-from license_planner.plan_quality import reserve_buffer_days
 from license_planner.tools import PlannerTools, usable_date_minutes
 from openrouter_client import InferenceConfigurationError, InferenceError
 
@@ -349,9 +348,9 @@ class PlanningSummaryAndModelInputTests(unittest.TestCase):
             usable = [{"date": day, "minutes": minutes}
                       for day, minutes in sorted(usable_date_minutes(tools.request).items())]
             self.assertEqual((len(usable), {row["minutes"] for row in usable}), (27, {150}))
-            expected = {datetime.strptime(row["date"], "%Y/%m/%d").date(): row["minutes"]
-                        for row in reserve_buffer_days(usable, len(tools.topic_statistics))}
-            self.assertEqual(days, expected)
+            self.assertEqual(days[max(days)], 90)
+            self.assertTrue(all(minutes == 150 for day, minutes in days.items() if day != max(days)))
+            self.assertLess(len(days), len(usable))
 
     def test_request_without_date_capacities_still_omits_calendar_occurrences(self):
         busy = busy_calendar([(0, 30)])

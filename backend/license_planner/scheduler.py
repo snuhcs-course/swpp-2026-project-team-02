@@ -112,7 +112,7 @@ def _split_usable_segments(request: PlanRequest) -> tuple[dict[date, list[tuple[
     return usable, dropped
 
 
-def _free_segments_by_day(request: PlanRequest) -> dict[date, list[tuple[datetime, datetime]]]:
+def usable_segments_by_date(request: PlanRequest) -> dict[date, list[tuple[datetime, datetime]]]:
     """Usable free intervals per date, shared by capacity checks and placement."""
     return _split_usable_segments(request)[0]
 
@@ -125,7 +125,7 @@ def short_segment_minutes(request: PlanRequest) -> int:
 def usable_minutes_by_date(request: PlanRequest) -> dict[date, int]:
     """Whole usable free minutes per date, using the same segments as placement."""
     return {day: sum(_segment_minutes(start, end) for start, end in segments)
-            for day, segments in _free_segments_by_day(request).items()}
+            for day, segments in usable_segments_by_date(request).items()}
 
 
 def available_minutes(request: PlanRequest) -> int:
@@ -142,8 +142,8 @@ def generate_schedule(request: PlanRequest, cert: Certification,
     legacy proposal when no topic statistics exist. This function validates
     date/topic/time constraints and packs the plan into free segments of at
     least MIN_STUDY_SESSION_MINUTES continuous minutes; shorter free segments
-    stay empty. Topic blocks inside a segment may be any positive length, and no
-    daily block-count limit applies. Diagnosed plans fill each usable segment.
+    stay empty. Diagnosed workloads may reserve some of these segments. Topic
+    blocks inside a segment may be any positive length.
     Legacy proposals can fill them partially, but every resulting session must
     still meet the minimum.
     """
@@ -184,7 +184,7 @@ def generate_schedule(request: PlanRequest, cert: Certification,
         missing = sorted(set(topic_order) - set(planned_topic_totals))
         raise ValueError(f"daily_topic_minutes must include each assessed topic; missing={missing}")
 
-    free_by_day = _free_segments_by_day(request)
+    free_by_day = usable_segments_by_date(request)
     for plan_date, topic_minutes in planned_by_day.items():
         capacity = sum(_segment_minutes(start, end) for start, end in free_by_day.get(plan_date, []))
         requested = sum(topic_minutes.values())

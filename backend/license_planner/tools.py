@@ -10,7 +10,7 @@ from .scheduler import (
     summarize_topic_results, usable_minutes_by_date,
 )
 from .settings import DATETIME_FORMAT
-from .plan_quality import MIN_DATES_FOR_BUFFER, add_final_review, reserve_buffer_days, split_long_blocks
+from .plan_quality import MIN_DATES_FOR_BUFFER, improve_diagnosed_plan
 from .topic_budget import POLICY_VERSION, PLACEMENT_POLICY_VERSION, rebalance_topic_minutes, validate_topic_budget
 
 
@@ -205,21 +205,13 @@ class PlannerTools:
                 if not workload:
                     # 날짜·가능 시간 누락은 일정 배치기의 기존 오류 문구로 보고합니다.
                     generate_schedule(self.request, cert, self.topic_statistics, [])
-                # P9: on plans long enough to spare time, keep buffer slots for missed sessions,
-                # rotate the final window for review and split long blocks (plan_quality.py).
-                quality = len(workload) >= MIN_DATES_FOR_BUFFER
-                if quality:
-                    workload = reserve_buffer_days(workload, len(self.topic_statistics))
                 normalized_plan, topic_budget = rebalance_topic_minutes(self.topic_statistics, workload)
-                if quality:
-                    weakest_first = [s.topic for s in sorted(self.topic_statistics,
-                                                             key=lambda s: (s.score_percent, s.topic.casefold()))]
-                    normalized_plan = add_final_review(normalized_plan, weakest_first, self.topic_statistics)
                 schedule = generate_schedule(self.request, cert, self.topic_statistics, normalized_plan,
                                              preserve_topic_order=True)
-                if quality:
-                    schedule = split_long_blocks(schedule)
-                total = sum(row["minutes"] for row in workload)
+                if len(workload) >= MIN_DATES_FOR_BUFFER:
+                    schedule, normalized_plan, topic_budget = improve_diagnosed_plan(
+                        self.request, cert, self.topic_statistics, workload, (schedule, normalized_plan, topic_budget))
+                total = sum(topic_budget.values())
                 return self._accept_schedule(schedule, normalized_plan, topic_budget, total)
             if daily_minutes is not None:
                 raise ValueError("daily_minutes requires diagnosed topic statistics; analyze results first")

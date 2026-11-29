@@ -1,11 +1,12 @@
 """Tests for the P9 plan-quality adjustments (buffer time, final review, long blocks)."""
 import unittest
 from collections import defaultdict
+from dataclasses import replace
 from datetime import datetime, timedelta
 
 from license_planner.models import PlanRequest, ProblemResult, StudyBlock
 from license_planner.plan_quality import (MAX_SESSION_MINUTES, MIN_DATES_FOR_BUFFER, add_final_review,
-                                          final_window_dates, reserve_buffer_days, split_long_blocks)
+                                          final_window_dates, split_long_blocks)
 from license_planner.tools import PlannerTools
 from license_planner.user_availability import parse_weekly_availability
 from schedule_adjuster.models import ScheduleEntry
@@ -31,16 +32,35 @@ def three_week_request():
 
 
 class BufferDaysTests(unittest.TestCase):
-    def test_buffers_leave_dates_empty_and_free_the_end_of_the_last_date(self):
-        days = workload(12)
-        kept = {row["date"]: row["minutes"] for row in reserve_buffer_days(days, 3)}
-        self.assertLess(len(kept), 12)
-        self.assertEqual(kept[days[-1]["date"]], 90 - MAX_SESSION_MINUTES)
-        self.assertTrue(all(kept[d] == 90 for d in kept if d != days[-1]["date"]))
+    def plan_six_days(self, topics, day_minutes, *, extra_saturday_window=None):
+        windows = {day: [{"start": "09:00", "duration_minutes": day_minutes}]
+                   for day in ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday")}
+        if extra_saturday_window is not None:
+            windows["saturday"].append(extra_saturday_window)
+        request = replace(three_week_request(), exam_date=datetime(2026, 11, 14, 23, 59),
+                          problem_results=tuple(ProblemResult(i + 1, f"topic-{i}", 10, i) for i in range(topics)),
+                          weekly_availability=parse_weekly_availability(windows))
+        tools = PlannerTools(request)
+        tools.analyze_exam_results()
+        result = tools.build_study_schedule()
+        self.assertIsInstance(result, dict, result)
+        return tools, result
 
-    def test_too_little_time_keeps_the_original_workload(self):
-        days = workload(8, minutes=1)
-        self.assertEqual(reserve_buffer_days(days, 8), days)
+    def test_buffer_clears_the_whole_late_window_instead_of_leaving_one_minute(self):
+        tools, result = self.plan_six_days(3, 90, extra_saturday_window={"start": "13:00", "duration_minutes": 61})
+        self.assertLess(result["total_planned_minutes"], result["usable_minutes"])
+        last_day = [block for block in tools.schedule if block.start_datetime.day == 14]
+        self.assertTrue(last_day)
+        self.assertEqual(last_day[-1].end_datetime, datetime(2026, 11, 14, 10, 30))
+        self.assertTrue(all(block.end_datetime - block.start_datetime >= timedelta(minutes=15) for block in tools.schedule))
+        entries = tuple(ScheduleEntry(b.schedule_id, b.start_datetime, b.end_datetime, b.topic) for b in tools.schedule)
+        moved = move_study_entry(entries, entries[0].schedule_id, tools.request.weekly_availability, tools.request.exam_date)
+        self.assertNotEqual(entries[0], moved[0])
+
+    def test_tight_six_day_plan_keeps_all_minutes_and_all_topics(self):
+        _, result = self.plan_six_days(8, 30)
+        self.assertEqual(result["total_planned_minutes"], 180)
+        self.assertEqual(len(result["topic_budget"]), 8)
 
     def test_short_plans_are_left_unchanged_by_the_planner(self):
         request = three_week_request()

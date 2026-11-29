@@ -9,7 +9,6 @@ import unittest
 from unittest.mock import patch
 
 from license_planner.models import BusyPeriod, PlanRequest, ProblemResult, TopicStatistics
-from license_planner.plan_quality import reserve_buffer_days
 from license_planner.tools import PlannerTools
 from license_planner.topic_budget import calculate_topic_budget, rebalance_topic_minutes, validate_topic_budget
 from license_planner.user_availability import parse_weekly_availability
@@ -285,12 +284,10 @@ class TopicBudgetPlacementTests(unittest.TestCase):
         self.assertIsInstance(result, dict)
         self.assertEqual(len(result["topic_budget"]), 9)
         days = self.daily_totals(tools)
-        usable = [{"date": (datetime(2026, 11, 9) + timedelta(days=i)).strftime("%Y/%m/%d"), "minutes": 120}
-                  for i in range(90)]
-        expected = {row["date"]: row["minutes"] for row in reserve_buffer_days(usable, 9)}
-        self.assertEqual(days, expected)
         self.assertLess(len(days), 90)  # buffer dates stay empty
-        self.assertEqual(result["total_planned_minutes"], sum(expected.values()))
+        self.assertEqual(days["2027/02/06"], 60)
+        self.assertEqual(set(days.values()), {60, 120})
+        self.assertEqual(result["total_planned_minutes"], sum(days.values()))
 
     def test_date_only_does_not_invent_diagnostic_scores(self):
         request = replace(self.make_tools().request, problem_results=())

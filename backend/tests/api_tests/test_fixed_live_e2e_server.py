@@ -395,7 +395,9 @@ class IsolatedScriptedServerTests(unittest.TestCase):
 
     def test_scripted_planning_uses_the_request_period_overrides_and_overnight_windows(self):
         with running_server(planning="scripted", storage_dir=self.storage) as server:
-            plan = self.generate(server)
+            # Fill both override windows so this test can inspect their exact boundaries.
+            with patch("license_planner.tools.MIN_DATES_FOR_BUFFER", 10 ** 6):
+                plan = self.generate(server)
 
         self.assertEqual([call["tool"] for call in plan["tool_calls"]],
                          ["analyze_exam_results", "build_study_schedule"])
