@@ -27,6 +27,12 @@ interface EvaluatorCollector : TelemetrySink {
      * from usage diagnostics; none are offered when the collector is unavailable.
      */
     val stabilityReports: StabilityReports get() = StabilityReports.None
+
+    /**
+     * Beta's problem-report form, or null when none is configured. Opening it needs no
+     * collector, so it is offered even when diagnostics are unavailable.
+     */
+    val problemReportForm: ProblemReportForm? get() = null
 }
 
 /**

@@ -23,6 +23,11 @@ val evaluatorPhases = setOf("alpha", "beta", "verify")
 val evaluatorFirebaseConfig: String? = providers.gradleProperty(evaluatorFirebaseConfigProperty).orNull
 val evaluatorPhase: String? = providers.gradleProperty(evaluatorPhaseProperty).orNull
 val evaluatorFeedbackUrl: String? = providers.gradleProperty(evaluatorFeedbackUrlProperty).orNull
+// Beta's problem-report form prefills the build and device details into these form field IDs.
+val evaluatorFeedbackBuildFieldProperty = "licensePlanner.evaluatorFeedbackBuildField"
+val evaluatorFeedbackDeviceFieldProperty = "licensePlanner.evaluatorFeedbackDeviceField"
+val evaluatorFeedbackBuildField: String? = providers.gradleProperty(evaluatorFeedbackBuildFieldProperty).orNull
+val evaluatorFeedbackDeviceField: String? = providers.gradleProperty(evaluatorFeedbackDeviceFieldProperty).orNull
 // Opt-in QA builds add the crash and ANR triggers; omitted, the evaluator gets the no-op extras.
 val evaluatorQaProperty = "licensePlanner.evaluatorQa"
 val evaluatorQa: Boolean = when (val value = providers.gradleProperty(evaluatorQaProperty).orNull) {
@@ -59,6 +64,14 @@ abstract class ValidateEvaluatorInputs : DefaultTask() {
     abstract val feedbackUrl: Property<String>
 
     @get:Input
+    @get:Optional
+    abstract val feedbackBuildField: Property<String>
+
+    @get:Input
+    @get:Optional
+    abstract val feedbackDeviceField: Property<String>
+
+    @get:Input
     abstract val phases: SetProperty<String>
 
     @TaskAction
@@ -87,15 +100,27 @@ abstract class ValidateEvaluatorInputs : DefaultTask() {
             if (phaseValue == "beta") {
                 throw GradleException("$urlName is required for a beta evaluator build: pass the HTTPS feedback form URL.")
             }
-            return
+        } else {
+            val uri = try {
+                URI(url)
+            } catch (error: URISyntaxException) {
+                null
+            }
+            if (uri == null || uri.scheme?.lowercase(Locale.ROOT) != "https" || uri.host.isNullOrBlank()) {
+                throw GradleException("$urlName must be an absolute https:// URL with a host.")
+            }
         }
-        val uri = try {
-            URI(url)
-        } catch (error: URISyntaxException) {
-            null
-        }
-        if (uri == null || uri.scheme?.lowercase(Locale.ROOT) != "https" || uri.host.isNullOrBlank()) {
-            throw GradleException("$urlName must be an absolute https:// URL with a host.")
+        listOf(
+            "licensePlanner.evaluatorFeedbackBuildField" to feedbackBuildField.orNull,
+            "licensePlanner.evaluatorFeedbackDeviceField" to feedbackDeviceField.orNull,
+        ).forEach { (name, field) ->
+            if (field == null) {
+                if (phaseValue == "beta") {
+                    throw GradleException("$name is required for a beta evaluator build: pass the form field ID that receives the prefilled value, such as entry.123456789.")
+                }
+            } else if (!field.matches(Regex("[A-Za-z0-9._-]+"))) {
+                throw GradleException("$name must be a form field ID of letters, digits, '.', '_' or '-', such as entry.123456789.")
+            }
         }
     }
 }
@@ -278,6 +303,10 @@ android {
             matchingFallbacks += "release"
             val phase = evaluatorPhase?.takeIf { it in evaluatorPhases } ?: ""
             buildConfigField("String", "EVALUATOR_PHASE", "\"$phase\"")
+            // Checked by validateLiveEvaluatorInputs before packaging; empty when not supplied.
+            buildConfigField("String", "EVALUATOR_FEEDBACK_URL", "\"${evaluatorFeedbackUrl.orEmpty()}\"")
+            buildConfigField("String", "EVALUATOR_FEEDBACK_BUILD_FIELD", "\"${evaluatorFeedbackBuildField.orEmpty()}\"")
+            buildConfigField("String", "EVALUATOR_FEEDBACK_DEVICE_FIELD", "\"${evaluatorFeedbackDeviceField.orEmpty()}\"")
         }
     }
     sourceSets {
@@ -342,6 +371,8 @@ val validateLiveEvaluatorInputs = tasks.register<ValidateEvaluatorInputs>("valid
     repositoryRoot.set(rootDir.parentFile.absolutePath)
     evaluatorPhase?.let { phase.set(it) }
     evaluatorFeedbackUrl?.let { feedbackUrl.set(it) }
+    evaluatorFeedbackBuildField?.let { feedbackBuildField.set(it) }
+    evaluatorFeedbackDeviceField?.let { feedbackDeviceField.set(it) }
     phases.set(evaluatorPhases)
 }
 tasks.matching { it.name == "preLiveEvaluatorBuild" }.configureEach {

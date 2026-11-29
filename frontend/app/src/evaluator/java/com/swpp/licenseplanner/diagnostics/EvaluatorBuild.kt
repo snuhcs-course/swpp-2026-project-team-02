@@ -80,6 +80,12 @@ private class FirebaseEvaluatorCollector(
     override val stabilityReports: StabilityReports =
         if (available) CrashlyticsStabilityReports else StabilityReports.None
 
+    override val problemReportForm: ProblemReportForm? = ProblemReportForm.of(
+        BuildConfig.EVALUATOR_FEEDBACK_URL,
+        BuildConfig.EVALUATOR_FEEDBACK_BUILD_FIELD,
+        BuildConfig.EVALUATOR_FEEDBACK_DEVICE_FIELD,
+    )
+
     override val activeDays: ActiveDayLog = object : ActiveDayLog {
         override fun claim(phase: String, day: LocalDate): Boolean {
             val key = ACTIVE_DAY_PREFIX + phase

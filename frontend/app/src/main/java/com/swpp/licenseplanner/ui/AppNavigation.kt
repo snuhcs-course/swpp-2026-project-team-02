@@ -67,6 +67,7 @@ import com.swpp.licenseplanner.ui.screens.HomeScreen
 import com.swpp.licenseplanner.ui.components.EvaluatorDialog
 import com.swpp.licenseplanner.ui.components.PendingReportsDialog
 import com.swpp.licenseplanner.ui.components.PendingReportsSection
+import com.swpp.licenseplanner.ui.components.ProblemReportSection
 import com.swpp.licenseplanner.ui.screens.LevelScreen
 import com.swpp.licenseplanner.ui.screens.PlanAdjustmentScreen
 import com.swpp.licenseplanner.ui.screens.PlanListScreen
@@ -481,9 +482,20 @@ fun AppNavigation(
                 EvaluatorDialog(
                     panel = evaluatorPanel,
                     onUsageDiagnostics = { enabled -> evaluator.setUsageDiagnostics(enabled) },
-                    onClose = { evaluatorOpen = false },
+                    onClose = {
+                        evaluator.closeProblemReport()
+                        evaluatorOpen = false
+                    },
                     pendingReports = {
                         PendingReportsSection(evaluatorPanel.pendingReports, evaluator::sendReports, evaluator::discardReports)
+                    },
+                    problemReport = {
+                        ProblemReportSection(
+                            state = evaluatorPanel.problemReport,
+                            onStart = evaluator::startProblemReport,
+                            onOpen = evaluator::openReportForm,
+                            onClose = evaluator::closeProblemReport,
+                        )
                     },
                     extras = evaluatorExtras,
                 )

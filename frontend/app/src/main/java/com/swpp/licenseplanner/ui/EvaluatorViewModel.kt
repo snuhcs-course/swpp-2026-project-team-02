@@ -5,6 +5,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.swpp.licenseplanner.diagnostics.EvaluatorCollector
+import com.swpp.licenseplanner.diagnostics.ReportFormOpener
+import com.swpp.licenseplanner.diagnostics.ReportMetadata
 import com.swpp.licenseplanner.diagnostics.StabilityReports
 import com.swpp.licenseplanner.diagnostics.TaskTelemetry
 import com.swpp.licenseplanner.diagnostics.taskTelemetry
@@ -33,11 +35,27 @@ enum class PendingReports {
     Discarded,
 }
 
+/** Beta's problem report, from the details preview to the tester's own browser form. */
+sealed interface ProblemReport {
+    /** Only the 문제 신고 action is shown. */
+    data object Closed : ProblemReport
+
+    /** The build and device details the form will receive, before anything opens. */
+    data class Preview(val metadata: ReportMetadata) : ProblemReport
+
+    /** The form opened in the browser; the tester reviews and submits it there, or not at all. */
+    data class Opened(val metadata: ReportMetadata) : ProblemReport
+
+    /** The form could not open; the same details are offered for copying. */
+    data class CannotOpen(val metadata: ReportMetadata) : ProblemReport
+}
+
 /** What the evaluator's `테스트 참여 및 피드백` dialog shows. */
 data class EvaluatorPanel(
     val phase: String,
     val usageDiagnostics: UsageDiagnostics,
     val pendingReports: PendingReports = PendingReports.None,
+    val problemReport: ProblemReport = ProblemReport.Closed,
 ) {
     /** Only Beta offers an in-app problem report; Alpha problems go on the observer sheet. */
     val offersProblemReport: Boolean get() = phase == BETA_PHASE
@@ -52,10 +70,16 @@ data class EvaluatorPanel(
  * telemetry instance serves the whole activity and a withdrawal reaches every open attempt.
  * Ordinary builds have no collector: no panel and [TaskTelemetry.Off].
  */
-class EvaluatorViewModel(private val collector: EvaluatorCollector?, demo: Boolean) : ViewModel() {
+class EvaluatorViewModel(
+    private val collector: EvaluatorCollector?,
+    demo: Boolean,
+    private val reportMetadata: () -> ReportMetadata = ReportMetadata::current,
+) : ViewModel() {
     val telemetry: TaskTelemetry = collector.taskTelemetry(demo)
 
     private var reports = PendingReports.None
+
+    private var problemReport: ProblemReport = ProblemReport.Closed
 
     private val _panel = MutableStateFlow(collector?.let(::panelOf))
 
@@ -106,6 +130,37 @@ class EvaluatorViewModel(private val collector: EvaluatorCollector?, demo: Boole
         _reportPrompt.value = false
     }
 
+    /** Shows the details a Beta problem report passes on; other phases offer no report. */
+    fun startProblemReport() {
+        val collector = collector ?: return
+        if (!panelOf(collector).offersProblemReport) return
+        problemReport = ProblemReport.Preview(reportMetadata())
+        _panel.value = panelOf(collector)
+    }
+
+    /**
+     * Opens the previewed report form with only the previewed details prefilled. Without a
+     * configured form or an app that can open it, the details are offered for copying instead.
+     * Nothing is submitted or recorded here.
+     */
+    fun openReportForm(opener: ReportFormOpener) {
+        val collector = collector ?: return
+        val preview = problemReport as? ProblemReport.Preview ?: return
+        val form = collector.problemReportForm
+        val opened = form != null &&
+            runCatching { opener.open(form.prefilledUrl(preview.metadata)) }.getOrDefault(false)
+        problemReport = if (opened) ProblemReport.Opened(preview.metadata) else ProblemReport.CannotOpen(preview.metadata)
+        _panel.value = panelOf(collector)
+    }
+
+    /** Returns to the 문제 신고 action without opening anything. */
+    fun closeProblemReport() {
+        val collector = collector ?: return
+        if (problemReport == ProblemReport.Closed) return
+        problemReport = ProblemReport.Closed
+        _panel.value = panelOf(collector)
+    }
+
     private fun decideReports(outcome: PendingReports, action: (StabilityReports) -> Unit) {
         val collector = collector ?: return
         if (reports != PendingReports.Pending && reports != PendingReports.ActionFailed) return
@@ -120,7 +175,7 @@ class EvaluatorViewModel(private val collector: EvaluatorCollector?, demo: Boole
             runCatching { collector.usageDiagnosticsEnabled }.getOrDefault(false) -> UsageDiagnostics.On
             else -> UsageDiagnostics.Off
         }
-        return EvaluatorPanel(collector.phase, diagnostics, reports)
+        return EvaluatorPanel(collector.phase, diagnostics, reports, problemReport)
     }
 
     companion object {

@@ -457,8 +457,15 @@ properties:
   is ignored in Git.
 - `licensePlanner.evaluatorPhase`: `alpha`, `beta` or `verify`, where `verify`
   goes with the separate verification project.
-- `licensePlanner.evaluatorFeedbackUrl`: the HTTPS feedback form. Required for
-  `beta`; Alpha and verification builds may omit it.
+- `licensePlanner.evaluatorFeedbackUrl`: the HTTPS problem-report form. Required
+  for `beta`; Alpha and verification builds may omit it. Include any parameter
+  the form needs for prefilling (for a Google Form, the `viewform?usp=pp_url`
+  link).
+- `licensePlanner.evaluatorFeedbackBuildField` and
+  `licensePlanner.evaluatorFeedbackDeviceField`: the form's field IDs (for a
+  Google Form, `entry.<number>`) that receive the app version and build, and the
+  phone model and Android version. Required for `beta`; letters, digits, `.`,
+  `_` and `-` only.
 - `licensePlanner.evaluatorQa`: optional, `true` or `false` (default). `true`
   adds `app/src/evaluatorQa/`, which puts QA crash and ANR triggers in the
   participation dialog for stability-report checks on a test phone. Omitted or
@@ -467,7 +474,8 @@ properties:
   code, which must never be used for a distributed APK.
 
 A missing, unreadable or in-checkout config, an unknown phase, a non-HTTPS form
-URL, a Beta build without one, or an `evaluatorQa` value other than `true` or
+URL, a Beta build without the form URL or either field ID, a field ID with other
+characters, or an `evaluatorQa` value other than `true` or
 `false` stops the build before packaging. The message
 names the property and never prints the config's contents. Pass the
 version-code and signing properties as for a live release:
@@ -485,6 +493,27 @@ live release APKs therefore contain no Firebase classes, providers or collection
 metadata. Build them without the evaluator properties. The evaluator manifest
 starts with Analytics, advertising ID, SSAID, ad personalization and
 Crashlytics collection off, and removes the `AD_ID` permission.
+
+Evaluator builds add a `테스트 참여 및 피드백` button at the end of Home. Its
+dialog holds the opt-in usage-diagnostics choice and any crash or ANR reports
+waiting for `보내기` or `삭제`. Beta builds also offer `문제 신고`: the dialog
+first shows the app version, build, phone model and Android version, which are
+the only details passed on. `신고 양식 열기` then opens the form in the browser
+with those values in the two configured fields. The tester reviews and submits
+the form there; the app submits and records nothing. If no app can open the
+form, the same details are shown as selectable text with `정보 복사`. Alpha and
+verification builds have no `문제 신고`; Alpha problems go on the observer
+sheet. A Beta build looks like this:
+
+```bash
+./gradlew assembleLiveEvaluator \
+  -PlicensePlanner.apiBaseUrl=http://swpp26t02.147-46-242-174.sslip.io/api/v1 \
+  -PlicensePlanner.evaluatorFirebaseConfig=/path/outside/repo/google-services.json \
+  -PlicensePlanner.evaluatorPhase=beta -PlicensePlanner.versionCode=<allocated code> \
+  -PlicensePlanner.evaluatorFeedbackUrl='<form prefill URL>' \
+  -PlicensePlanner.evaluatorFeedbackBuildField=entry.<build field> \
+  -PlicensePlanner.evaluatorFeedbackDeviceField=entry.<device field>
+```
 
 Planning calls the model synchronously and can take tens of seconds (request timeout
 120 s). The matching routes and JSON contract are documented in
