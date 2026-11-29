@@ -49,8 +49,10 @@ import com.swpp.licenseplanner.domain.StudyCheckInStatus
 import com.swpp.licenseplanner.domain.WireDateTime
 import com.swpp.licenseplanner.ui.PlanStorage
 import com.swpp.licenseplanner.ui.components.AlertCard
+import com.swpp.licenseplanner.ui.components.EVALUATOR_ENTRY
 import com.swpp.licenseplanner.ui.components.LoadingBlock
 import com.swpp.licenseplanner.ui.components.PrimaryButton
+import com.swpp.licenseplanner.ui.components.SecondaryButton
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.TextStyle
@@ -73,6 +75,7 @@ fun HomeScreen(
     onRetryLoad: () -> Unit,
     onRetrySave: () -> Unit,
     conflictNotices: @Composable () -> Unit = {},
+    onEvaluator: (() -> Unit)? = null,
 ) {
     val today = LocalDate.now()
     var monthKey by rememberSaveable { mutableStateOf(YearMonth.from(today).toString()) }
@@ -156,6 +159,10 @@ fun HomeScreen(
             CalendarMonth(month, selectedDate, today, byDate, activePlans, Modifier.weight(1f)) { date ->
                 selectedDay = date.toEpochDay()
                 monthKey = YearMonth.from(date).toString()
+            }
+            // Evaluator builds only; ordinary builds pass no handler and show no entry.
+            onEvaluator?.let { open ->
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { SecondaryButton(EVALUATOR_ENTRY, open) }
             }
         }
     }

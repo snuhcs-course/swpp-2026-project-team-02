@@ -8,3 +8,5 @@ local.properties
 captures/
 .externalNativeBuild/
 .cxx/
+# Firebase configs stay outside the repository; evaluator builds read them by path.
+google-services.json

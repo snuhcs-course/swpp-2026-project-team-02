@@ -9,6 +9,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -63,18 +64,24 @@ import com.swpp.licenseplanner.ui.screens.DatesScreen
 import com.swpp.licenseplanner.ui.screens.ExamDateEditScreen
 import com.swpp.licenseplanner.ui.screens.GenerateScreen
 import com.swpp.licenseplanner.ui.screens.HomeScreen
+import com.swpp.licenseplanner.ui.components.EvaluatorDialog
+import com.swpp.licenseplanner.ui.components.PendingReportsDialog
+import com.swpp.licenseplanner.ui.components.PendingReportsSection
+import com.swpp.licenseplanner.ui.components.ProblemReportSection
 import com.swpp.licenseplanner.ui.screens.LevelScreen
 import com.swpp.licenseplanner.ui.screens.PlanAdjustmentScreen
 import com.swpp.licenseplanner.ui.screens.PlanListScreen
 import com.swpp.licenseplanner.ui.screens.RemainingStudyScreen
+import com.swpp.licenseplanner.ui.screens.ReassessmentScreen
 import com.swpp.licenseplanner.ui.screens.PlanScreen
 import com.swpp.licenseplanner.ui.screens.QuestionsScreen
 import com.swpp.licenseplanner.ui.screens.ResultsScreen
 import com.swpp.licenseplanner.ui.screens.ShortfallScreen
 import com.swpp.licenseplanner.ui.screens.StudyCheckInScreen
-import kotlinx.coroutines.flow.first
 
 /** One route per step, plus home, plan list, one plan view per plan ordinal, and adjustment. */
+import kotlinx.coroutines.flow.first
+
 private object Routes {
     const val HOME = "home"
     const val PLAN_LIST = "plan_list"
@@ -93,6 +100,7 @@ private object Routes {
     const val EDIT_EXAM_DATE = "edit-exam-date"
     const val CHECK_IN = "check-in"
     const val REMAINING_STUDY = "remaining-study"
+    const val REASSESSMENT = "reassessment"
 }
 
 private fun NavHostController.go(route: String) = navigate(route) { launchSingleTop = true }
@@ -137,8 +145,8 @@ private fun NavHostController.fromHome(route: String) = navigate(route) {
 /** Rebuild only ordinary input destinations; requests and result routes never resume. */
 private fun NavHostController.resumeCreation(step: CreationStep) {
     fromHome(Routes.CERTIFICATION)
-    if (step != CreationStep.CERTIFICATION) go(Routes.QUESTIONS)
-    if (step == CreationStep.RESULTS || step == CreationStep.AVAILABILITY) go(Routes.AVAILABILITY)
+    val routes = listOf(Routes.CERTIFICATION, Routes.DATES, Routes.LEVEL, Routes.QUESTIONS, Routes.RESULTS, Routes.AVAILABILITY)
+    for (route in routes.drop(1).take(step.ordinal)) go(route)
 }
 
 private fun openAppSettings(context: Context) {
@@ -176,17 +184,27 @@ private fun exportCount(plan: SessionPlan) = CalendarExport.studyRows(plan.curre
  * The whole app flow; [viewModel] is activity-scoped, so state survives back and rotation, and
  * its plans are restored from and saved on the device. The calendar export dialog sits above
  * every screen; the permission prompt is shown only after an explicit export, once per request.
+ * Evaluator builds pass [evaluator] and their build-specific [evaluatorExtras] for its dialog.
  */
 @Composable
-fun AppNavigation(viewModel: PlanFormViewModel) {
+fun AppNavigation(
+    viewModel: PlanFormViewModel,
+    evaluator: EvaluatorViewModel? = null,
+    evaluatorExtras: @Composable ColumnScope.() -> Unit = {},
+) {
     val nav = rememberNavController()
     val currentEntry by nav.currentBackStackEntryAsState()
     val form by viewModel.form.collectAsStateWithLifecycle()
     val questionLoad by viewModel.questionLoad.collectAsStateWithLifecycle()
     val remainingStudy by viewModel.remainingStudy.collectAsStateWithLifecycle()
+    val reassessment by viewModel.reassessment.collectAsStateWithLifecycle()
     val freeTimeSearch by viewModel.freeTimeSearch.collectAsStateWithLifecycle()
     var remainingFocus by rememberSaveable { mutableStateOf<String?>(null) }
     val storage by viewModel.storage.collectAsStateWithLifecycle()
+    val deletion by viewModel.planDeletion.collectAsStateWithLifecycle()
+    LaunchedEffect(deletion) {
+        if (deletion?.status == PlanDeletionStatus.Deleted) nav.fromHome(Routes.PLAN_LIST)
+    }
     val calendarExport by viewModel.calendarExport.collectAsStateWithLifecycle()
     val calendarRead by viewModel.calendarRead.collectAsStateWithLifecycle()
     val calendarConflict by viewModel.calendarConflict.collectAsStateWithLifecycle()
@@ -444,6 +462,8 @@ fun AppNavigation(viewModel: PlanFormViewModel) {
         composable(Routes.HOME) {
             val plans by viewModel.plans.collectAsStateWithLifecycle()
             val savedPlans by viewModel.savedPlans.collectAsStateWithLifecycle()
+            val evaluatorPanel = evaluator?.panel?.collectAsStateWithLifecycle()?.value
+            var evaluatorOpen by rememberSaveable { mutableStateOf(false) }
             HomeScreen(
                 plans = plans,
                 savedPlans = savedPlans,
@@ -452,45 +472,102 @@ fun AppNavigation(viewModel: PlanFormViewModel) {
                 onResume = ::resumeDraft,
                 onCreate = ::createPlan,
                 onAdjust = { nav.fromHome(Routes.PLAN_LIST) },
-                onOpenPlan = { ordinal -> nav.go(Routes.plan(ordinal)) },
+                onOpenPlan = { ordinal ->
+                    viewModel.openSavedPlan(ordinal)
+                    nav.go(Routes.plan(ordinal))
+                },
                 onRetryLoad = viewModel::retryLoad,
                 onRetrySave = viewModel::retrySave,
                 conflictNotices = noticeCounts,
+                onEvaluator = evaluatorPanel?.let { { evaluatorOpen = true } },
             )
+            val reportPrompt = evaluator?.reportPrompt?.collectAsStateWithLifecycle()?.value == true
+            if (evaluator != null && evaluatorOpen && evaluatorPanel != null) {
+                EvaluatorDialog(
+                    panel = evaluatorPanel,
+                    onUsageDiagnostics = { enabled -> evaluator.setUsageDiagnostics(enabled) },
+                    onClose = {
+                        evaluator.closeProblemReport()
+                        evaluatorOpen = false
+                    },
+                    pendingReports = {
+                        PendingReportsSection(evaluatorPanel.pendingReports, evaluator::sendReports, evaluator::discardReports)
+                    },
+                    problemReport = {
+                        ProblemReportSection(
+                            state = evaluatorPanel.problemReport,
+                            onStart = evaluator::startProblemReport,
+                            onOpen = evaluator::openReportForm,
+                            onClose = evaluator::closeProblemReport,
+                        )
+                    },
+                    extras = evaluatorExtras,
+                )
+            } else if (evaluator != null && reportPrompt && evaluatorPanel != null) {
+                PendingReportsDialog(
+                    state = evaluatorPanel.pendingReports,
+                    onSend = evaluator::sendReports,
+                    onDiscard = evaluator::discardReports,
+                    onClose = evaluator::closeReportPrompt,
+                )
+            }
         }
         screen(nav, Routes.PLAN_LIST) { entry ->
             val plans by viewModel.plans.collectAsStateWithLifecycle()
             val savedPlans by viewModel.savedPlans.collectAsStateWithLifecycle()
+            fun back() {
+                if (!nav.canGoBack(entry)) return
+                viewModel.dismissDeletionNotice()
+                nav.goBack(entry)
+            }
+            BackHandler(onBack = ::back)
             PlanListScreen(
                 plans = plans,
                 savedPlans = savedPlans,
                 storage = planStorage,
-                onOpen = { ordinal -> nav.go(Routes.plan(ordinal)) },
-                onCreate = ::createPlan,
-                onBack = { nav.goBack(entry) },
+                onOpen = { ordinal ->
+                    viewModel.dismissDeletionNotice()
+                    viewModel.openSavedPlan(ordinal)
+                    nav.go(Routes.plan(ordinal))
+                },
+                onCreate = { viewModel.dismissDeletionNotice(); createPlan() },
+                onBack = ::back,
                 onRetryLoad = viewModel::retryLoad,
                 onRetrySave = viewModel::retrySave,
                 conflictNotices = noticeCounts,
+                deletionNotice = deletion?.status == PlanDeletionStatus.Deleted,
             )
         }
         screen(nav, Routes.ADJUST) { entry ->
             val plans by viewModel.plans.collectAsStateWithLifecycle()
             val savedPlans by viewModel.savedPlans.collectAsStateWithLifecycle()
             val selection by viewModel.adjustment.collectAsStateWithLifecycle()
+            val manualSending by viewModel.manualMoveSending.collectAsStateWithLifecycle()
             val plan = plans.firstOrNull { it.ordinal == selection.planOrdinal }
             if (plan == null) {
                 LaunchedEffect(entry) { nav.goBackAfterResume(entry) }
             } else {
+                // Going back leaves the flow; a check-in or the chosen-time editor opened from here does not.
+                fun leave() {
+                    if (!nav.canGoBack(entry)) return
+                    viewModel.leaveAdjustment()
+                    nav.goBack(entry)
+                }
+                BackHandler(onBack = ::leave)
                 PlanAdjustmentScreen(
                     plan = plan,
                     selection = selection,
                     storage = planStorage,
                     onSelect = viewModel::selectFailedSession,
+                    onClearSelection = viewModel::clearFailedSession,
                     onSubmit = { viewModel.submitAdjustment() },
                     onRetry = viewModel::retryAdjustment,
                     onReload = { viewModel.reloadPlan() },
-                    onBack = { nav.goBack(entry) },
-                    onList = { nav.fromHome(Routes.PLAN_LIST) },
+                    onBack = ::leave,
+                    onList = {
+                        viewModel.leaveAdjustment()
+                        nav.fromHome(Routes.PLAN_LIST)
+                    },
                     onCreate = ::createPlan,
                     onRetrySave = viewModel::retrySave,
                     freeTimeSearch = freeTimeSearch,
@@ -508,6 +585,9 @@ fun AppNavigation(viewModel: PlanFormViewModel) {
                     onManualRevise = viewModel::reviseManualMove,
                     onManualCancel = viewModel::cancelManualMove,
                     checkIns = checkInRows(viewModel, nav, plan, plans, savedPlans, storage),
+                    manualSending = manualSending,
+                    // Leaving closes only the editor; the adjustment view then asks for a reload.
+                    onManualStopWaiting = { if (nav.canGoBack(entry)) viewModel.stopWaitingForManualMove() },
                     conflictNotices = { selectedNotices(plan.ordinal) },
                 )
             }
@@ -516,13 +596,14 @@ fun AppNavigation(viewModel: PlanFormViewModel) {
         screen(nav, Routes.CERTIFICATION) { entry ->
             BackHandler { leaveCreation(entry) }
             CertificationScreen(form, viewModel::selectCertification, onBack = { leaveCreation(entry) }) {
-                viewModel.reachCreationStep(CreationStep.QUESTIONS)
-                nav.go(Routes.QUESTIONS)
+                viewModel.reachCreationStep(CreationStep.DATES)
+                nav.go(Routes.DATES)
             }
         }
         screen(nav, Routes.DATES) { entry ->
             DatesScreen(
                 form = form,
+                today = viewModel.currentLocalDate(),
                 onStartChange = viewModel::setPreparationStart,
                 onExamChange = viewModel::setExamDate,
                 onBack = { nav.goBack(entry) },
@@ -540,11 +621,12 @@ fun AppNavigation(viewModel: PlanFormViewModel) {
             QuestionsScreen(
                 form = form,
                 loadState = questionLoad,
-                onLevel = viewModel::setLevel,
+                index = questionIndex,
+                onShowQuestion = { nav.canGoBack(entry) && viewModel.showQuestion(it) },
                 onLoad = viewModel::loadQuestions,
                 onAnswer = viewModel::answer,
-                onExit = { nav.goBack(entry) },
-                onFinished = { viewModel.reachCreationStep(CreationStep.AVAILABILITY); nav.go(Routes.AVAILABILITY) },
+                onExit = { nav.goBack(entry, Routes.LEVEL) },
+                onFinished = { viewModel.reachCreationStep(CreationStep.RESULTS); nav.go(Routes.RESULTS) },
             )
         }
         screen(nav, Routes.RESULTS) { entry ->
@@ -556,20 +638,16 @@ fun AppNavigation(viewModel: PlanFormViewModel) {
         screen(nav, Routes.AVAILABILITY) { entry ->
             val generation by viewModel.generation.collectAsStateWithLifecycle()
             val availabilityWeek by viewModel.availabilityWeek.collectAsStateWithLifecycle()
+            val inputEditSource by viewModel.inputEditSource.collectAsStateWithLifecycle()
             AvailabilityScreen(
                 form = form,
                 selectedWeek = availabilityWeek,
-                onDates = { start, date ->
-                    if (start) viewModel.setPreparationStart(date) else viewModel.setExamDate(date)
-                    viewModel.reachCreationStep(CreationStep.AVAILABILITY)
-                },
-                onGrid = viewModel::paintTime,
                 generating = generation == GenerationState.Loading,
                 plansSaved = storage == PlanStorage.Ready,
                 calendarRead = calendarRead,
                 actions = AvailabilityActions(
                     onCapture = viewModel::captureWindow,
-                    onApply = viewModel::applyWindow,
+                    onApply = viewModel::applyWindowToDays,
                     onRemove = viewModel::removeWindow,
                     onShowWeek = { viewModel.showAvailabilityWeek(it) },
                     onReplaceWeek = { viewModel.replaceWeek(it) },
@@ -580,6 +658,7 @@ fun AppNavigation(viewModel: PlanFormViewModel) {
                 onGenerate = { if (viewModel.generate()) nav.go(Routes.GENERATE) },
                 onReadCalendar = { viewModel.startCalendarRead() },
                 onOpenCalendarSettings = { openAppSettings(context) },
+                inputEditSource = inputEditSource,
             )
         }
         // Each result destination collects the flow itself, so its first frame sees the
@@ -622,8 +701,11 @@ fun AppNavigation(viewModel: PlanFormViewModel) {
             val ordinal = entry.arguments?.getInt(Routes.PLAN_ORDINAL)
             val plan = plans.firstOrNull { it.ordinal == ordinal }
             if (plan == null) {
-                LaunchedEffect(entry) { nav.goBackAfterResume(entry) }
+                LaunchedEffect(entry) {
+                    if (viewModel.planDeletion.value?.status != PlanDeletionStatus.Deleted) nav.goBackAfterResume(entry)
+                }
             } else {
+                LaunchedEffect(entry) { viewModel.savedPlanShown(plan.ordinal) }
                 PlanScreen(
                     plan = plan,
                     generatedPlan = generatedPlan,
@@ -633,18 +715,24 @@ fun AppNavigation(viewModel: PlanFormViewModel) {
                     onRegenerate = { viewModel.startRegeneration(plan.ordinal) },
                     regenerationReason = viewModel.regenerationBlockReason(plan.ordinal),
                     onBack = { nav.goBack(entry) },
-                    onEditInputs = { nav.resumeCreation(CreationStep.AVAILABILITY) },
+                    onEditInputs = { if (viewModel.startInputEdit(plan.ordinal)) nav.resumeCreation(CreationStep.AVAILABILITY) },
                     onCreate = ::createPlan,
                     onHome = { nav.goBack(entry, Routes.HOME) },
                     onAdjust = { if (viewModel.selectPlan(plan.ordinal)) nav.go(Routes.ADJUST) },
-                    checkIns = checkInRows(viewModel, nav, plan, plans, savedPlans, storage),
+                    checkIns = checkInRows(viewModel, nav, plan, plans, savedPlans,
+                        if (deletion?.status == PlanDeletionStatus.Deleting) PlanStorage.Saving else storage),
                     storage = storage,
                     onRetrySave = viewModel::retrySave,
                     conflictNotices = { selectedNotices(plan.ordinal) },
                     onRemainingStudy = { if (viewModel.startRemainingStudy(plan.ordinal)) nav.go(Routes.REMAINING_STUDY) },
                     remainingStudyReason = viewModel.remainingStudyBlockReason(plan.ordinal),
+                    onReassess = { if (viewModel.startReassessment(plan.ordinal)) nav.go(Routes.REASSESSMENT) },
+                    reassessmentReason = viewModel.reassessmentBlockReason(plan.ordinal),
                     initialScheduleId = remainingFocus,
                     onFocusApplied = { remainingFocus = null },
+                    deletion = deletion?.takeIf { it.ordinal == plan.ordinal }?.status,
+                    deletionBlockReason = viewModel.planDeletionBlockReason(plan.ordinal),
+                    onDelete = { viewModel.deletePlan(plan.ordinal) },
                 )
             }
         }
@@ -662,6 +750,7 @@ fun AppNavigation(viewModel: PlanFormViewModel) {
                     onConfirm = { viewModel.confirmRemainingStudy() }, onClose = ::close,
                     canSearchFreeTime = viewModel.canSearchRemainingFreeTime(),
                     onSearchFreeTime = { viewModel.startRemainingFreeTimeSearch() },
+                    onFreeTimeSelect = viewModel::selectFollowUpTime,
                     onFreeTimeConfirm = { viewModel.confirmRemainingFreeTime() },
                     onFreeTimeRetry = viewModel::retryRemainingFreeTimeSearch,
                     onRetrySave = viewModel::retrySave,
@@ -677,16 +766,45 @@ fun AppNavigation(viewModel: PlanFormViewModel) {
                     })
             }
         }
-        // The report editor sits above the plan or saved-plan screen it was opened from, so closing
-        // it returns to the same week with the adjustment selection untouched. A confirmed save
-        // closes it; popping is idempotent, so a repeated empty frame cannot leave that screen.
+        // Reassessment also sits above the plan view it was started from; every step shares this
+        // one entry, so each exit pops straight back and leaving discards the answers. A finished
+        // update shows the week of its first changed session there.
+        screen(nav, Routes.REASSESSMENT) { entry ->
+            val current = reassessment
+            fun close() {
+                if (nav.canGoBack(entry) && viewModel.closeReassessment()) nav.goBack(entry)
+            }
+            if (current == null) {
+                LaunchedEffect(entry) { nav.goBackAfterResume(entry) }
+            } else {
+                ReassessmentScreen(current,
+                    onRetryLoad = { viewModel.retryReassessmentQuestions() },
+                    onAnswer = viewModel::answerReassessment,
+                    onShowQuestion = viewModel::showReassessmentQuestion,
+                    onFinishQuiz = { viewModel.finishReassessmentQuiz() },
+                    onApply = { viewModel.previewReassessment() },
+                    onClose = ::close,
+                    storage = storage,
+                    onConfirm = { viewModel.confirmReassessment() },
+                    onRetrySave = viewModel::retrySave,
+                    onShowPlan = {
+                        val focus = (current as? ReassessmentState.Done)?.let { firstChangedScheduleId(it.preview) }
+                        if (nav.canGoBack(entry) && viewModel.closeReassessment()) {
+                            remainingFocus = focus
+                            nav.goBack(entry)
+                        }
+                    })
+            }
+        }
+        // A saved report either closes the editor or offers a follow-up. The follow-up
+        // flow sits immediately above the plan view, even when the report began in adjustment.
         screen(nav, Routes.CHECK_IN) { entry ->
             val editor by viewModel.checkIn.collectAsStateWithLifecycle()
             val plans by viewModel.plans.collectAsStateWithLifecycle()
             val current = editor
             val plan = current?.let { open -> plans.firstOrNull { it.ordinal == open.planOrdinal } }
-            LaunchedEffect(current?.save) {
-                if (current?.save == CheckInSave.Saved) viewModel.closeCheckIn()
+            LaunchedEffect(current?.save, current?.followUp) {
+                if (current?.save == CheckInSave.Saved && current.followUp == null) viewModel.closeCheckIn()
             }
             if (current == null || plan == null) {
                 LaunchedEffect(Unit) {
@@ -694,6 +812,16 @@ fun AppNavigation(viewModel: PlanFormViewModel) {
                     nav.goBackAfterResume(entry)
                 }
             } else {
+                fun returnToPlan() {
+                    val route = Routes.plan(plan.ordinal)
+                    val fromAdjustment = nav.previousBackStackEntry?.destination?.route == Routes.ADJUST
+                    if (!nav.popBackStack(route, inclusive = false)) {
+                        nav.navigate(route) {
+                            popUpTo(if (fromAdjustment) Routes.ADJUST else Routes.CHECK_IN) { inclusive = true }
+                            launchSingleTop = true
+                        }
+                    }
+                }
                 StudyCheckInScreen(
                     plan = plan,
                     editor = current,
@@ -701,7 +829,18 @@ fun AppNavigation(viewModel: PlanFormViewModel) {
                     onMinutes = viewModel::setCheckInMinutes,
                     onSave = { viewModel.saveCheckIn() },
                     onRetrySave = viewModel::retrySave,
-                    onClose = { if (nav.canGoBack(entry)) viewModel.closeCheckIn() },
+                    onClose = {
+                        if (nav.canGoBack(entry)) {
+                            viewModel.closeCheckIn()
+                            if (current.followUp != null) returnToPlan()
+                        }
+                    },
+                    onFollowUp = {
+                        if (nav.canGoBack(entry) && viewModel.startCheckInFollowUp()) {
+                            returnToPlan()
+                            nav.go(Routes.REMAINING_STUDY)
+                        }
+                    },
                 )
             }
         }

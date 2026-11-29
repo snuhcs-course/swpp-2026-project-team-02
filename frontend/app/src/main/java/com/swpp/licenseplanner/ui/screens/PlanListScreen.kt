@@ -1,6 +1,7 @@
 package com.swpp.licenseplanner.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,14 +13,18 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import com.swpp.licenseplanner.R
 import com.swpp.licenseplanner.domain.CERTIFICATION_NAME
+import com.swpp.licenseplanner.domain.PlanInputSummary
 import com.swpp.licenseplanner.domain.SessionPlan
 import com.swpp.licenseplanner.domain.WireDateTime
 import com.swpp.licenseplanner.ui.PlanStorage
 import com.swpp.licenseplanner.ui.components.AppScreen
 import com.swpp.licenseplanner.ui.components.Heading
 import com.swpp.licenseplanner.ui.components.LoadingBlock
+import com.swpp.licenseplanner.ui.components.MutedBox
 import com.swpp.licenseplanner.ui.components.Note
 import com.swpp.licenseplanner.ui.components.OutlinedCard
 import com.swpp.licenseplanner.ui.components.PrimaryButton
@@ -32,7 +37,7 @@ import com.swpp.licenseplanner.ui.theme.Outline
 import com.swpp.licenseplanner.ui.theme.Paper
 
 /**
- * Plans saved on this device, distinguished by ordinal and dates. The list needs no server
+ * Plans saved on this device, distinguished by ordinal, dates and a summary of their inputs. The list needs no server
  * route and is never imported from the server. Until the saved plans are read it shows that
  * state instead of an empty list. A visual extension of the existing card components; no Figma
  * frame exists.
@@ -48,6 +53,7 @@ fun PlanListScreen(
     onRetryLoad: () -> Unit,
     onRetrySave: () -> Unit,
     conflictNotices: @Composable () -> Unit = {},
+    deletionNotice: Boolean = false,
 ) {
     val restored = storage != PlanStorage.Loading && storage != PlanStorage.LoadFailure
     AppScreen(
@@ -63,6 +69,14 @@ fun PlanListScreen(
         } else null,
     ) {
         Heading("어떤 계획을 볼까요?", "이 기기에 저장한 계획이에요. 앱을 다시 열어도 남아 있어요.")
+        if (deletionNotice) {
+            MutedBox {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Image(painterResource(R.drawable.ic_plan_deleted), contentDescription = null)
+                    Text("계획을 삭제했어요.", style = MaterialTheme.typography.labelLarge, color = Ink)
+                }
+            }
+        }
         if (storage == PlanStorage.Loading) LoadingBlock(LOADING_SAVED_PLANS)
         StorageAlert(storage, onRetryLoad, onRetrySave)
         conflictNotices()
@@ -96,6 +110,7 @@ private fun PlanRow(plan: SessionPlan, unsaved: Boolean, onClick: () -> Unit) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = InkBody,
             )
+            Text(PlanInputSummary.text(plan.original), style = MaterialTheme.typography.bodyMedium, color = InkBody)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("공부 일정 ${plan.studyCount}개", style = MaterialTheme.typography.bodySmall, color = InkSecondary)
                 if (!plan.hasIdentity) Tag("조정 불가")

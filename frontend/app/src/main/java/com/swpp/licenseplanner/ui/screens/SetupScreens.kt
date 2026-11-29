@@ -42,23 +42,30 @@ import java.time.ZoneOffset
 fun CertificationScreen(form: PlanFormState, onSelect: (String) -> Unit, onBack: () -> Unit, onContinue: () -> Unit) {
     val selected = form.certificationId == CERTIFICATION_ID
     AppScreen(
-        title = "학습 계획 생성하기",
+        title = "자격증",
         onNav = onBack,
         footer = { PrimaryButton("다음", onContinue, enabled = selected) },
     ) {
-        CreationHeading(1, "어떤 자격증을 준비하나요?", "목표 자격증을 하나 선택해주세요.")
-        CertificateCard(selected) { onSelect(CERTIFICATION_ID) }
+        Heading("어떤 시험을 준비하나요?", "지금은 컴퓨터활용능력 2급만 지원해요.")
+        ChoiceCard(selected = selected, onClick = { onSelect(CERTIFICATION_ID) }) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(CERTIFICATION_NAME, style = MaterialTheme.typography.titleMedium, color = Ink)
+                Text("필기", style = MaterialTheme.typography.labelSmall, color = InkSecondary)
+            }
+        }
     }
 }
 
 /**
  * Adapted from frame 2004:479 for the written-exam-only scope: the written
- * exam card plus preparation start and written exam date fields. The preparation period is
- * shown once the dates are valid.
+ * exam card plus preparation start and written exam date fields. The chosen period, its dates
+ * and, when preparation does not start [today], the days left to the exam are shown once the
+ * dates are valid.
  */
 @Composable
 fun DatesScreen(
     form: PlanFormState,
+    today: LocalDate,
     onStartChange: (LocalDate) -> Unit,
     onExamChange: (LocalDate) -> Unit,
     onBack: () -> Unit,
@@ -82,8 +89,13 @@ fun DatesScreen(
         DateField("준비 시작일", form.preparationStart) { picking = START }
         DateField("필기 시험일", form.examDate) { picking = EXAM }
         val error = form.datesError
+        val period = Validation.periodText(form.preparationStart, form.examDate, today)
         when {
-            days != null -> Text("준비 기간 ${days}일", style = MaterialTheme.typography.titleSmall, color = Ink)
+            period != null -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(period.period, style = MaterialTheme.typography.titleSmall, color = Ink)
+                Text(period.range, style = MaterialTheme.typography.bodyMedium, color = Ink)
+                period.untilExam?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Ink) }
+            }
             form.examDate != null && error != null -> Text(error, style = MaterialTheme.typography.bodyMedium, color = Ink)
             else -> Note("필기 시험일을 고르면 준비 기간을 알려 드려요.")
         }
@@ -134,7 +146,7 @@ fun ExamDateEditScreen(form: PlanFormState, onBack: () -> Unit, onConfirm: (Loca
 }
 
 @Composable
-internal fun DateField(label: String, date: LocalDate?, onClick: () -> Unit) {
+private fun DateField(label: String, date: LocalDate?, onClick: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         FieldLabel(label)
         InputBox(date?.toString() ?: "날짜 선택", onClick, Modifier.testTag("date-$label"))
