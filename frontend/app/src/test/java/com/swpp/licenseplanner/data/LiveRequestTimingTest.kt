@@ -92,7 +92,8 @@ class LiveRequestTimingTest {
         val reassess = LiveReassessmentRepository(base, client(), requests = telemetry)
         reassess.questions(CERTIFICATION_ID)
         reassess.preview(reassessment)
-        reassess.commit(reassessment, rows)
+        // A commit needs the signed preview token, or it is rejected before any request is sent.
+        reassess.commit(reassessment.copy(previewToken = "signed-test-preview"), rows)
 
         assertEquals(10, server.requestCount)
         assertEquals(
