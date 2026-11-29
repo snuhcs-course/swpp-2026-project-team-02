@@ -68,6 +68,12 @@ import com.swpp.licenseplanner.ui.components.CalendarExportDialog
 import com.swpp.licenseplanner.domain.PlanStats
 import com.swpp.licenseplanner.domain.PlanStudy
 import com.swpp.licenseplanner.ui.screens.PlanDetailActions
+import com.swpp.licenseplanner.ui.screens.CalendarExamPreview
+import com.swpp.licenseplanner.ui.screens.ExamDateDialog
+import com.swpp.licenseplanner.ui.screens.ExamPick
+import com.swpp.licenseplanner.ui.screens.calendarLongDate
+import com.swpp.licenseplanner.domain.WireDateTime
+import com.swpp.licenseplanner.ui.screens.CalendarView
 import com.swpp.licenseplanner.ui.screens.PlanDetailScreen
 import com.swpp.licenseplanner.ui.screens.PlanTopicScreen
 import com.swpp.licenseplanner.ui.screens.PlanTopicsScreen
@@ -505,6 +511,45 @@ fun AppNavigation(
             onClose = ::closeReview,
         )
     }
+    val examChange by viewModel.examChange.collectAsStateWithLifecycle()
+    // The plan detail to return to once an exam preview shown on the calendar ends.
+    var examReturn by rememberSaveable { mutableStateOf<Int?>(null) }
+    val examPreviewState = (examChange as? ExamChangeState.Preview)
+        ?: (examChange as? ExamChangeState.Saving)?.preview
+    LaunchedEffect(examPreviewState?.preview) {
+        val shown = examPreviewState ?: return@LaunchedEffect
+        if (examReturn == shown.ordinal) return@LaunchedEffect
+        examReturn = shown.ordinal
+        val first = shown.preview.placements.minOfOrNull { it.start }?.toLocalDate() ?: shown.examDate
+        viewModel.calendarHome.planReturn = null
+        viewModel.calendarHome.conflictReturn = false
+        viewModel.calendarHome.show(CalendarView.Month, first)
+        nav.popBackStack(Routes.HOME, false)
+    }
+    fun finishExamChange() {
+        val ordinal = examReturn
+        viewModel.closeExamChange()
+        examReturn = null
+        if (ordinal != null && viewModel.plans.value.any { it.ordinal == ordinal }) nav.go(Routes.planDetail(ordinal))
+    }
+    when (val state = examChange) {
+        is ExamChangeState.Done -> AlertDialog(
+            onDismissRequest = ::finishExamChange,
+            confirmButton = { TextButton(onClick = ::finishExamChange) { Text("확인") } },
+            title = { Text("시험일을 변경했어요") },
+            text = {
+                Text("새 시험일은 ${calendarLongDate(state.examDate)}이에요." +
+                    if (state.placed > 0) " 학습 일정 ${state.placed}개를 새 시험일 전으로 옮겼어요." else "")
+            },
+        )
+        is ExamChangeState.Failed -> AlertDialog(
+            onDismissRequest = ::finishExamChange,
+            confirmButton = { TextButton(onClick = ::finishExamChange) { Text("확인") } },
+            title = { Text("시험일을 바꾸지 못했어요") },
+            text = { Text(state.message) },
+        )
+        else -> Unit
+    }
     val requestingPermission = calendarExport?.phase == CalendarExportPhase.RequestingPermission
     LaunchedEffect(requestingPermission) {
         if (!requestingPermission) return@LaunchedEffect
@@ -573,6 +618,14 @@ fun AppNavigation(
                 onMoveCancel = viewModel::cancelManualMove,
                 onReturnToSession = { ordinal, id -> nav.go("session/$ordinal/${Uri.encode(id)}") },
                 onReturnToPlan = { routes -> routes.forEach { nav.go(it) } },
+                examPreview = examPreviewState?.let { shown ->
+                    val before = viewModel.plans.value.firstOrNull { it.ordinal == shown.ordinal }
+                        ?.let { WireDateTime.parseOrNull(it.original.examDate)?.toLocalDate() } ?: shown.examDate
+                    CalendarExamPreview(shown.ordinal, shown.preview.rows, shown.preview.placements.map { it.scheduleId }.toSet(),
+                        before, shown.examDate, shown.moved.size, shown.preview.shortened.size,
+                        saving = examChange is ExamChangeState.Saving,
+                        onApply = { viewModel.applyExamChange() }, onCancel = ::finishExamChange)
+                },
             )
             val reportPrompt = evaluator?.reportPrompt?.collectAsStateWithLifecycle()?.value == true
             if (evaluator != null && evaluatorOpen && evaluatorPanel != null) {
@@ -906,6 +959,7 @@ fun AppNavigation(
                 val today = viewModel.currentLocalDate()
                 val stats = remember(plan, today) { PlanStats.of(plan, today) }
                 val route = Routes.planDetail(plan.ordinal)
+                var examDialog by rememberSaveable { mutableStateOf(false) }
                 PlanDetailScreen(plan, stats, today, PlanDetailActions(
                     onBack = { nav.goBack(entry) },
                     onManage = { nav.go(Routes.plan(plan.ordinal)) },
@@ -918,7 +972,25 @@ fun AppNavigation(
                     onTopics = { nav.go(Routes.planTopics(plan.ordinal)) },
                     onTopic = { nav.go(Routes.planTopic(plan.ordinal, it)) },
                     onLocate = { locateFromPlan(plan.ordinal, it, listOf(route)) },
+                    onEditExam = if (plan.isDemo) null else ({ examDialog = true }),
                 ))
+                val exam = WireDateTime.parseOrNull(plan.original.examDate)?.toLocalDate()
+                LaunchedEffect(examChange) {
+                    if (examChange.let { it is ExamChangeState.Preview || it is ExamChangeState.Done || it is ExamChangeState.Failed }) {
+                        examDialog = false
+                    }
+                }
+                if (examDialog && exam != null) ExamDateDialog(exam, today,
+                    impact = { date ->
+                        when (val impact = viewModel.examChangeImpact(plan.ordinal, date)) {
+                            ExamChangeImpact.Unchanged -> ExamPick.Unchanged
+                            is ExamChangeImpact.Invalid -> ExamPick.Invalid(impact.message)
+                            is ExamChangeImpact.Ready -> ExamPick.Ready(impact.beyond)
+                        }
+                    },
+                    busy = examChange.let { it is ExamChangeState.Loading || it is ExamChangeState.Saving },
+                    onCancel = { examDialog = false },
+                    onConfirm = { date -> viewModel.startExamChange(plan.ordinal, date) })
             }
         }
         screen(nav, Routes.PLAN_TOPICS, arguments = listOf(navArgument(Routes.PLAN_ORDINAL) { type = NavType.IntType })) { entry ->

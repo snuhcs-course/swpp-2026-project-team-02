@@ -77,6 +77,8 @@ internal class PlanDetailActions(
     val onTopics: () -> Unit,
     val onTopic: (String) -> Unit,
     val onLocate: (PlanStudy) -> Unit,
+    /** Opens the exam-date dialog; null where the exam cannot be changed. */
+    val onEditExam: (() -> Unit)? = null,
 )
 
 private val DetailBackground = Color(0xFFF7F7F8)
@@ -109,7 +111,7 @@ internal fun PlanDetailScreen(plan: SessionPlan, stats: PlanStatistics, today: L
     val overall = stats.overall
     DetailPage("학습 계획 상세", actions.onBack) {
         PlanHeading(plan, "계획 ${plan.ordinal}", tag = "${overall.studies.size}개 학습 일정")
-        KeyDates(plan, overall, today)
+        KeyDates(plan, overall, today, actions.onEditExam)
         Spacer(Modifier.height(22.dp))
         ReplanButton(overall.behind, actions.remainingStudyReason == null, actions.onRemainingStudy)
         Spacer(Modifier.height(10.dp))
@@ -213,16 +215,16 @@ private fun PlanHeading(plan: SessionPlan, title: String?, overline: String? = n
 }
 
 @Composable
-private fun KeyDates(plan: SessionPlan, overall: StudyProgress, today: LocalDate) {
+private fun KeyDates(plan: SessionPlan, overall: StudyProgress, today: LocalDate, onEditExam: (() -> Unit)?) {
     val first = WireDateTime.parseOrNull(plan.original.preparationStart)?.toLocalDate()
         ?: overall.studies.minOfOrNull { it.session.start.toLocalDate() }
     val exam = WireDateTime.parseOrNull(plan.original.examDate)?.toLocalDate()
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Color(0xFFF0F6F2))
         .border(1.dp, Color(0xFFDDE8E0), RoundedCornerShape(20.dp)).padding(horizontal = 18.dp, vertical = 19.dp)
-        .semantics(mergeDescendants = true) { contentDescription = "학습 준비 기간" }) {
+        .semantics { contentDescription = "학습 준비 기간" }) {
         DateColumn(Modifier.weight(1f), "준비 시작", first, null)
         Box(Modifier.padding(horizontal = 16.dp).width(1.dp).height(58.dp).background(Color(0xFFDCE6DF)))
-        DateColumn(Modifier.weight(1f), "시험일", exam, exam?.let { examBadge(it, today) })
+        DateColumn(Modifier.weight(1f), "시험일", exam, exam?.let { examBadge(it, today) }, onEditExam)
     }
 }
 
@@ -232,13 +234,18 @@ private fun examBadge(exam: LocalDate, today: LocalDate): String {
 }
 
 @Composable
-private fun DateColumn(modifier: Modifier, label: String, date: LocalDate?, badge: String?) {
+private fun DateColumn(modifier: Modifier, label: String, date: LocalDate?, badge: String?, onEdit: (() -> Unit)? = null) {
     Column(modifier) {
-        Row(Modifier.height(24.dp).padding(bottom = 0.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.height(24.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(label, fontSize = 12.sp, color = Color(0xFF728176))
             if (badge != null) Text(badge, Modifier.padding(start = 6.dp).clip(RoundedCornerShape(6.dp))
                 .background(Color(0xFFDEECE2)).padding(horizontal = 6.dp, vertical = 2.dp),
                 fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF427651))
+            Spacer(Modifier.weight(1f))
+            if (onEdit != null) Text("수정", Modifier.clip(RoundedCornerShape(6.dp)).background(Color.White)
+                .border(1.dp, Color(0xFFC2D7C8), RoundedCornerShape(6.dp))
+                .clickable(role = Role.Button, onClick = onEdit).padding(horizontal = 7.dp, vertical = 3.dp)
+                .semantics { contentDescription = "시험일 수정" }, fontSize = 10.sp, color = Color(0xFF48805A))
         }
         Spacer(Modifier.height(8.dp))
         Text(date?.let { "%d.%02d.%02d".format(it.year, it.monthValue, it.dayOfMonth) } ?: "미설정",

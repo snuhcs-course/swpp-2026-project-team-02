@@ -30,4 +30,6 @@ object FlavorRepositories {
         LiveRemainingStudyRepository(BuildConfig.API_BASE_URL, client(tokens), requests = requests)
     fun reassessmentRepository(tokens: DeviceTokenSource, requests: RequestTimer = RequestTimer.Off): ReassessmentRepository =
         LiveReassessmentRepository(BuildConfig.API_BASE_URL, client(tokens), requests = requests)
+    fun planEditRepository(tokens: DeviceTokenSource, requests: RequestTimer = RequestTimer.Off): PlanEditRepository =
+        LivePlanEditRepository(BuildConfig.API_BASE_URL, client(tokens), requests = requests)
 }

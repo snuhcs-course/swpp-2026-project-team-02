@@ -1,0 +1,179 @@
+package com.swpp.licenseplanner.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.SelectableDates
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
+
+private val ExamGreen = Color(0xFF2B8A57)
+private val ExamInk = Color(0xFF202124)
+private val ExamMuted = Color(0xFF777777)
+
+/** What the exam-date dialog says about a picked date. */
+internal sealed interface ExamPick {
+    data object Unchanged : ExamPick
+    data class Invalid(val message: String) : ExamPick
+    data class Ready(val beyond: Int) : ExamPick
+}
+
+internal fun examPickMessage(pick: ExamPick): String = when (pick) {
+    ExamPick.Unchanged -> "지금 시험일과 같아요."
+    is ExamPick.Invalid -> pick.message
+    is ExamPick.Ready -> if (pick.beyond > 0)
+        "변경할 시험일 뒤에 학습 일정 ${pick.beyond}개가 있어요. 확인하면 새 시험일 전으로 다시 배치한 변경 예정을 달력에서 먼저 보여드려요."
+    else "학습 일정 이동 마감일도 바뀌어요. 기존 학습 일정은 그대로 유지돼요."
+}
+
+/** The prototype's 시험일 변경 dialog: a date, what it would change, and cancel/confirm. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ExamDateDialog(
+    current: LocalDate,
+    today: LocalDate,
+    impact: (LocalDate) -> ExamPick,
+    busy: Boolean,
+    onCancel: () -> Unit,
+    onConfirm: (LocalDate) -> Unit,
+) {
+    val state = rememberDatePickerState(
+        initialSelectedDateMillis = current.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+        selectableDates = remember(today) {
+            object : SelectableDates {
+                override fun isSelectableDate(utcTimeMillis: Long): Boolean =
+                    Instant.ofEpochMilli(utcTimeMillis).atZone(ZoneOffset.UTC).toLocalDate().isAfter(today)
+            }
+        },
+    )
+    val picked = state.selectedDateMillis?.let { Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate() }
+    val pick = picked?.let(impact)
+    Dialog(onDismissRequest = { if (!busy) onCancel() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.padding(horizontal = 16.dp).fillMaxWidth(), shape = RoundedCornerShape(24.dp), color = Color.White) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 22.dp)) {
+                Row(Modifier.padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("시험일 변경", Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = ExamInk)
+                    Text("×", Modifier.clip(RoundedCornerShape(12.dp)).clickable(enabled = !busy, role = Role.Button, onClick = onCancel)
+                        .padding(horizontal = 8.dp), fontSize = 26.sp, color = ExamMuted)
+                }
+                Text("지금 시험일 ${calendarLongDate(current)}", Modifier.padding(horizontal = 24.dp, vertical = 6.dp),
+                    fontSize = 12.sp, color = Color(0xFF888888))
+                DatePicker(state, title = null, headline = null, showModeToggle = false,
+                    colors = DatePickerDefaults.colors(containerColor = Color.White, selectedDayContainerColor = ExamGreen,
+                        todayDateBorderColor = ExamGreen, todayContentColor = ExamGreen))
+                if (pick != null) Text(examPickMessage(pick), Modifier.padding(horizontal = 24.dp).testTag("exam-impact"),
+                    fontSize = 12.sp, lineHeight = 20.sp,
+                    color = if (pick is ExamPick.Invalid) Color(0xFFC23039) else Color(0xFF888888))
+                Spacer(Modifier.height(18.dp))
+                Row(Modifier.padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FlatButton("취소", Modifier.weight(1f), Color(0xFFEEEEF1), ExamInk, enabled = !busy, onClick = onCancel)
+                    val ready = pick is ExamPick.Ready && !busy
+                    FlatButton(if (busy) "확인하는 중…" else if ((pick as? ExamPick.Ready)?.beyond?.let { it > 0 } == true) "변경 예정 보기" else "확인",
+                        Modifier.weight(1f), ExamGreen, Color.White, enabled = ready, busy = busy) { picked?.let(onConfirm) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FlatButton(
+    text: String, modifier: Modifier, fill: Color, content: Color, enabled: Boolean, busy: Boolean = false, onClick: () -> Unit,
+) {
+    Box(modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+        .background(if (enabled || busy) fill else Color(0xFFE5E5E8))
+        .clickable(enabled = enabled, role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (busy) { CircularProgressIndicator(Modifier.size(15.dp), color = content, strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)) }
+            Text(text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (enabled || busy) content else Color(0xFFA0A0A6))
+        }
+    }
+}
+
+/**
+ * An unsaved exam-date change shown on the calendar: [rows] replace the plan's rows, the [placed]
+ * rows blink at their proposed places, and nothing changes until [onApply].
+ */
+internal class CalendarExamPreview(
+    val ordinal: Int,
+    val rows: List<com.swpp.licenseplanner.data.model.ScheduleRow>,
+    val placed: Set<String>,
+    val before: LocalDate,
+    val after: LocalDate,
+    val moved: Int,
+    val shortened: Int,
+    val saving: Boolean,
+    val onApply: () -> Unit,
+    val onCancel: () -> Unit,
+)
+
+@Composable
+internal fun ExamPreviewSheet(preview: CalendarExamPreview) {
+    Surface(Modifier.fillMaxWidth().testTag("exam-preview-sheet"), shape = RoundedCornerShape(topStart = 25.dp, topEnd = 25.dp),
+        color = Color.White, shadowElevation = 14.dp) {
+        Column(Modifier.padding(start = 23.dp, end = 23.dp, top = 18.dp, bottom = 14.dp)) {
+            Text("시험일 변경 미리보기", fontSize = 11.sp, color = ExamGreen, fontWeight = FontWeight.SemiBold)
+            Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                ExamDateBox("변경 전 시험일", preview.before, Modifier.weight(1f), Color(0xFFF5F5F7), Color(0xFFE8E8EB))
+                Text("→", Modifier.padding(horizontal = 10.dp), fontSize = 16.sp, color = ExamMuted)
+                ExamDateBox("변경 후 시험일", preview.after, Modifier.weight(1f), Color(0xFFEDF6F0), Color(0xFFBDD7C5))
+            }
+            val pieces = if (preview.placed.size > preview.moved) " 일정 ${preview.placed.size}개로 나눠" else ""
+            Text("새 시험일 뒤의 학습 일정 ${preview.moved}개를$pieces 다시 배치해요." +
+                (if (preview.shortened > 0) " 30분보다 짧아지는 일정 ${preview.shortened}개가 있어요." else ""),
+                Modifier.padding(top = 12.dp), fontSize = 12.sp, lineHeight = 19.sp, color = Color(0xFF555555))
+            Text("깜빡이는 일정이 바뀔 자리예요. 적용하기를 눌러야 실제 일정이 바뀝니다.", Modifier.padding(top = 4.dp),
+                fontSize = 11.sp, lineHeight = 18.sp, color = Color(0xFF999999))
+            Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                FlatButton("취소", Modifier.weight(1f), Color(0xFFEEEEF1), ExamInk, enabled = !preview.saving, onClick = preview.onCancel)
+                FlatButton(if (preview.saving) "적용하는 중…" else "적용하기", Modifier.weight(1f), ExamGreen, Color.White,
+                    enabled = !preview.saving, busy = preview.saving, onClick = preview.onApply)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExamDateBox(label: String, date: LocalDate, modifier: Modifier, fill: Color, border: Color) {
+    Column(modifier.clip(RoundedCornerShape(12.dp)).background(fill).border(1.dp, border, RoundedCornerShape(12.dp))
+        .padding(horizontal = 12.dp, vertical = 9.dp)) {
+        Text(label, fontSize = 10.sp, color = Color(0xFF888888))
+        Text("%d.%02d.%02d".format(date.year, date.monthValue, date.dayOfMonth), Modifier.padding(top = 3.dp),
+            fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF344E3E))
+    }
+}

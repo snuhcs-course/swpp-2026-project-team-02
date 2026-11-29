@@ -12,6 +12,8 @@ enum class ApiOperation(val label: String) {
     ReassessQuestions("reassess_questions"),
     ReassessPreview("reassess_preview"),
     ReassessApply("reassess_apply"),
+    PlanEditPreview("plan_edit_preview"),
+    PlanEditApply("plan_edit_apply"),
 }
 
 /** How one dispatched call ended, judged at the HTTP exchange before the app reads the result. */

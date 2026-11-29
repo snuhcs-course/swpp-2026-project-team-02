@@ -23,6 +23,14 @@ to the detail. Topics open their own progress and sessions. 주별 일정 · 계
 opens the previous plan screen (adjust, reports, delete). The drawer marks a
 plan that is behind with a red dot.
 
+수정 next to the exam date changes it (live plans only). When no study session
+ends after the new date it is saved at once; otherwise the server places those
+sessions again before the new date (`remaining_preview`) and the calendar shows
+the unsaved proposal, blinking, with the before and after exam dates. 적용하기
+saves the exam date and the placements together (`batch`). Both requests carry
+the plan's current server revision, read first from `GET /study-plans`; when the
+stored rows differ from the rows shown, nothing is sent.
+
 Long-press a future study session of an adjustable plan and drag it to move it.
 Month view proposes the date under the finger and keeps the time; week and day
 views move it in 15-minute steps from its own time, also across days. Resting

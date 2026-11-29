@@ -1,0 +1,280 @@
+package com.swpp.licenseplanner.data
+
+import com.swpp.licenseplanner.data.model.AvailabilitySnapshot
+import com.swpp.licenseplanner.data.model.ScheduleRow
+import com.swpp.licenseplanner.data.model.StudyPlanResponse
+import com.swpp.licenseplanner.diagnostics.ApiOperation
+import com.swpp.licenseplanner.diagnostics.RequestTimer
+import com.swpp.licenseplanner.domain.SessionPlan
+import com.swpp.licenseplanner.domain.WireDateTime
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import okio.BufferedSink
+import java.time.LocalDateTime
+
+/** One study row to place again with how many of its minutes remain. */
+data class PlanEditSource(val scheduleId: String, val minutes: Int)
+
+/** A proposed row for a source; a new ID unless it keeps the whole source. */
+data class PlanEditPlacement(
+    val scheduleId: String,
+    val sourceScheduleId: String,
+    val start: LocalDateTime,
+    val end: LocalDateTime,
+    val topic: String,
+)
+
+/** A future study session the proposal would leave shorter than the minimum session length. */
+data class ShortenedSession(val start: String, val end: String, val minutes: Int)
+
+/**
+ * An unsaved proposal, valid only while the server plan is still at [revision]. [examDate] is the
+ * wire exam time the proposal was made for; [rows] is the whole proposed plan.
+ */
+data class PlanEditPreview(
+    val revision: String,
+    val examDate: String,
+    val replanFrom: LocalDateTime,
+    val sources: List<PlanEditSource>,
+    val placements: List<PlanEditPlacement>,
+    val shortened: List<ShortenedSession>,
+    val rows: List<ScheduleRow>,
+    val summary: String?,
+)
+
+sealed interface PlanEditOutcome<out T> {
+    data class Success<T>(val value: T) : PlanEditOutcome<T>
+    data class Failure(val error: ApiError) : PlanEditOutcome<Nothing>
+}
+
+/** A busy time the server must keep clear: the phone calendar and other shown plans. */
+data class BusyInterval(val start: LocalDateTime, val end: LocalDateTime)
+
+/**
+ * Revisioned edits of one saved plan (`remaining_preview` and `batch`). Every call first reads the
+ * plan's current revision and refuses when the stored rows differ from the plan shown here, so a
+ * change made elsewhere is never overwritten.
+ */
+interface PlanEditRepository {
+    suspend fun previewExamChange(
+        plan: SessionPlan, examDate: String, sources: List<PlanEditSource>, replanFrom: LocalDateTime,
+        busy: List<BusyInterval>,
+    ): PlanEditOutcome<PlanEditPreview>
+
+    /** Saves the new exam date with [preview]'s placements, or alone when [preview] is null. */
+    suspend fun applyExamChange(
+        plan: SessionPlan, examDate: String, preview: PlanEditPreview?, busy: List<BusyInterval>,
+    ): PlanEditOutcome<StudyPlanResponse>
+}
+
+/** Demo plans have no server copy to edit. */
+object UnavailablePlanEdit : PlanEditRepository {
+    private val unsupported = PlanEditOutcome.Failure(ApiError.InvalidInput("데모 계획에서는 시험일을 바꿀 수 없어요."))
+    override suspend fun previewExamChange(
+        plan: SessionPlan, examDate: String, sources: List<PlanEditSource>, replanFrom: LocalDateTime, busy: List<BusyInterval>,
+    ) = unsupported
+
+    override suspend fun applyExamChange(plan: SessionPlan, examDate: String, preview: PlanEditPreview?, busy: List<BusyInterval>) =
+        unsupported
+}
+
+@Serializable
+private data class RevisionedPlanList(val plans: List<RevisionedPlan>)
+
+@Serializable
+private data class RevisionedPlan(
+    @SerialName("schedule_csv_file") val scheduleCsvFile: String,
+    val schedules: List<ScheduleRow>,
+    val revision: String? = null,
+)
+
+@Serializable
+private data class SourceWire(
+    @SerialName("schedule_id") val scheduleId: String,
+    @SerialName("remaining_minutes") val remainingMinutes: Int,
+)
+
+@Serializable
+private data class BusyWire(@SerialName("start_date") val startDate: String, @SerialName("end_date") val endDate: String)
+
+@Serializable
+private data class PreviewRequest(
+    val mode: String = "remaining_preview",
+    @SerialName("schedule_csv_file") val scheduleCsvFile: String,
+    @SerialName("base_revision") val baseRevision: String,
+    val sources: List<SourceWire>,
+    @SerialName("replan_from") val replanFrom: String,
+    @SerialName("first_new_study_id") val firstNewStudyId: String,
+    @SerialName("exam_date") val examDate: String,
+    @SerialName("busy_intervals") val busyIntervals: List<BusyWire>,
+)
+
+@Serializable
+private data class PlacementWire(
+    @SerialName("schedule_id") val scheduleId: String,
+    @SerialName("source_schedule_id") val sourceScheduleId: String,
+    @SerialName("start_date") val startDate: String,
+    @SerialName("end_date") val endDate: String,
+    val topic: String? = null,
+)
+
+@Serializable
+private data class ShortenedWire(
+    @SerialName("start_date") val startDate: String,
+    @SerialName("end_date") val endDate: String,
+    @SerialName("duration_minutes") val durationMinutes: Int,
+)
+
+@Serializable
+private data class EditResponse(
+    val schedules: List<ScheduleRow>,
+    @SerialName("schedule_csv") val scheduleCsv: String = "",
+    @SerialName("schedule_csv_file") val scheduleCsvFile: String,
+    val revision: String,
+    @SerialName("exam_date") val examDate: String,
+    @SerialName("availability_snapshot") val availabilitySnapshot: AvailabilitySnapshot? = null,
+    val action: String,
+    @SerialName("agent_summary") val agentSummary: String? = null,
+    val placements: List<PlacementWire> = emptyList(),
+    @SerialName("shortened_sessions") val shortenedSessions: List<ShortenedWire> = emptyList(),
+)
+
+@Serializable
+private data class RemainingWire(
+    @SerialName("replan_from") val replanFrom: String,
+    val sources: List<SourceWire>,
+    val placements: List<PlacementWire>,
+)
+
+@Serializable
+private data class BatchRequest(
+    val mode: String = "batch",
+    @SerialName("schedule_csv_file") val scheduleCsvFile: String,
+    @SerialName("base_revision") val baseRevision: String,
+    @SerialName("exam_date") val examDate: String,
+    val remaining: RemainingWire? = null,
+    @SerialName("busy_intervals") val busyIntervals: List<BusyWire>,
+    @SerialName("confirm_shortened_sessions") val confirmShortenedSessions: List<ShortenedWire>? = null,
+)
+
+class LivePlanEditRepository(
+    private val baseUrl: String,
+    client: OkHttpClient = createApiHttpClient(),
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val requests: RequestTimer = RequestTimer.Off,
+) : PlanEditRepository {
+    private val client = client.newBuilder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
+
+    override suspend fun previewExamChange(
+        plan: SessionPlan, examDate: String, sources: List<PlanEditSource>, replanFrom: LocalDateTime, busy: List<BusyInterval>,
+    ): PlanEditOutcome<PlanEditPreview> {
+        val file = plan.scheduleCsvFile ?: return missingIdentity
+        val revision = when (val read = revision(plan, file)) {
+            is PlanEditOutcome.Failure -> return read
+            is PlanEditOutcome.Success -> read.value
+        }
+        val highest = plan.current.schedules.filter { it.scheduleId.startsWith("study-") }
+            .mapNotNull { it.scheduleId.removePrefix("study-").toIntOrNull() }.maxOrNull() ?: 0
+        val request = PreviewRequest(scheduleCsvFile = file, baseRevision = revision,
+            sources = sources.map { SourceWire(it.scheduleId, it.minutes) }, replanFrom = WireDateTime.format(replanFrom),
+            firstNewStudyId = "study-${highest + 1}", examDate = examDate, busyIntervals = busy.map(::wire))
+        val body = ApiJson.encodeToString(PreviewRequest.serializer(), request)
+        val response = when (val sent = post(body, ApiOperation.PlanEditPreview)) {
+            is PlanEditOutcome.Failure -> return sent
+            is PlanEditOutcome.Success -> sent.value
+        }
+        responseProblem(response, file, examDate, "remaining_preview")?.let { return invalid(it) }
+        val placements = response.placements.map { item ->
+            val start = WireDateTime.parseOrNull(item.startDate) ?: return invalid("placement start")
+            val end = WireDateTime.parseOrNull(item.endDate) ?: return invalid("placement end")
+            PlanEditPlacement(item.scheduleId, item.sourceScheduleId, start, end, item.topic.orEmpty())
+        }
+        if (placements.map { it.sourceScheduleId }.toSet() != sources.map { it.scheduleId }.toSet()) return invalid("placement sources")
+        return PlanEditOutcome.Success(PlanEditPreview(revision, examDate, replanFrom, sources, placements,
+            response.shortenedSessions.map { ShortenedSession(it.startDate, it.endDate, it.durationMinutes) },
+            response.schedules, response.agentSummary))
+    }
+
+    override suspend fun applyExamChange(
+        plan: SessionPlan, examDate: String, preview: PlanEditPreview?, busy: List<BusyInterval>,
+    ): PlanEditOutcome<StudyPlanResponse> {
+        val file = plan.scheduleCsvFile ?: return missingIdentity
+        val revision = preview?.revision ?: when (val read = revision(plan, file)) {
+            is PlanEditOutcome.Failure -> return read
+            is PlanEditOutcome.Success -> read.value
+        }
+        val remaining = preview?.takeIf { it.placements.isNotEmpty() }?.let { proposal ->
+            RemainingWire(WireDateTime.format(proposal.replanFrom), proposal.sources.map { SourceWire(it.scheduleId, it.minutes) },
+                proposal.placements.map {
+                    PlacementWire(it.scheduleId, it.sourceScheduleId, WireDateTime.format(it.start), WireDateTime.format(it.end))
+                })
+        }
+        val request = BatchRequest(scheduleCsvFile = file, baseRevision = revision, examDate = examDate, remaining = remaining,
+            busyIntervals = busy.map(::wire),
+            confirmShortenedSessions = preview?.shortened?.takeIf { it.isNotEmpty() }
+                ?.map { ShortenedWire(it.start, it.end, it.minutes) })
+        val body = ApiJson.encodeToString(BatchRequest.serializer(), request)
+        val response = when (val sent = post(body, ApiOperation.PlanEditApply)) {
+            is PlanEditOutcome.Failure -> return sent
+            is PlanEditOutcome.Success -> sent.value
+        }
+        responseProblem(response, file, examDate, "edited_schedule")?.let { return invalid(it) }
+        if (preview != null && response.schedules.toSet() != preview.rows.toSet()) return invalid("saved rows differ from the preview")
+        return PlanEditOutcome.Success(StudyPlanResponse(response.schedules, response.scheduleCsv, response.agentSummary,
+            response.scheduleCsvFile, response.availabilitySnapshot))
+    }
+
+    /** The server's revision of [plan], refused when its stored rows are not the rows shown here. */
+    private suspend fun revision(plan: SessionPlan, file: String): PlanEditOutcome<String> {
+        val url = apiUrl(baseUrl, "/study-plans").toHttpUrl().newBuilder().addQueryParameter("schedule_csv_file", file).build()
+        val http = Request.Builder().url(url).get().build()
+        val body = when (val outcome = client.executeApi(http, io, operation = ApiOperation.PlanReload, timer = requests)) {
+            is HttpOutcome.Failed -> return PlanEditOutcome.Failure(outcome.error)
+            is HttpOutcome.Ok -> outcome.body
+        }
+        val list = runCatching { ApiJson.decodeFromString(RevisionedPlanList.serializer(), body) }.getOrNull()
+            ?: return invalid("plan list")
+        val stored = list.plans.singleOrNull { it.scheduleCsvFile == file } ?: return PlanEditOutcome.Failure(ApiError.PlanNotFound)
+        if (stored.schedules.toSet() != plan.current.schedules.toSet()) return PlanEditOutcome.Failure(ApiError.PlanConflict)
+        val revision = stored.revision ?: return PlanEditOutcome.Failure(ApiError.InvalidInput(
+            "이 계획은 저장된 준비 기간 정보가 없어 시험일을 바꿀 수 없어요. 새 계획을 만들어 주세요."))
+        return PlanEditOutcome.Success(revision)
+    }
+
+    private suspend fun post(json: String, operation: ApiOperation): PlanEditOutcome<EditResponse> {
+        val http = Request.Builder().url(apiUrl(baseUrl, "/schedules/adjust"))
+            .post(OneShotBody(json.toRequestBody(LivePlanningRepository.JSON_MEDIA_TYPE))).build()
+        return when (val outcome = client.executeApi(http, io, planErrors = true, operation = operation, timer = requests)) {
+            is HttpOutcome.Failed -> PlanEditOutcome.Failure(outcome.error)
+            is HttpOutcome.Ok -> runCatching { ApiJson.decodeFromString(EditResponse.serializer(), outcome.body) }.getOrNull()
+                ?.let { PlanEditOutcome.Success(it) } ?: invalid("edit response")
+        }
+    }
+
+    private fun responseProblem(response: EditResponse, file: String, examDate: String, action: String): String? {
+        if (response.action != action) return "unexpected action ${response.action}"
+        if (response.scheduleCsvFile != file) return "plan identity changed"
+        if (WireDateTime.parseOrNull(response.examDate) != WireDateTime.parseOrNull(examDate)) return "exam date changed"
+        return scheduleRowProblem(response.schedules)
+    }
+
+    private fun wire(busy: BusyInterval) = BusyWire(WireDateTime.format(busy.start), WireDateTime.format(busy.end))
+
+    private fun invalid(detail: String) = PlanEditOutcome.Failure(ApiError.InvalidResponse(detail))
+
+    private val missingIdentity = PlanEditOutcome.Failure(ApiError.InvalidInput("이 계획에는 서버 계획 파일 정보가 없어 바꿀 수 없어요."))
+
+    private class OneShotBody(private val delegate: RequestBody) : RequestBody() {
+        override fun contentType() = delegate.contentType()
+        override fun contentLength() = delegate.contentLength()
+        override fun writeTo(sink: BufferedSink) = delegate.writeTo(sink)
+        override fun isOneShot() = true
+    }
+}

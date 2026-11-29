@@ -20,4 +20,6 @@ object FlavorRepositories {
         DemoRemainingStudyRepository()
     fun reassessmentRepository(tokens: DeviceTokenSource, requests: RequestTimer = RequestTimer.Off): ReassessmentRepository =
         DemoReassessmentRepository(DemoReassessmentFixture.questions)
+    fun planEditRepository(tokens: DeviceTokenSource, requests: RequestTimer = RequestTimer.Off): PlanEditRepository =
+        UnavailablePlanEdit
 }

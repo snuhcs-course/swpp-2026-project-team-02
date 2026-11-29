@@ -126,6 +126,8 @@ internal fun HomeScreen(
     /** Returns to a session's detail after a move opened from its conflict notice ends. */
     onReturnToSession: (ordinal: Int, scheduleId: String) -> Unit = { _, _ -> },
     onReturnToPlan: (routes: List<String>) -> Unit = {},
+    /** An unsaved exam-date change shown on the calendar until it is applied or cancelled. */
+    examPreview: CalendarExamPreview? = null,
 ) {
     val today = currentDate()
     val selectedDate = calendar.selectedDate
@@ -133,8 +135,16 @@ internal fun HomeScreen(
     val activePlans = remember(plans, hidden) { plans.filter { it.ordinal !in hidden } }
     val phone = (phoneDisplay as? CalendarDisplay.Ready)?.events.orEmpty()
     val located = calendar.spotlight?.first?.takeIf { it in hidden }
-    val listed = remember(activePlans, notices, phone, located, calendar.spotlight) {
-        val shown = calendarEntries(activePlans, notices, phone)
+    val listed = remember(activePlans, notices, phone, located, calendar.spotlight, examPreview) {
+        val previewPlan = examPreview?.let { preview -> plans.firstOrNull { it.ordinal == preview.ordinal } }
+            ?.let { it.copy(current = it.current.copy(schedules = examPreview.rows)) }
+        val visiblePlans = if (previewPlan == null) activePlans
+            else activePlans.filter { it.ordinal != previewPlan.ordinal } + previewPlan
+        val shown = calendarEntries(visiblePlans, notices, phone).map { entry ->
+            if (examPreview != null && entry.planOrdinal == examPreview.ordinal && entry.id in examPreview.placed) {
+                entry.copy(preview = true)
+            } else entry
+        }
         // A session of a hidden plan located from its detail screen is shown alone while outlined.
         val extra = plans.firstOrNull { it.ordinal == located }?.let { plan ->
             calendarEntries(listOf(plan), notices).filter { it.id == calendar.spotlight?.second }
@@ -146,8 +156,10 @@ internal fun HomeScreen(
     val entries = remember(listed, conflicts, spotlight) {
         withConflictMarks(listed, conflicts).map { if (spotlight == it.planOrdinal to it.id) it.copy(spotlight = true) else it }
     }
-    val exams = remember(activePlans) {
-        activePlans.mapNotNull { WireDateTime.parseOrNull(it.original.examDate)?.toLocalDate() }.toSet()
+    val exams = remember(activePlans, examPreview) {
+        activePlans.filter { it.ordinal != examPreview?.ordinal }
+            .mapNotNull { WireDateTime.parseOrNull(it.original.examDate)?.toLocalDate() }.toSet() +
+            listOfNotNull(examPreview?.after)
     }
     var createMenuOpen by remember { mutableStateOf(false) }
     val move = rememberCalendarMoveState()
@@ -159,7 +171,7 @@ internal fun HomeScreen(
     val shownEntries = remember(entries, draft) { draft?.let { calendarMovePreviewEntries(entries, it) } ?: entries }
     val problem = draft?.let { current -> plansByOrdinal[current.entry.planOrdinal]?.let { calendarMoveProblem(current, it, currentMinute()) } }
     val progress = move.submission?.let { calendarMoveProgress(it, adjustment, reviewingMove) }
-    val movesEnabled = onMoveSubmit != null && storage == PlanStorage.Ready
+    val movesEnabled = onMoveSubmit != null && storage == PlanStorage.Ready && examPreview == null
     val canMove: (CalendarEntry) -> Boolean = { entry ->
         movesEnabled && move.submission == null &&
             (entry.preview || (draft == null && canStartCalendarMove(entry, plansByOrdinal[entry.planOrdinal], currentMinute())))
@@ -254,6 +266,7 @@ internal fun HomeScreen(
         }
     }
     BackHandler(enabled = move.active && progress != CalendarMoveProgress.Sending) { closeMove() }
+    BackHandler(enabled = examPreview != null && !examPreview.saving && !move.active) { examPreview?.onCancel?.invoke() }
     if (calendar.conflictListOpen) CalendarConflictList(conflicts, onLocate = calendar::locate,
         onClose = { calendar.conflictListOpen = false })
     CalendarPlanDrawer(plans, savedPlans.size, hidden, storage, calendar.view, currentDate, phoneDisplay.drawerNote(),
@@ -294,6 +307,9 @@ internal fun HomeScreen(
             }
         },
         bottomBar = {
+            if (examPreview != null && draft == null) Box(Modifier.fillMaxWidth().navigationBarsPadding()) {
+                ExamPreviewSheet(examPreview)
+            }
             if (draft != null) Box(Modifier.fillMaxWidth().navigationBarsPadding()) {
                 CalendarMoveSheet(
                     state = move,

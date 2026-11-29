@@ -53,6 +53,12 @@ import com.swpp.licenseplanner.data.DeleteOutcome
 import com.swpp.licenseplanner.data.DeviceTokenSource
 import com.swpp.licenseplanner.data.DeviceTokenStore
 import com.swpp.licenseplanner.data.FlavorRepositories
+import com.swpp.licenseplanner.data.BusyInterval
+import com.swpp.licenseplanner.data.PlanEditOutcome
+import com.swpp.licenseplanner.data.PlanEditPreview
+import com.swpp.licenseplanner.data.PlanEditRepository
+import com.swpp.licenseplanner.data.PlanEditSource
+import com.swpp.licenseplanner.data.UnavailablePlanEdit
 import com.swpp.licenseplanner.data.LocalPlanStore
 import com.swpp.licenseplanner.data.ManualMove
 import com.swpp.licenseplanner.data.MappingResult
@@ -358,6 +364,8 @@ class PlanFormViewModel(
     /** Opt-in evaluator task diagnostics; it never changes a request, save, result or screen. */
     private val telemetry: TaskTelemetry = TaskTelemetry.Off,
     calendarVisibility: CalendarVisibilityStore? = null,
+    /** Revisioned exam-date edits; demo plans cannot use them. */
+    private val planEditRepository: PlanEditRepository = UnavailablePlanEdit,
 ) : ViewModel() {
     /** Open attempts by task; a new start of the same task replaces (and abandons) the earlier one. */
     private val attempts = mutableMapOf<TrackedTask, TaskTelemetry.Attempt>()
@@ -1905,6 +1913,131 @@ class PlanFormViewModel(
         return CalendarAutoFix.Suggested(pick.start, pick.outsideWindows)
     }
 
+    private val _examChange = MutableStateFlow<ExamChangeState?>(null)
+    /** The exam-date change in progress, from its preview to the saved result. */
+    val examChange: StateFlow<ExamChangeState?> = _examChange.asStateFlow()
+
+    /** What changing [ordinal]'s exam to [date] would do, or why it cannot be done. */
+    fun examChangeImpact(ordinal: Int, date: LocalDate): ExamChangeImpact {
+        val plan = plan(ordinal) ?: return ExamChangeImpact.Invalid("계획을 찾을 수 없어요.")
+        val current = WireDateTime.parseOrNull(plan.original.examDate) ?: return ExamChangeImpact.Invalid("시험일을 읽을 수 없어요.")
+        val preparation = WireDateTime.parseOrNull(plan.original.preparationStart)?.toLocalDate()
+        val today = currentLocalDateTime().toLocalDate()
+        return when {
+            plan.isDemo -> ExamChangeImpact.Invalid("데모 계획에서는 시험일을 바꿀 수 없어요.")
+            !plan.canAdjust -> ExamChangeImpact.Invalid("계획을 다시 불러온 뒤 바꿀 수 있어요.")
+            date == current.toLocalDate() -> ExamChangeImpact.Unchanged
+            !date.isAfter(today) -> ExamChangeImpact.Invalid("시험일은 내일 이후로 선택해주세요.")
+            preparation != null && !date.isAfter(preparation) -> ExamChangeImpact.Invalid("시험일은 준비 시작일 뒤로 선택해주세요.")
+            else -> ExamChangeImpact.Ready(beyondExam(plan, date.atTime(current.toLocalTime())).size)
+        }
+    }
+
+    private fun beyondExam(plan: SessionPlan, exam: LocalDateTime) =
+        PlanGrouping.sessions(plan.current.schedules).filter { !it.isExternal && it.end > exam }
+
+    /**
+     * Changes [ordinal]'s exam date. With no session ending after the new date it is saved at once;
+     * otherwise those sessions are first placed again before it, as an unsaved preview.
+     */
+    fun startExamChange(ordinal: Int, date: LocalDate): Boolean {
+        if (examChangeImpact(ordinal, date) !is ExamChangeImpact.Ready || busy || !storageReady ||
+            _examChange.value.let { it is ExamChangeState.Loading || it is ExamChangeState.Saving }) return false
+        val plan = plan(ordinal) ?: return false
+        val exam = date.atTime(WireDateTime.parseOrNull(plan.original.examDate)!!.toLocalTime())
+        val wire = WireDateTime.format(exam)
+        val beyond = beyondExam(plan, exam)
+        if (beyond.isEmpty()) {
+            saveExamChange(plan, wire, date, null)
+            return true
+        }
+        _examChange.value = ExamChangeState.Loading(ordinal, date)
+        viewModelScope.launch {
+            val now = currentMinute()
+            val busyTimes = examChangeBusy(ordinal, now, exam)
+            val sources = beyond.map { PlanEditSource(it.scheduleId, it.durationMinutes.toInt()) }
+            when (val outcome = planEditRepository.previewExamChange(plan, wire, sources, now, busyTimes)) {
+                is PlanEditOutcome.Success -> if (plan(ordinal) == plan) {
+                    _examChange.value = ExamChangeState.Preview(ordinal, date, outcome.value, beyond.map { it.scheduleId }.toSet())
+                } else _examChange.value = ExamChangeState.Failed(ordinal, date, "계획이 바뀌었어요. 다시 시도해주세요.")
+                is PlanEditOutcome.Failure -> _examChange.value = ExamChangeState.Failed(ordinal, date, examChangeMessage(outcome.error))
+            }
+        }
+        return true
+    }
+
+    /** Saves the shown preview; the server refuses it when the plan changed since. */
+    fun applyExamChange(): Boolean {
+        val preview = _examChange.value as? ExamChangeState.Preview ?: return false
+        val plan = plan(preview.ordinal) ?: return false
+        if (busy || !storageReady) return false
+        saveExamChange(plan, preview.preview.examDate, preview.examDate, preview)
+        return true
+    }
+
+    fun closeExamChange() {
+        if (_examChange.value.let { it is ExamChangeState.Loading || it is ExamChangeState.Saving }) return
+        _examChange.value = null
+    }
+
+    private fun saveExamChange(plan: SessionPlan, wire: String, date: LocalDate, preview: ExamChangeState.Preview?) {
+        val ordinal = plan.ordinal
+        _examChange.value = ExamChangeState.Saving(ordinal, date, preview)
+        viewModelScope.launch {
+            if (!commit(unresolved(ordinal, null), inFlightAdjustment = ordinal)) {
+                pendingWrite = PendingLocalWrite(committedSnapshot)
+                _examChange.value = ExamChangeState.Failed(ordinal, date, "이 기기에 저장하지 못해 요청을 보내지 않았어요.")
+                return@launch
+            }
+            val now = currentMinute()
+            val exam = WireDateTime.parseOrNull(wire)!!
+            val busyTimes = if (preview == null) emptyList() else examChangeBusy(ordinal, now, exam)
+            when (val outcome = planEditRepository.applyExamChange(plan, wire, preview?.preview, busyTimes)) {
+                is PlanEditOutcome.Success -> {
+                    updatePlan(ordinal) {
+                        it.copy(original = it.original.copy(examDate = wire), current = outcome.value,
+                            recovery = PlanRecovery.Ready, recoveryScheduleId = null)
+                    }
+                    if (_adjustment.value.planOrdinal == ordinal) _adjustment.value = AdjustmentSelection(planOrdinal = ordinal)
+                    pendingAdjustment = null
+                    acceptedManualReview = null
+                    _examChange.value = ExamChangeState.Done(ordinal, date, preview?.preview?.placements?.size ?: 0)
+                    write(PendingLocalWrite(PlanSnapshot(_plans.value, creationDraft = _committedDraft.value, nextOrdinal = nextOrdinal)))
+                }
+                is PlanEditOutcome.Failure -> {
+                    val error = outcome.error
+                    val recovery = when {
+                        error == ApiError.PlanNotFound -> PlanRecovery.Missing
+                        error.requiresReload() || error is ApiError.ServerFailure || error is ApiError.ServerUnavailable ->
+                            PlanRecovery.ReloadRequired
+                        else -> PlanRecovery.Ready
+                    }
+                    updatePlan(ordinal) { it.copy(recovery = recovery, recoveryScheduleId = null) }
+                    commit(_plans.value)
+                    _examChange.value = ExamChangeState.Failed(ordinal, date, examChangeMessage(error))
+                }
+            }
+        }
+    }
+
+    /** The phone calendar (only when access is already granted) and the other shown plans' sessions. */
+    private suspend fun examChangeBusy(ordinal: Int, from: LocalDateTime, until: LocalDateTime): List<BusyInterval> {
+        val phone = (readCalendar(CalendarReadWindow(from.toLocalDate(), until.toLocalDate().plusDays(1))) as? CalendarReadOutcome.Loaded)
+            ?.snapshot?.occurrences.orEmpty().filter { !it.allDay }.map { BusyInterval(it.start, it.end) }
+        val others = _plans.value.filter { it.ordinal != ordinal && it.ordinal !in calendarHome.hiddenPlans }
+            .flatMap { PlanGrouping.sessions(it.current.schedules) }.map { BusyInterval(it.start, it.end) }
+        return (phone + others).filter { it.end > from && it.start < until && it.end > it.start }.distinct()
+    }
+
+    private fun examChangeMessage(error: ApiError): String = when (error) {
+        ApiError.PlanConflict -> "다른 곳에서 계획이 바뀌었어요. 계획을 다시 불러온 뒤 시도해주세요."
+        is ApiError.InvalidInput -> when {
+            error.message?.startsWith("NOT_ENOUGH_TIME") == true -> "새 시험일 전까지 남은 공부를 배치할 시간이 부족해요."
+            else -> error.message ?: error.userMessage()
+        }
+        else -> error.adjustmentMessage()
+    }
+
     /** Opens a chosen-time move for the selected study row. Nothing is sent until [submitManualMove]. */
     fun startManualMove(): Boolean {
         if (generating || busy || !regenerationSaveReady()) return false
@@ -2930,6 +3063,7 @@ class PlanFormViewModel(
                     calendarReadRepository = AndroidCalendarReadRepository.create(application),
                     remainingStudyRepository = FlavorRepositories.remainingStudyRepository(tokens, telemetry),
                     reassessmentRepository = FlavorRepositories.reassessmentRepository(tokens, telemetry),
+                    planEditRepository = FlavorRepositories.planEditRepository(tokens, telemetry),
                     telemetry = telemetry,
                     calendarVisibility = CalendarVisibilityStore.open(application, scope),
                 )
@@ -2963,4 +3097,25 @@ private fun exportBlockOf(
         adjustment.state == AdjustmentState.Loading || adjustment.state == AdjustmentState.Reloading ||
         read in activeCalendarReads || (export != null && export.id != ownExport)
     return exportBlock(plan, storage, operationBusy)
+}
+
+sealed interface ExamChangeImpact {
+    data object Unchanged : ExamChangeImpact
+    data class Invalid(val message: String) : ExamChangeImpact
+    /** [beyond] study sessions end after the new exam and must be placed again before it. */
+    data class Ready(val beyond: Int) : ExamChangeImpact
+}
+
+sealed interface ExamChangeState {
+    val ordinal: Int
+    val examDate: LocalDate
+
+    data class Loading(override val ordinal: Int, override val examDate: LocalDate) : ExamChangeState
+    /** [moved] are the source rows the preview places again. */
+    data class Preview(
+        override val ordinal: Int, override val examDate: LocalDate, val preview: PlanEditPreview, val moved: Set<String>,
+    ) : ExamChangeState
+    data class Saving(override val ordinal: Int, override val examDate: LocalDate, val preview: Preview?) : ExamChangeState
+    data class Failed(override val ordinal: Int, override val examDate: LocalDate, val message: String) : ExamChangeState
+    data class Done(override val ordinal: Int, override val examDate: LocalDate, val placed: Int) : ExamChangeState
 }
