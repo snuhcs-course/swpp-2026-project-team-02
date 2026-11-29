@@ -100,6 +100,15 @@ class StudyCheckInTest {
         assertEquals(StudyCheckIn(Partly, 99), StudyCheckIn.partlyFromMinutes(Int.MAX_VALUE, 1))
     }
 
+    @Test fun creditedMinutesMatchTheRemainingStudyShare() {
+        assertEquals(60, StudyCheckIn(Done, 100).creditedMinutes(60))
+        assertEquals(0, StudyCheckIn(Missed, 0).creditedMinutes(60))
+        assertEquals(20, StudyCheckIn(Partly, 50).creditedMinutes(40))
+        assertEquals(19, StudyCheckIn(Partly, 33).creditedMinutes(60)) // remaining 41 is rounded up
+        assertEquals(1, StudyCheckIn(Partly, 1).creditedMinutes(30)) // partly stays positive
+        assertEquals(59, StudyCheckIn(Partly, 99).creditedMinutes(60))
+    }
+
     @Test fun invalidReportLeavesThePlanUnchanged() {
         val committed = plan(1).withCheckIn("study-1", StudyCheckIn(Missed, 0))!!
         assertNull(committed.withCheckIn("study-1", StudyCheckIn(Done, 99)))

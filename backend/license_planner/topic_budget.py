@@ -136,7 +136,8 @@ def validate_topic_budget(statistics: tuple[TopicStatistics, ...], budget: dict[
             raise ValueError("topic budget violates weak-topic order")
 
 
-def rebalance_topic_minutes(statistics: tuple[TopicStatistics, ...], daily_plan: list[dict]) -> tuple[list[dict], dict[str, int]]:
+def rebalance_topic_minutes(statistics: tuple[TopicStatistics, ...], daily_plan: list[dict],
+                            budget: dict[str, int] | None = None) -> tuple[list[dict], dict[str, int]]:
     """Preserve every proposed date's total while meeting exact global budgets.
 
     The caller validates the original plan before rebalancing, and runs the
@@ -153,7 +154,9 @@ def rebalance_topic_minutes(statistics: tuple[TopicStatistics, ...], daily_plan:
     for item in daily_plan:
         daily_totals[item["date"]] += item["minutes"]
     total = sum(daily_totals.values())
-    budget = calculate_topic_budget(statistics, total)
+    if budget is None:
+        budget = calculate_topic_budget(statistics, total)
+    budget = {topic: minutes for topic, minutes in budget.items() if minutes > 0}
     topics = list(budget)
     amounts = list(budget.values())
     days = sorted(daily_totals)

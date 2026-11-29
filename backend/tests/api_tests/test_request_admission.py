@@ -13,8 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import api_service
-from api_admission import (DEFAULT_ROUTE_LIMITS, DETERMINISTIC_EDIT_BUCKET, REASSESSMENT_PREVIEW_BUCKET,
-                           AdmissionLimiter, RouteLimits)
+from api_admission import DEFAULT_ROUTE_LIMITS, DETERMINISTIC_EDIT_BUCKET, REASSESSMENT_PREVIEW_BUCKET, AdmissionLimiter, RouteLimits
 from api_server import DEFAULT_API_CONFIG, make_handler, proxied_client_ip
 
 GENERATE = "/api/v1/study-plans"

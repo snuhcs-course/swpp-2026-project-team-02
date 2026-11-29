@@ -1222,6 +1222,34 @@ class BatchEditTests(unittest.TestCase):
         ids = [row["schedule_id"] for row in self.readback()["schedules"]]
         self.assertEqual((ids.count("study-9"), ids.count("study-6")), (1, 0))
 
+    def test_automatic_preview_uses_fresh_busy_intervals_and_batches_confirmation(self):
+        base = self.readback()
+        busy = [{"start_date": "2026/11/21/20/00", "end_date": "2026/11/21/21/30"}]
+        payload = {"mode": "automatic_preview", "schedule_csv_file": self.identifier,
+                   "base_revision": base["revision"], "schedule_id": "study-3", "busy_intervals": busy}
+        status, preview = self.call("/schedules/adjust", payload)
+        self.assertEqual(status, 200, preview)
+        self.assertEqual(preview["action"], "automatic_preview")
+        self.assertEqual(preview["revision"], base["revision"])
+        self.assertEqual(preview["move"], {"schedule_id": "study-3", "new_start_date": "2026/11/22/20/00"})
+        self.assertEqual(self.files(), self.before)
+
+        saved = self.commit(self.batch(moves=[preview["move"]], busy_intervals=busy))
+        self.assertEqual(saved["schedules"], preview["schedules"])
+        self.assertNotEqual(saved["revision"], preview["revision"])
+        self.assertEqual(self.readback()["revision"], saved["revision"])
+        self.assertEqual(NoAgent.constructed, 0)
+        self.before = self.files()
+        self.assert_rejected(payload, 409, "PLAN_CONFLICT")
+
+    def test_automatic_preview_rejects_non_study_and_unknown_ids_without_writing(self):
+        base = self.readback()
+        for schedule_id in (None, [], "external-12345", "study-999"):
+            with self.subTest(schedule_id=schedule_id):
+                self.assert_rejected({"mode": "automatic_preview", "schedule_csv_file": self.identifier,
+                                      "base_revision": base["revision"], "schedule_id": schedule_id},
+                                     422, "INVALID_INPUT")
+
     def test_unknown_forbidden_null_and_empty_requests_are_invalid(self):
         move = {"moves": [{"schedule_id": "study-3", "new_start_date": "2026/11/25/20/00"}]}
         for extra in ({"schedules": BATCH_ROWS}, {"schedule_id": "study-3"}, {"new_start_date": "2026/11/25/20/00"},

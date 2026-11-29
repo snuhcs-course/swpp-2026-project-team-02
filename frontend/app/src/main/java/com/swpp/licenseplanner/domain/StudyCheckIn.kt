@@ -12,6 +12,21 @@ data class StudyCheckIn(val status: StudyCheckInStatus, val percent: Int) {
     /** Whether the status and percent belong together; stored reports are checked the same way. */
     val isValid: Boolean get() = isValid(status, percent)
 
+    /**
+     * Minutes this report credits against a row of [scheduledMinutes], for APIs that take actual
+     * minutes: done credits the whole row and missed none. Partly credits the share the
+     * remaining-study rule does not leave over (the progress rounded down), and at least one minute
+     * because a partly report must be positive.
+     */
+    fun creditedMinutes(scheduledMinutes: Long): Int {
+        val scheduled = scheduledMinutes.coerceIn(1L, Int.MAX_VALUE.toLong())
+        return when (status) {
+            StudyCheckInStatus.Done -> scheduled.toInt()
+            StudyCheckInStatus.Missed -> 0
+            StudyCheckInStatus.Partly -> (scheduled * percent / 100).coerceAtLeast(1L).toInt()
+        }
+    }
+
     companion object {
         private val WHOLE_PERCENT = Regex("[0-9]+")
 

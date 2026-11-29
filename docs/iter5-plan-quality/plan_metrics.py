@@ -24,6 +24,12 @@ def setup(backend):
     from license_planner.csv_io import render_schedule_csv
     from license_planner import scheduler
     free_by_day = getattr(scheduler, "_entered_free_segments_by_day", None) or scheduler._free_segments_by_day
+    global move_study_entry, parse_schedule_rows
+    try:
+        from schedule_adjuster.schedule_logic import move_study_entry
+        from api_service import parse_schedule_rows
+    except ImportError:
+        move_study_entry = None
     q = json.load(open("assessment_questionnaire/questions.json"))["questions"]
     return {x["topic"]: x["subject"] for x in q}
 
@@ -110,6 +116,21 @@ def metrics(req, stats, rows, subject_of):
         if any((y - x).total_seconds() / 60 >= lens[i] for x, y in segs if x < y):
             movable += 1
     R = movable / pre if pre else 1.0
+    # M5b (deterministic): what the app's own adjuster does for each missed session before L.
+    # The adjustment agent must return exactly this move, so no model call is needed.
+    moved = tried = 0
+    if move_study_entry is not None and rows and rows[0].get("start_date"):
+        entries = parse_schedule_rows(rows)
+        for e in entries:
+            if e.schedule_type != "study" or e.end_datetime > L0:
+                continue
+            tried += 1
+            try:
+                move_study_entry(entries, e.schedule_id, req.weekly_availability, E)
+                moved += 1
+            except ValueError:
+                pass
+    M5b = moved / tried if tried else 1.0
     # M6
     elig = [t for t in topics if m[t] >= 60]
     days = {t: {a.date() for tt, a, _ in study if tt == t} for t in topics}
@@ -125,22 +146,23 @@ def metrics(req, stats, rows, subject_of):
         subj[subject_of[t]] = subj.get(subject_of[t], 0) + m[t]
     M8 = min(subj.get(s, 0) for s in set(subject_of.values())) / M if M else 0.0
     v = {"N": N, "M": round(M), "U0": round(U0), "M1a": inv, "M1b": round(D, 3), "M2": round(U, 3),
-         "M3_15": round(p15, 3), "M3_30": round(p30, 3), "M4": C, "M5a": round(R, 3),
+         "M3_15": round(p15, 3), "M3_30": round(p30, 3), "M4": C, "M5a": round(R, 3), "M5b": round(M5b, 3),
          "M6": round(M6, 3), "M7": round(M7, 3), "M7_weak": weak_in, "M8": round(M8, 3)}
     v["pass"] = {"M1a": inv <= TH["M1a"], "M1b": D <= TH["M1b"], "M2": TH["M2_lo"] <= U <= TH["M2_hi"],
-                 "M3": p15 <= TH["M3"], "M4": C == 0, "M5a": R >= TH["M5a"], "M6": M6 >= TH["M6"],
+                 "M3": p15 <= TH["M3"], "M4": C == 0, "M5a": R >= TH["M5a"], "M5b": M5b >= TH["M5a"], "M6": M6 >= TH["M6"],
                  "M7": M7 >= TH["M7"] and weak_in, "M8": M8 >= TH["M8"]}
     return v
 
 
 def summarize(results):
     ok = [r for r in results if r.get("metrics")]
-    keys = ["M1a", "M1b", "M2", "M3", "M4", "M5a", "M6", "M7", "M8"]
+    keys = ["M1a", "M1b", "M2", "M3", "M4", "M5a", "M5b", "M6", "M7", "M8"]
     out = {"generated": len(ok), "total": len(results),
            "pass_rate": {k: round(sum(r["metrics"]["pass"][k] for r in ok) / len(ok), 3) for k in keys},
            "median": {k: round(statistics.median(r["metrics"][k] for r in ok), 3)
-                      for k in ["M1b", "M2", "M3_15", "M3_30", "M5a", "M6", "M7", "M8"]},
-           "all_pass": sum(all(r["metrics"]["pass"].values()) for r in ok)}
+                      for k in ["M1b", "M2", "M3_15", "M3_30", "M5a", "M5b", "M6", "M7", "M8"]},
+           "all_pass": sum(all(v for k, v in r["metrics"]["pass"].items() if k != "M5b") for r in ok),
+           "all_pass_with_M5b": sum(all(r["metrics"]["pass"].values()) for r in ok)}
     return out
 
 

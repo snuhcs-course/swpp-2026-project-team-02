@@ -10,6 +10,7 @@ from .scheduler import (
     summarize_topic_results, usable_minutes_by_date,
 )
 from .settings import DATETIME_FORMAT
+from .plan_quality import MIN_DATES_FOR_BUFFER, improve_diagnosed_plan
 from .topic_budget import POLICY_VERSION, PLACEMENT_POLICY_VERSION, rebalance_topic_minutes, validate_topic_budget
 
 
@@ -198,7 +199,7 @@ class PlannerTools:
         try:
             cert = get_certification(self.request.certification_id)
             if self.topic_statistics:
-                # 진단 요청의 날짜별 학습량은 모델이 아니라 입력한 가용 시간 전체입니다.
+                # 진단 요청의 날짜별 학습량은 모델이 아니라 입력한 가용 시간에서 정합니다.
                 workload = [{"date": day, "minutes": minutes}
                             for day, minutes in sorted((usable_date_minutes(self.request) or {}).items())]
                 if not workload:
@@ -207,7 +208,10 @@ class PlannerTools:
                 normalized_plan, topic_budget = rebalance_topic_minutes(self.topic_statistics, workload)
                 schedule = generate_schedule(self.request, cert, self.topic_statistics, normalized_plan,
                                              preserve_topic_order=True)
-                total = sum(row["minutes"] for row in workload)
+                if len(workload) >= MIN_DATES_FOR_BUFFER:
+                    schedule, normalized_plan, topic_budget = improve_diagnosed_plan(
+                        self.request, cert, self.topic_statistics, workload, (schedule, normalized_plan, topic_budget))
+                total = sum(topic_budget.values())
                 return self._accept_schedule(schedule, normalized_plan, topic_budget, total)
             if daily_minutes is not None:
                 raise ValueError("daily_minutes requires diagnosed topic statistics; analyze results first")

@@ -2,12 +2,14 @@ package com.swpp.licenseplanner.data
 
 import com.swpp.licenseplanner.data.model.ReassessmentRequest
 import com.swpp.licenseplanner.data.model.ReassessmentResponse
+import com.swpp.licenseplanner.data.model.ReassessmentStudyReport
 import com.swpp.licenseplanner.data.model.ScheduleRow
 import com.swpp.licenseplanner.data.model.StudyPlanResponse
 import com.swpp.licenseplanner.diagnostics.ApiOperation
 import com.swpp.licenseplanner.diagnostics.RequestTimer
 import com.swpp.licenseplanner.domain.Reassessment
 import com.swpp.licenseplanner.domain.ReassessmentFailure
+import com.swpp.licenseplanner.domain.StudyCheckIn
 import com.swpp.licenseplanner.domain.WireDateTime
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +22,8 @@ import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okio.BufferedSink
+import java.time.Duration
+import java.util.Locale
 
 /**
  * `GET <base>/certifications/{id}/reassessment-questions` and `POST <base>/schedules/adjust` in
@@ -57,7 +61,23 @@ class LiveReassessmentRepository(
     override suspend fun commit(input: ReassessmentInput, previewed: List<ScheduleRow>): ReassessmentOutcome =
         send(input, commit = true, previewed = previewed)
 
+    /**
+     * Reports for current rows only, in the server's actual-minutes form: each progress percent is
+     * converted against its own row's scheduled length. A row whose times cannot be read is not sent.
+     */
+    private fun studyReports(rows: List<ScheduleRow>, checkIns: Map<String, StudyCheckIn>): Map<String, ReassessmentStudyReport> =
+        checkIns.mapNotNull { (id, report) ->
+            val row = rows.firstOrNull { it.scheduleId == id } ?: return@mapNotNull null
+            val start = WireDateTime.parseOrNull(row.startDate) ?: return@mapNotNull null
+            val end = WireDateTime.parseOrNull(row.endDate) ?: return@mapNotNull null
+            id to ReassessmentStudyReport(report.status.name.lowercase(Locale.ROOT),
+                report.creditedMinutes(Duration.between(start, end).toMinutes()))
+        }.toMap()
+
     private suspend fun send(input: ReassessmentInput, commit: Boolean, previewed: List<ScheduleRow>?): ReassessmentOutcome {
+        if (commit && input.previewToken.isNullOrBlank()) {
+            return ReassessmentOutcome.Rejected(ReassessmentFailure.PreviewExpired)
+        }
         val source = input.source
         val file = source.scheduleCsvFile?.takeIf { it.isNotBlank() }
             ?: return ReassessmentOutcome.Failure(ApiError.InvalidInput("서버 계획 파일 정보가 없어요."))
@@ -66,6 +86,8 @@ class LiveReassessmentRepository(
             preparationStart = source.original.preparationStart, examDate = source.original.examDate,
             replanFrom = WireDateTime.format(input.replanFrom), keepScheduleIds = input.keep.sorted(),
             firstNewStudyId = input.firstNewStudyId, assessmentResults = input.assessmentResults(source.original.certificationId),
+            studyReports = studyReports(source.current.schedules, source.checkIns),
+            previewToken = if (commit) input.previewToken else null,
             previewedSchedules = previewed)
         val body = OneShotBody(ApiJson.encodeToString(ReassessmentRequest.serializer(), request)
             .toRequestBody(LivePlanningRepository.JSON_MEDIA_TYPE))
@@ -77,9 +99,10 @@ class LiveReassessmentRepository(
                 val parsed = runCatching { ApiJson.decodeFromString(ReassessmentResponse.serializer(), outcome.body) }.getOrNull()
                     ?: return ReassessmentOutcome.Failure(ApiError.InvalidResponse("다시 진단 응답을 읽을 수 없어요."))
                 val response = StudyPlanResponse(parsed.schedules, parsed.scheduleCsv, parsed.agentSummary,
-                    parsed.scheduleCsvFile, parsed.availabilitySnapshot)
+                    parsed.scheduleCsvFile, parsed.availabilitySnapshot, parsed.timeAdjustment)
                 val problem = when {
                     parsed.action != if (commit) "reassessed" else "reassessment_preview" -> "unexpected reassessment action"
+                    !commit && parsed.previewToken.isNullOrBlank() -> "missing signed agent preview"
                     else -> reassessmentResponseProblem(input, response) ?: "result differs from the preview".takeIf {
                         previewed != null && previewed.associateBy { it.scheduleId } != response.schedules.associateBy { it.scheduleId }
                     }
@@ -88,7 +111,8 @@ class LiveReassessmentRepository(
                     problem != null -> ReassessmentOutcome.Failure(ApiError.InvalidResponse(problem))
                     commit -> ReassessmentOutcome.Committed(response)
                     else -> ReassessmentOutcome.Previewed(Reassessment.preview(source.current.schedules, input.keep,
-                        input.replanFrom, response.schedules))
+                        input.replanFrom, response.schedules).copy(previewToken = parsed.previewToken, rationale = parsed.agentSummary,
+                            timeAdjustment = parsed.timeAdjustment))
                 }
             }
         }

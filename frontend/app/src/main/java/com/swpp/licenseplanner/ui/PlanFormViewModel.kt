@@ -1726,7 +1726,7 @@ class PlanFormViewModel(
                 finishTask(attempt, TaskResult.Failure, TaskReason.LocalStorage)
                 return@launch
             }
-            val received = reassessmentRepository.commit(input, shown.preview.rows)
+            val received = reassessmentRepository.commit(input.copy(previewToken = shown.preview.previewToken), shown.preview.rows)
             val outcome = if (received is ReassessmentOutcome.Committed) {
                 (reassessmentResponseProblem(input, received.response) ?: "result differs from the preview".takeIf {
                     received.response.schedules.associateBy { it.scheduleId } != shown.preview.rows.associateBy { it.scheduleId }

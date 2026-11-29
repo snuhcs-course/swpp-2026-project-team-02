@@ -26,7 +26,8 @@ sealed interface ReassessmentQuestionsOutcome {
 /**
  * Everything one preview or confirmation sends: the selected plan as captured, the answered set,
  * the moment from which study may change, the reported rows kept from that moment on and the first
- * fresh study ID. Reports themselves never enter the HTTP model.
+ * fresh study ID. Live serializes status/actual minutes for reports on current rows;
+ * orphaned report history stays on the device. The signed token belongs to one preview.
  */
 data class ReassessmentInput(
     val source: SessionPlan,
@@ -35,6 +36,7 @@ data class ReassessmentInput(
     val replanFrom: LocalDateTime,
     val keep: Set<String> = Reassessment.keepIds(source, replanFrom),
     val firstNewStudyId: String = Reassessment.firstNewStudyId(source),
+    val previewToken: String? = null,
 ) {
     val topicAnswers: List<TopicAnswer>
         get() = questions.map { TopicAnswer(it.topic, it.question.possibleScore, Scoring.isCorrect(it.question, answers[it.question.id])) }
@@ -78,7 +80,26 @@ internal fun reassessmentResponseProblem(input: ReassessmentInput, response: Stu
     if (response.scheduleCsvFile != source.scheduleCsvFile) return "plan identity changed"
     val context = AvailabilityWire.context(source.original) ?: return "invalid original windows"
     if (response.availabilitySnapshot?.let { AvailabilityWire.context(it) != context } == true) return "windows changed"
-    if (!Reassessment.isValidRevision(source.current.schedules, input.keep, input.replanFrom, input.firstNewStudyId, response.schedules)) {
+    val adjustment = response.reassessmentTimeAdjustment
+    if (adjustment != null) {
+        val minutes = Reassessment.preview(source.current.schedules, input.keep, input.replanFrom, response.schedules)
+        val scores = Reassessment.scores(input.topicAnswers)
+        val threshold = adjustment.thresholdPercent
+        val group = when {
+            scores.isNotEmpty() && scores.all { it.percent >= threshold } -> "all_high"
+            scores.isNotEmpty() && scores.all { it.percent < threshold } -> "all_low"
+            else -> "mixed"
+        }
+        if (source.isDemo || adjustment.mode != "homogeneous_reduction" ||
+            adjustment.reason != "exact_conservation_conflicts_with_homogeneous_proposal" ||
+            !threshold.isFinite() || threshold !in 0.0..100.0 || group == "mixed" || group != adjustment.scoreGroup ||
+            adjustment.beforeMinutes != minutes.topics.sumOf { it.before } || adjustment.afterMinutes != minutes.totalMinutes ||
+            adjustment.afterMinutes < 0 || adjustment.afterMinutes >= adjustment.beforeMinutes) {
+            return "invalid total-time reduction exception"
+        }
+    }
+    if (!Reassessment.isValidRevision(source.current.schedules, input.keep, input.replanFrom, input.firstNewStudyId, response.schedules,
+            allowTimeReduction = adjustment != null)) {
         return "re-split rules not kept"
     }
     val topics = input.questions.map { it.topic }.toSet()

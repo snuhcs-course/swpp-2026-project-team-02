@@ -33,7 +33,6 @@ CALL_IDS = itertools.count(1)
 REAL_ASK_MODEL = PlanningAgent._ask_model
 WIRE_DATETIME_FORMAT = "%Y/%m/%d/%H/%M"
 
-
 def planned_minutes_by_date(schedules):
     days = {}
     for row in schedules:
@@ -401,9 +400,10 @@ class PlanGenerationHttpTests(unittest.TestCase):
             build = next(tool for tool in tools if tool["name"] == "build_study_schedule")
             self.assertEqual(build["parameters"]["properties"], {})
         self.assertEqual({row["topic"] for row in body["schedules"]}, set(topics))
+        # The proposals are ignored; the backend plans the usable time minus P9 buffer time.
         self.assertEqual(planned_minutes_by_date(body["schedules"]),
                          {"2026/10/19": 120, "2026/10/21": 120, "2026/10/23": 120,
-                   "2026/10/26": 120, "2026/10/28": 120, "2026/10/30": 120})
+                          "2026/10/28": 120, "2026/10/30": 60})
         self.assertNotIn("여유 시간", body["agent_summary"])
 
     def test_complete_onboarding_selection_plans_every_reviewed_topic_over_http(self):
@@ -434,10 +434,10 @@ class PlanGenerationHttpTests(unittest.TestCase):
         self.assertEqual(len(bank["questions"]), 18)
         self.assertEqual(len(topics), 8)
         self.assertEqual({row["topic"] for row in body["schedules"]}, set(topics))
-        # The model's 240-minute daily_minutes are ignored; every usable minute is planned.
+        # The model's 240-minute daily_minutes are ignored; the usable time minus P9 buffer time is planned.
         self.assertEqual(planned_minutes_by_date(body["schedules"]),
                          {"2026/10/19": 120, "2026/10/21": 120, "2026/10/23": 120,
-                   "2026/10/26": 120, "2026/10/28": 120, "2026/10/30": 120})
+                          "2026/10/28": 120, "2026/10/30": 60})
         self.assertEqual([call["tool"] for call in body["tool_calls"]],
                          ["analyze_exam_results", "build_study_schedule"])
         self.assertEqual(self.replies, [])

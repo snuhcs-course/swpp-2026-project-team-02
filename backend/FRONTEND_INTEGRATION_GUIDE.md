@@ -478,7 +478,7 @@ these additional fields:
 | `schedule_csv_file` | When present, update this existing plan; when absent, preserve the legacy non-persistent mode |
 | `weekly_availability` | Optional request context under the selection rules above; otherwise the plan's retained context, then the shared profile when enabled. An explicit null or a context with no window is invalid |
 | `availability_overrides` | Optional; replaces the inherited override map for this request only. Null is invalid |
-| `mode` | Omitted or `"automatic"` selects the agent-based move. `"manual"` and `"remaining"` use the legacy contracts below. `"batch"` and `"remaining_preview"` use the [revisioned contract](#revisioned-saved-plan-edits). `"reassessment"` uses the [reassessment contract](#reassessment-during-an-existing-plan). Other values return `422 INVALID_INPUT` |
+| `mode` | Omitted or `"automatic"` selects the agent-based move. `"manual"` and `"remaining"` use the legacy contracts below. `"batch"`, `"remaining_preview"` and `"automatic_preview"` use the [revisioned contract](#revisioned-saved-plan-edits). `"reassessment"` uses the [reassessment contract](#reassessment-during-an-existing-plan). Other values return `422 INVALID_INPUT` |
 | `exam_date` | Saved plan (`schedule_csv_file` present): optional. The server uses the exam timestamp stored when the plan was generated; a supplied value must equal it exactly, and explicit null or a malformed value is rejected. Without `schedule_csv_file`: a valid `YYYY/MM/DD/HH/MM` value is required when moving a `study-N` row; missing, null or malformed returns `422 INVALID_INPUT` before any model call. Never needed for `external-N` removal. |
 
 For the legacy modes, send the complete displayed schedule. Its rows must
@@ -861,11 +861,23 @@ not block unrelated edits.
 
 Use `mode: "remaining_preview"` to preview a replacement of specified study
 rows. It tries each remainder whole before splitting at allowed boundaries.
-Every split piece is at least 30 minutes, and smaller remainders can qualify
-only as part of a study session of at least 30 minutes. The preview leaves both
+Every split piece is at least 30 minutes. When splitting, the preview considers
+shorter pieces in earlier windows if taking the entire window would make the
+remaining workload impossible to fit. Smaller remainders can qualify only as
+part of a continuous study session of at least 30 minutes. The preview prefers
+placements that preserve existing future sessions. If a proposed change would
+leave a previously valid future session shorter than 30 minutes, the preview
+returns it in `shortened_sessions`. Each entry contains `start_date`, `end_date`
+and `duration_minutes`. The preview leaves both
 files unchanged and has no server token, record, or time-based expiry.
 Resend the confirmed placements, source workloads, and any changed context in
 a batch at the same revision. Use a fresh busy-interval snapshot at confirmation.
+If `shortened_sessions` is nonempty, show the affected time and duration to the
+user and send the same array as the top-level `confirm_shortened_sessions` only
+after the user accepts. A batch that still has a shortened session and lacks
+matching confirmation returns `422 SHORT_STUDY_SESSION_CONFIRMATION_REQUIRED`.
+This confirmation only applies to existing sessions left short. It does not
+relax the minimum for the new placements or any time and conflict checks.
 
 ##### Preview request fields
 
@@ -955,6 +967,52 @@ The learner moved `study-11` to the freed 11/23 slot and keeps `study-5`, which 
 
 The commit returns the API-35 success envelope with `revision` `2e7d2c03a9507ae265ecf5b5356885a53393a2029d241394997265a1a25aefc6`, `exam_date` `2026/12/04/00/00`, the 90-minute `availability_snapshot`, and rows without `study-7`.
 
+### Preview a single automatic move
+
+Use `POST /api/v1/schedules/adjust` with the plan owner's device Bearer credential.
+
+```json
+{
+  "mode": "automatic_preview",
+  "schedule_csv_file": "license_planner/output/study_plan_20261120T100000000000+0900_12345678.csv",
+  "base_revision": "<revision from plan readback>",
+  "schedule_id": "study-3",
+  "busy_intervals": [{"start_date": "2026/11/21/20/00", "end_date": "2026/11/21/21/30"}]
+}
+```
+
+`busy_intervals` is optional. Include fresh phone-calendar and other visible plan
+intervals when they should block placement. The server searches within the plan's
+stored availability and exam deadline, keeps the study row's topic and duration,
+and applies the saved-plan move constraints. A short row can attach directly
+before or after existing study if the combined session reaches 30 minutes. This
+preview uses the same `shortened_sessions` warning and batch confirmation as the
+remaining-work preview.
+Preview makes no write or model call.
+
+The response includes the same fields as a `remaining_preview` except `placements`.
+It includes `action: "automatic_preview"`, `target_schedule_id`, and a `move`
+object such as `{"schedule_id":"study-3","new_start_date":"2026/11/22/20/00"}`.
+`revision` identifies the unchanged saved plan. On confirmation, send `mode: "batch"`
+with that value as `base_revision`, the `move` in `moves`, and current `busy_intervals`.
+Discard the preview on cancellation. If a row has already started and a move to a
+different day is needed, use the missed-study or remaining-work flow.
+
+### Connect the calendar screens
+
+- Render date detail, search, visibility, plan summaries and progress from the app's
+  saved plan rows, local study reports and phone calendar. Plan names can also be stored
+  with the local plan. A reassessment request sends the applicable reports for processing,
+  and the server keeps no report history.
+- For the eight-second undo window, hide the selected plan or study row locally and
+  retain its original state. Use the existing plan `DELETE` or `batch.deletions` after
+  the window, and preserve the pending deletion across process restarts. On cancel,
+  restore local visibility. Use the stored plan revision for a study deletion and
+  refresh the plan on conflict before asking the learner to confirm again.
+- Use `batch` for edits to a saved plan and `remaining_preview` for reallocation
+  candidates. A confirmed reassessment also returns a fresh plan revision, so later
+  edits can use that value directly.
+
 ### Recover a revisioned edit
 
 Treat `revision` as opaque. Generation and persistent mutations return the
@@ -966,7 +1024,7 @@ A stale base returns `409 PLAN_CONFLICT`. An older client can still send its
 legacy request, but a stale exam date or context returns the mode's existing
 `422 INVALID_INPUT` equality error, and stale rows return 409 first.
 
-`batch` and `remaining_preview` return 404 for a missing or foreign plan and
+The revisioned modes return 404 for a missing or foreign plan and
 422 with recreation guidance when the plan lacks full retained context. A
 placement with no capacity returns `422 INVALID_INPUT` with `NOT_ENOUGH_TIME`.
 A destination failure returns its 422 code and
@@ -1091,43 +1149,127 @@ All paths below use the existing `/api/v1` prefix.
   `commit` (boolean), `schedule_csv_file`, `schedules`, `weekly_availability`,
   `availability_overrides`, `preparation_start`, `exam_date`, `replan_from`,
   `keep_schedule_ids`, `first_new_study_id`, and `assessment_results`. A
-  commit also requires `previewed_schedules`, the rows the learner confirmed;
-  a preview must omit it.
+  commit also requires `previewed_schedules`, the rows the learner confirmed, and
+  the `preview_token` from that preview; a preview must omit both.
+  `study_reports` maps current study IDs to `{ "status": "done" | "partly" | "missed",
+  "actual_minutes": integer }`. Done/partly need positive minutes; missed needs zero.
+  It may be omitted for older callers, meaning no progress has been reported.
+  Every reported future row must also appear in `keep_schedule_ids`.
   Submit the whole selected quiz in the existing locally scored result format,
   with `assessment_results.certification_id` matching the selected plan. New
   plans retain their certification ID. Older plans with retained study context
   use the original Level 2 certification. The server checks question IDs, content,
   choices, answer keys, possible scores and correctness against that bank.
-  `UNKNOWN: "모르겠음"` is accepted and always incorrect. No model is called.
+  `UNKNOWN: "모르겠음"` is accepted and always incorrect. A preview calls the model.
 
 `commit: false` returns `action: "reassessment_preview"` without changing any
 files. After confirmation, resend the same input with `commit: true`; it returns
 `action: "reassessed"` and atomically updates only the selected owner's CSV.
 Both responses include `schedules`, `schedule_csv`, the same `schedule_csv_file`,
-`availability_snapshot`, `agent_summary` and `tool_calls: []`.
+`exam_date`, `preparation_start`, `availability_snapshot`, `agent_summary` and
+`preview_token`. The preview returns the current saved `revision` and the accepted
+proposal in `tool_calls`. The commit returns the saved result's `revision` and an
+empty tool trace. Use the commit revision as the base for later edits.
 
-Preview is deterministic and stateless: there is no preview token or server-side
-quiz history. Commit recomputes the result, verifies unchanged source rows
-and retained context, rechecks time, and saves only if the recomputed rows equal
-`previewed_schedules`. A difference, for example after a question-bank edit,
-returns `422 REASSESSMENT_PREVIEW_EXPIRED` and writes nothing. The existing
+Preview is model-generated and read-only. The server validates the proposed
+pieces and signs their rows plus the current plan, progress and diagnostic context.
+Commit verifies the token, unchanged source/context, current bank scores and time;
+it never calls the model a second time. A changed row, progress report, context,
+expired token or changed bank score returns `422 REASSESSMENT_PREVIEW_EXPIRED`
+without writing. Tokens expire after 15 minutes. Set process environment variable
+`APP_REASSESSMENT_SIGNING_KEY` to a stable random secret shared by all backend workers
+when previews must survive process restarts. Without it, the key is process-local
+and a restart requires a new preview. No preview or study-report history is saved.
+The existing
 optimistic storage update rejects concurrent writes; CSV and metadata changes
 yield `409 PLAN_CONFLICT`.
 
 Only study rows starting at or after `replan_from` and absent from
 `keep_schedule_ids` can change. Reported IDs come from the device; the backend
 does not retain study reports. Past rows, in-progress rows, external rows and
-kept rows remain identical. Each revisable row keeps its exact time coverage;
+kept rows remain identical. By default each revisable row keeps its exact time coverage;
 only topic boundaries may split it into adjacent pieces. Unchanged single-topic
 rows keep their IDs; changed pieces receive fresh IDs from `first_new_study_id`,
 which must exceed every current study ID. FE may reserve a higher number for
 retained reports. Preparation dates, exam date and study windows cannot change.
 
-New scores alone determine topic budgets: reserve one minute per topic and split
-the rest by `2 - score/100`, with largest-remainder rounding and weakest-first
-packing. This matches the shared Android/Python reassessment fixtures and does
-not invoke the planner's boundary smoothing. Short topic pieces can occur within
-an existing study session; study session time coverage remains unchanged.
+If every diagnostic topic is high-scoring or every topic is low-scoring and exact
+conservation blocks an otherwise valid smaller proposal, remaining time may decrease.
+For all-high scores the agent may reduce time immediately: a topic without a
+review-only reason cannot grow beyond its original revisable minutes to absorb
+released time. Review-only topics still use their declared single-review amount.
+The high-score threshold is `min(certification_passing_score + 10, 100)`. This
+exception can leave original interval tails or entire intervals empty; it never
+extends an interval, adds a new time window or increases total time. Mixed scores
+cannot use it. Review minima, low-score coverage and protected rows still apply.
+Both preview and commit then return an optional `time_adjustment` object:
+`{"mode":"homogeneous_reduction","score_group":"all_high","before_minutes":480,"after_minutes":240,"threshold_percent":70,"reason":"exact_conservation_conflicts_with_homogeneous_proposal"}`.
+`score_group` can also be `all_low`. The object is absent when total time is unchanged.
+FE displays the reduction before confirmation, validates interval containment and
+the declared totals, and persists the metadata with the confirmed plan. Commit
+still requires the exact signed `previewed_schedules`; the exception is not a
+client request switch and does not cause another model call.
+
+Internally, model tools use explicit ASCII topic IDs and an array of topic budgets
+to avoid provider-dependent rewriting of topic names used as JSON property keys.
+The server maps only exact IDs (or legacy exact names), rejects duplicates and
+unknown IDs, and never repairs the model's arithmetic or changes its chosen budgets.
+
+Before requesting a live preview, the app explains what will be sent and lets the learner cancel.
+The model receives each topic's current planned minutes, reported actual study minutes,
+completed planned work, unmet planned work, revisable minutes and new score. It sees
+the study row IDs, topics and durations for revisable intervals. Exact dates and times,
+availability, external events, raw study reports and preview-signature metadata stay
+in the backend's validation context.
+Done credits the row's planned work, partly credits up to its scheduled minutes;
+unreported past rows are not inferred to be completed. The model chooses pieces
+inside each revisable interval and records its explanation in the proposal trace.
+The app's `agent_summary` is generated from verified progress/remaining-time data;
+free-form model prose is not shown as a claim about mastery or passing the exam.
+Actual minutes are null when no report exists; an explicit missed/zero report is
+0. The app summary sums reported minutes only. Low-scoring topics have individual
+`weak_topic_allocations` proposals containing final minutes, agent-chosen
+`review_minutes` and a reason connecting score, reports and original remainder.
+When net weak-topic time increases, each gain over its original revisable minutes
+must cover at least one such review (minimum 15). Physical placement checks those
+minima and a continuous review-sized run inside the existing intervals. Only a
+proven infeasible full minimum proposal permits a 15-minute minimum alternative;
+unknown feasibility/search limits and invalid model arithmetic never permit it.
+If even 15-minute additions cannot fit, the proposal is rejected.
+To prevent concentration, a gain is also capped at the larger of its effective
+minimum and 1.5 times the equal share of the net weak-topic increase (rounded up).
+The actual budgets remain model choices. The preferred `propose_topic_budgets`
+tool lets the backend place those exact budgets; it never chooses replacement
+topic totals. Validated allocations and fallback decisions are kept in tool trace.
+Every topic below `min(certification passing_score + 10, 100)` on the sample
+diagnostic must receive future study.
+Only topics scoring at least `min(certification passing_score + 10, 100)` become
+review-only under the following rules: original planned total is positive and
+revisable minutes are at least 95% of that total, OR at least one valid study
+report exists and reported actual minutes sum to at most 10. No reports is
+unknown and does not trigger the second rule. Passing scores come from the
+server's certification catalog, never a client-supplied threshold. The supported
+Level 2 written exam uses passing_score 60, giving a high-score threshold of 70.
+The agent chooses a topic-specific duration and reason in its internal
+`review_sessions` proposal. The backend requires exactly one continuous future
+review of `max(declared minutes, 15)`, strictly below the original remainder when
+that remainder exceeds 15 minutes. A shorter remainder can reach the 15-minute
+floor. A zero-remainder high-scoring topic with explicitly low reported study
+receives one new review. Low-scoring topics are excluded from both review rules.
+Adjacent pieces across original row boundaries count as one continuous session.
+Review duration is not fixed at 15 minutes. Rule 3: high-scoring topics satisfying
+neither condition have no per-topic reduction limit or review floor, including
+scores between the high-score threshold and 100. They may receive zero, a reduced
+amount, or their existing amount as chosen by the agent; failure to trigger the
+review-only rules is not a requirement to retain their original time.
+Released time is redistributed within the original intervals; total time
+is still preserved. If the constraints cannot coexist, return `NOT_ENOUGH_TIME`
+or reject invalid model proposals without saving. All new pieces must be at least 15 minutes;
+an already shorter original interval stays indivisible. Invalid proposals are
+returned to the model for correction, at most four requests. Failure never falls
+back to the old fixed score formula and never saves a plan. Study reports are
+sent transiently to the backend/model for this user-requested review, not retained
+in server files. Demo remains an explicitly local simulation, not an agent preview.
 
 Errors use the existing error envelope:
 
@@ -1136,7 +1278,7 @@ Errors use the existing error envelope:
 | 401 | `INVALID_DEVICE_TOKEN` | Missing/invalid owner credential |
 | 404 | `PLAN_NOT_FOUND` | No selected plan owned by this device |
 | 409 | `PLAN_CONFLICT` | Client snapshot or stored metadata changed |
-| 422 | `REASSESSMENT_PREVIEW_EXPIRED` | A revisable row now starts before the current Seoul minute, or the commit's result differs from `previewed_schedules` |
+| 422 | `REASSESSMENT_PREVIEW_EXPIRED` | A revisable row started, the preview token expired or failed verification, or the confirmed rows or signed context changed |
 | 422 | `INVALID_INPUT` | Malformed/incomplete quiz, invalid IDs, missing retained context, or no revisable rows |
 | 422 | `INVALID_INPUT` with message starting `NOT_ENOUGH_TIME` | Remaining minutes cannot give every assessed topic one minute |
 | 429 | `RATE_LIMITED` | The applicable preview or adjustment quota is full |
