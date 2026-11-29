@@ -8,17 +8,26 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import android.view.KeyEvent
 import androidx.test.platform.app.InstrumentationRegistry
+import com.swpp.licenseplanner.MainActivity
 import com.swpp.licenseplanner.data.model.ScheduleRow
 import com.swpp.licenseplanner.data.DeleteOutcome
 import com.swpp.licenseplanner.data.AdjustmentOutcome
 import com.swpp.licenseplanner.data.ApiError
+import com.swpp.licenseplanner.data.CalendarDisplayEvent
+import com.swpp.licenseplanner.data.CalendarDisplayOutcome
 import com.swpp.licenseplanner.data.PlanSnapshot
 import com.swpp.licenseplanner.data.model.TimeWindow
+import com.swpp.licenseplanner.data.model.StudyPlanResponse
 import com.swpp.licenseplanner.data.ReloadOutcome
 import com.swpp.licenseplanner.data.PlanStorageScope
+import com.swpp.licenseplanner.diagnostics.TaskResult
+import com.swpp.licenseplanner.diagnostics.TaskTelemetry
+import com.swpp.licenseplanner.diagnostics.TelemetryEvent
+import com.swpp.licenseplanner.diagnostics.TrackedTask
 import com.swpp.licenseplanner.domain.CERTIFICATION_NAME
 import com.swpp.licenseplanner.domain.CurrentLevel
 import com.swpp.licenseplanner.domain.CreationStep
@@ -28,6 +37,7 @@ import com.swpp.licenseplanner.domain.PlanGrouping
 import com.swpp.licenseplanner.domain.PlanFormState
 import com.swpp.licenseplanner.domain.PlanRecovery
 import com.swpp.licenseplanner.domain.PlanSession
+import com.swpp.licenseplanner.domain.SessionPlan
 import com.swpp.licenseplanner.domain.Question
 import com.swpp.licenseplanner.domain.StudyCheckIn
 import com.swpp.licenseplanner.domain.StudyCheckInStatus
@@ -54,6 +64,219 @@ class MainFlowUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     @get:Rule val testName = TestName()
 
+    @Test fun yearCalendarOpensTheSelectedDay() = withApp { host ->
+        host.deviceDate = LocalDate.of(2026, 11, 27)
+        host.recreate()
+        clickDescription("계획 목록")
+        click("년")
+        compose.onNodeWithTag("calendar-period-title").assertTextEquals("2026년")
+        clickDescription("2026년 12월 12일 일 보기")
+        compose.onNodeWithTag("calendar-period-title").assertTextEquals("2026년 12월 12일")
+        clickDescription("오늘로 이동")
+        compose.onNodeWithTag("calendar-period-title").assertTextEquals("2026년 11월 27일")
+    }
+
+    @Test fun calendarMenuOffersResumeOnlyWithASavedDraft() = withApp { host ->
+        assertDraftMenu(hasDraft = false)
+        createFromCalendar()
+        click(CERTIFICATION_NAME)
+        pressBack()
+        click("임시 저장하고 나가기")
+        awaitCalendarHome()
+        assertDraftMenu(hasDraft = true)
+        resumeFromCalendar()
+        show("어떤 시험을 준비하나요?")
+    }
+
+    @Test fun calendarWeekAndScrollSurviveActivityRecreation() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            clickDescription("계획 목록")
+            click("주")
+            clickDescription("다음 주")
+            val title = compose.onNodeWithTag("calendar-period-title")
+            val week = title.fetchSemanticsNode().config[SemanticsProperties.Text].single().text
+            val grid = compose.onNodeWithTag("calendar-time-grid")
+            compose.onNodeWithText("18:00").performScrollTo().assertIsDisplayed()
+            compose.waitForIdle()
+            val scroll = grid.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+            assertTrue(scroll > 0)
+
+            scenario.recreate()
+            title.assertTextEquals(week)
+            assertEquals(scroll, grid.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value(), 1f)
+        }
+    }
+
+    @Test fun hiddenPlanStaysOutOfCalendarViewsAndSearchAfterRelaunch() = withApp { host ->
+        host.deviceDate = LocalDate.of(2026, 11, 28)
+        val firstTopic = "공통 주제 첫 계획"
+        val secondTopic = "공통 주제 둘째 계획"
+        val plans = listOf(firstTopic, secondTopic).mapIndexed { index, topic ->
+            val row = ScheduleRow("study-1", "2026/11/28/18/00", "2026/11/28/19/00", topic)
+            com.swpp.licenseplanner.domain.SessionPlan.register(index + 1, seededRequest(),
+                com.swpp.licenseplanner.data.model.StudyPlanResponse(listOf(row)), true)
+        }
+        host.seedSnapshot(PlanSnapshot(plans))
+        host.recreate()
+        compose.onAllNodesWithText(secondTopic).onFirst().assertExists()
+
+        clickDescription("계획 목록")
+        compose.onNodeWithContentDescription("계획 2 달력에 표시").assertIsOn().performClick().assertIsOff()
+        click("닫기")
+        compose.onAllNodesWithText(firstTopic).onFirst().assertExists()
+        compose.onAllNodesWithText(secondTopic).assertCountEquals(0)
+        clickDescription("계획 목록")
+        click("주")
+        compose.onAllNodesWithText(firstTopic).onFirst().assertExists()
+        compose.onAllNodesWithText(secondTopic).assertCountEquals(0)
+
+        clickDescription("일정 검색")
+        compose.onNodeWithTag("calendar-search-query").performTextInput("공통 주제")
+        waitForText(firstTopic)
+        compose.onAllNodesWithText(secondTopic).assertCountEquals(0)
+        click(firstTopic)
+        waitForText("학습 일정")
+        clickDescription("뒤로")
+        compose.onNodeWithTag("calendar-search-query").assertTextContains("공통 주제")
+        waitForText(firstTopic)
+        compose.onAllNodesWithText(secondTopic).assertCountEquals(0)
+        host.recreate()
+        compose.onAllNodesWithText(secondTopic).assertCountEquals(0)
+        clickDescription("계획 목록")
+        compose.onNodeWithContentDescription("계획 2 달력에 표시").assertIsOff()
+    }
+
+    @Test fun monthSheetDaySwipeCrossesTheMonthAndKeepsItExpanded() = withApp { host ->
+        host.deviceDate = LocalDate.of(2026, 11, 30)
+        host.recreate()
+        clickDescription("선택 날짜 일정 펼치기")
+        show("30일 월요일")
+
+        compose.onNodeWithTag("calendar-day-sheet").performTouchInput { swipeLeft() }
+
+        compose.onNodeWithTag("calendar-period-title").assertTextEquals("2026년 12월")
+        show("1일 화요일")
+        compose.onNodeWithContentDescription("선택 날짜 일정 접기").assertIsDisplayed()
+    }
+
+    @Test fun calendarReportIsSharedWithThePlanAndBackRestoresTheMonthSheet() = withApp { host ->
+        val today = LocalDate.of(2026, 11, 27)
+        host.deviceDate = today
+        val events = java.util.concurrent.CopyOnWriteArrayList<TelemetryEvent>()
+        host.telemetry = TaskTelemetry({ events += it }, phase = "verify", variant = "demo", consented = { true })
+        val rows = listOf(
+            ScheduleRow("study-1", "2026/11/27/19/00", "2026/11/27/20/00", "함수 복습"),
+            ScheduleRow("study-2", "2026/11/29/19/00", "2026/11/29/20/00", "차트 복습"),
+        )
+        seedSinglePlan(host, rows, openPlan = false)
+        clickDescription("선택 날짜 일정 펼치기")
+        val scheduled = "계획 1, 함수 복습, 2026년 11월 27일 19:00–20:00"
+        val sheetEntry = hasContentDescription("$scheduled, 기록 없음") and
+            hasAnyAncestor(hasTestTag("calendar-day-sheet"))
+        compose.onNode(sheetEntry).performClick()
+        click("공부 기록하기")
+        click("일부 했어요")
+        minutesField().performTextReplacement("30")
+        click("기록 저장하기")
+        click("나중에")
+        waitForText("일부 했어요 · 실제 30분")
+        clickDescription("뒤로")
+        assertCalendarHome()
+        compose.onNodeWithTag("calendar-period-title").assertTextEquals("2026년 11월")
+        compose.onNodeWithContentDescription("선택 날짜 일정 접기").assertIsDisplayed()
+        show("27일 금요일")
+        compose.onAllNodesWithContentDescription("$scheduled, 일부 했어요").onFirst().assertExists()
+
+        clickDescription("계획 1, 차트 복습, 2026년 11월 29일 19:00–20:00, 기록 없음")
+        show("11월 29일부터 기록할 수 있어요.")
+        compose.onNodeWithText("공부 기록하기").assertDoesNotExist()
+        clickDescription("뒤로")
+        show("27일 금요일")
+        openDrawerPlan(1)
+        show("일부 했어요 · 실제 30분", lazy = true)
+        assertEquals(StudyCheckIn(StudyCheckInStatus.Partly, 30), host.snapshot().plans.single().checkInFor("study-1"))
+        val results = events.filter { it.name == TaskTelemetry.RESULT }
+        for (task in listOf(TrackedTask.StudyCheckIn, TrackedTask.PlanReopen)) {
+            assertEquals(1, results.count {
+                it.params[TaskTelemetry.TASK] == task.label && it.params[TaskTelemetry.RESULT_KEY] == TaskResult.Success.label
+            })
+        }
+    }
+
+    @Test fun calendarFollowUpReturnsToTheReportedSessionWithTheReplacementTime() = withApp { host ->
+        host.deviceDate = LocalDate.of(2026, 11, 17)
+        seedFullPlanForFreeTime(host, openPlan = false)
+        val source = "계획 1, 놓친 공부, 2026년 11월 9일 19:00–20:30, 기록 없음"
+        clickCalendarEntry(source)
+        click("공부 기록하기")
+        click("못 했어요")
+        click("기록 저장하기")
+        click("빈 시간에 이어서 공부하기")
+        waitForText("캘린더에서 빈 시간")
+        click("11월 17일 (화) 10:00–11:30", substring = true)
+        click("이번 한 번만 이 시간에 공부하기")
+        waitForText("1개 일정 · 이 기기에 저장했어요")
+        click("일정 보기")
+        waitForText("못 했어요 · 실제 0분")
+        show("추가한 이어서 공부할 시간")
+        show("11월 17일 (화) 10:00–11:30")
+        clickDescription("뒤로")
+        assertCalendarHome()
+        compose.onAllNodesWithContentDescription("계획 1, 놓친 공부, 2026년 11월 17일 10:00–11:30, 기록 없음")
+            .onFirst().assertExists()
+        assertEquals(1, host.remainingCalls.get())
+    }
+
+    @Test fun calendarReportOffersNoFollowUpWithoutWindowsOrAfterDone() = withApp { host ->
+        host.deviceDate = LocalDate.of(2026, 11, 16)
+        val row = ScheduleRow("study-1", "2026/11/16/19/00", "2026/11/16/20/00", "함수 복습")
+        val request = seededRequest()
+        val noWindows = SessionPlan.register(1, request.copy(weeklyAvailability = emptyMap()), StudyPlanResponse(listOf(row)), true)
+        val ready = SessionPlan.register(2, request, StudyPlanResponse(listOf(row.copy(topic = "차트 복습"))), true)
+        host.recreate(PlanSnapshot(listOf(noWindows, ready)))
+
+        clickCalendarEntry("계획 1, 함수 복습, 2026년 11월 16일 19:00–20:00, 기록 없음")
+        click("공부 기록하기")
+        click("못 했어요")
+        click("기록 저장하기")
+        waitForText("못 했어요 · 실제 0분")
+        compose.onNodeWithText("빈 시간에 이어서 공부하기").assertDoesNotExist()
+        clickDescription("뒤로")
+
+        clickCalendarEntry("계획 2, 차트 복습, 2026년 11월 16일 19:00–20:00, 기록 없음")
+        click("공부 기록하기")
+        click("다 했어요")
+        click("기록 저장하기")
+        waitForText("다 했어요 · 실제 60분")
+        compose.onNodeWithText("빈 시간에 이어서 공부하기").assertDoesNotExist()
+    }
+
+    @Test fun calendarEntriesAnnounceTheStudyStatusAndPhoneSource() = withApp { host ->
+        val today = LocalDate.of(2026, 11, 16)
+        host.deviceDate = today
+        val row = ScheduleRow("study-1", "2026/11/16/19/00", "2026/11/16/20/00", "함수 복습")
+        val plan = SessionPlan.register(1, seededRequest(), StudyPlanResponse(listOf(row)), true)
+            .copy(checkIns = mapOf(row.scheduleId to StudyCheckIn(StudyCheckInStatus.Missed, 0)))
+        host.seedSnapshot(PlanSnapshot(listOf(plan)))
+        host.calendarOutcome = conflictingCalendar(row)
+        host.calendarDisplayOutcome = CalendarDisplayOutcome.Loaded(listOf(
+            CalendarDisplayEvent("phone-1", "휴대폰 약속", today.atTime(19, 30), today.atTime(20, 30), false),
+        ))
+        host.recreate()
+        val studyLabel = "계획 1, 함수 복습, 2026년 11월 16일 19:00–20:00, 못 했어요, 충돌"
+        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(studyLabel).fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodesWithContentDescription(studyLabel).onFirst().assertHasClickAction()
+        clickCalendarEntry("휴대폰 일정, 휴대폰 약속, 2026년 11월 16일 19:30–20:30")
+        show("휴대폰 약속")
+        show("11월 16일 19:30–20:30")
+        compose.onNodeWithText("공부 기록하기").assertDoesNotExist()
+    }
+
+    private fun clickCalendarEntry(label: String) {
+        compose.onNode(hasContentDescription(label) and hasClickAction() and
+            !hasAnyAncestor(hasTestTag("calendar-day-sheet"))).performClick()
+    }
+
     private fun conflictingCalendar(row: ScheduleRow, key: String = "occurrence"): com.swpp.licenseplanner.data.CalendarReadOutcome {
         val start = WireDateTime.parseOrNull(row.startDate)!!
         val end = WireDateTime.parseOrNull(row.endDate)!!
@@ -65,8 +288,8 @@ class MainFlowUiTest {
 
     @Test
     fun contextualHelpOpensFromTheTopRightOnEachScreen() = withApp { host ->
-        checkCornerHelp("시작 안내", "계획 시작하기")
-        click("내 계획")
+        checkCornerHelp("시작 안내", "캘린더 사용하기")
+        openSavedPlans()
         checkCornerHelp("저장 안내", "저장된 계획")
         clickDescription("뒤로")
 
@@ -89,7 +312,7 @@ class MainFlowUiTest {
     }
 
     private fun checkCornerHelp(description: String, vararg headings: String) {
-        val help = compose.onNode(hasContentDescription(description) and hasText("안내") and hasClickAction())
+        val help = compose.onNode(hasContentDescription(description) and hasClickAction())
         val screen = compose.onRoot().getUnclippedBoundsInRoot()
         val bounds = help.assertIsDisplayed().getUnclippedBoundsInRoot()
         assertTrue("$description should sit at the right edge", screen.right - bounds.right <= 24.dp)
@@ -106,7 +329,8 @@ class MainFlowUiTest {
 
     @Test
     fun savedPlanDetailsExposeContextualActionsAndCalendarRecovery() = withApp { host ->
-        val plan = seedFullPlanForFreeTime(host)
+        val plan = seedFullPlanForFreeTime(host, openPlan = false)
+        openDrawerPlan(1)
         assertPlanViewActions(plan, inputsHeld = false)
         host.capture("plan-view-actions")
         adjustShownPlan()
@@ -182,15 +406,15 @@ class MainFlowUiTest {
         assertPlanView()
         host.capture("plan-view-new")
         pressBack()
-        waitForText("무엇을 할까요?")
-        show("저장된 계획 1개가 있어요.")
+        awaitCalendarHome()
+        showSavedCount(1)
         openPlanView(1)
         assertPlanView()
         host.capture("plan-view-reopened")
         clickDescription("뒤로")
         awaitPlanList()
         pressBack()
-        waitForText("무엇을 할까요?")
+        awaitCalendarHome()
         assertEquals(listOf(plan), host.snapshot().plans)
         assertEquals(1, host.planningCalls.get())
         assertEquals(0, host.adjustmentCalls.get())
@@ -203,7 +427,7 @@ class MainFlowUiTest {
         host.seedSnapshot(com.swpp.licenseplanner.data.PlanSnapshot(listOf(plan, plan.copy(ordinal = 2))))
         host.recreate()
         val weeks = PlanGrouping.weeks(plan.current.schedules)
-        openPlanView(2)
+        openDrawerPlan(2)
         clickDescription("다음 주")
         showWeek(weeks[1].monday, 1, weeks.size)
         adjustShownPlan()
@@ -216,9 +440,7 @@ class MainFlowUiTest {
         show("계획 2 · $CERTIFICATION_NAME")
         showWeek(weeks[1].monday, 1, weeks.size)
         clickDescription("뒤로")
-        awaitPlanList()
-        pressBack()
-        waitForText("무엇을 할까요?")
+        awaitCalendarHome()
         assertEquals(0, host.adjustmentCalls.get())
     }
 
@@ -243,15 +465,15 @@ class MainFlowUiTest {
         assertEquals(2, host.planningCalls.get())
         host.capture("plan-view-from-edited-inputs")
         pressBack()
-        waitForText("무엇을 할까요?")
-        show("저장된 계획 2개가 있어요.")
+        awaitCalendarHome()
+        showSavedCount(2)
         host.recreate()
-        click("내 계획")
+        openSavedPlans()
         awaitPlanList()
         show("주 5일 · 주 5시간")
         show("주 6일 · 주 6시간")
         pressBack()
-        waitForText("무엇을 할까요?")
+        awaitCalendarHome()
         for (ordinal in listOf(1, 2)) {
             openPlanView(ordinal)
             show("처음으로", lazy = true)
@@ -259,7 +481,7 @@ class MainFlowUiTest {
             pressBack()
             awaitPlanList()
             pressBack()
-            waitForText("무엇을 할까요?")
+            awaitCalendarHome()
         }
         assertEquals(saved, host.snapshot())
         assertEquals(2, host.planningCalls.get())
@@ -270,8 +492,8 @@ class MainFlowUiTest {
         generatePlan(host)
         val first = host.snapshot().plans.single()
         pressBack()
-        waitForText("무엇을 할까요?")
-        show("저장된 계획 1개가 있어요.")
+        awaitCalendarHome()
+        showSavedCount(1)
 
         // A second creation with the same inputs, confirmed twice while its response waits.
         startQuestions(host, firstPlan = false)
@@ -303,8 +525,8 @@ class MainFlowUiTest {
         assertEquals(first.original, created.plans[1].original)
         assertEquals(2, host.planningCalls.get())
         pressBack()
-        waitForText("무엇을 할까요?")
-        show("저장된 계획 2개가 있어요.")
+        awaitCalendarHome()
+        showSavedCount(2)
 
         // Adjust plan 2, whose row IDs all match plan 1's, then return to the list.
         openPlanView(2)
@@ -343,20 +565,20 @@ class MainFlowUiTest {
         }
         assertEachPlanListedOnce()
         pressBack()
-        waitForText("무엇을 할까요?")
+        awaitCalendarHome()
         val bytes = host.snapshotBytes()
 
         // A new process over the same file starts at home with the same two plans.
         host.recreate()
-        waitForText("무엇을 할까요?")
-        show("저장된 계획 2개가 있어요.")
+        awaitCalendarHome()
+        showSavedCount(2)
         assertNull(host.viewModel.generatedPlan.value)
         assertArrayEquals(bytes, host.snapshotBytes())
-        click("내 계획")
+        openSavedPlans()
         awaitPlanList()
         assertEachPlanListedOnce()
         pressBack()
-        waitForText("무엇을 할까요?")
+        awaitCalendarHome()
         for (ordinal in listOf(1, 2)) {
             openPlanView(ordinal)
             show("계획 $ordinal · $CERTIFICATION_NAME")
@@ -366,7 +588,7 @@ class MainFlowUiTest {
             pressBack()
             awaitPlanList()
             pressBack()
-            waitForText("무엇을 할까요?")
+            awaitCalendarHome()
         }
         assertEquals(adjusted, host.snapshot())
         assertEquals(2, host.planningCalls.get())
@@ -459,7 +681,9 @@ class MainFlowUiTest {
         clickPlanAction("처음으로")
         show("기기에 계획을 저장하지 못했어요")
         compose.onNodeWithText("다시 저장하기").assertIsEnabled()
-        compose.onNodeWithText("계획 생성").assertIsNotEnabled()
+        openCalendarMenu()
+        compose.onNodeWithText("학습 계획 생성").assertIsNotEnabled()
+        pressBack()
         host.capture("home-save-failed")
         openPlanView(1)
         click("다시 저장하기")
@@ -1165,11 +1389,11 @@ class MainFlowUiTest {
 
     @Test
     fun creationExitOffersTheSameChoicesForBothBackActionsAndLeavesDefaultsDirectly() = withApp { host ->
-        click("계획 생성", substring = true)
+        createFromCalendar()
         clickDescription("뒤로")
-        show("무엇을 할까요?")
-        compose.onNodeWithText("이어서 만들기").assertDoesNotExist()
-        click("계획 생성", substring = true)
+        assertCalendarHome()
+        assertDraftMenu(hasDraft = false)
+        createFromCalendar()
         click(CERTIFICATION_NAME)
         pressBack()
         show("입력한 내용을 어떻게 할까요?")
@@ -1183,7 +1407,7 @@ class MainFlowUiTest {
         assertNull(host.snapshot().creationDraft)
         clickDescription("뒤로")
         click("입력 버리고 나가기")
-        show("무엇을 할까요?")
+        assertCalendarHome()
         assertNull(host.viewModel.form.value.certificationId)
         assertEquals(0, host.planningCalls.get())
         assertEquals(0, host.questionCalls.get())
@@ -1216,20 +1440,20 @@ class MainFlowUiTest {
         host.failSaves.set(false)
         host.holdSaves.set(null)
         click("다시 저장하기")
-        waitForText("무엇을 할까요?")
+        awaitCalendarHome()
         show("아직 만든 계획이 없어요.")
-        show("이어서 만들기")
+        assertDraftMenu(hasDraft = true)
         val draft = host.snapshot().creationDraft!!
         assertEquals(CreationStep.QUESTIONS, draft.step)
         assertEquals(2, draft.questionIndex)
         assertEquals(expected, draft.form)
         host.capture("draft-home")
         host.recreate()
-        click("계획 생성", substring = true)
+        createFromCalendar()
         show("새 계획을 만들까요?")
         click("취소")
-        show("이어서 만들기")
-        click("이어서 만들기")
+        assertDraftMenu(hasDraft = true)
+        resumeFromCalendar()
         show(question.prompt)
         show("${expected.questions.size}문항 중 3번째")
         compose.onNodeWithText(UNKNOWN_LABEL).assertIsSelected()
@@ -1249,8 +1473,8 @@ class MainFlowUiTest {
         clickDescription("뒤로")
         clickDescription("뒤로")
         click("임시 저장하고 나가기")
-        waitForText("무엇을 할까요?")
-        click("이어서 만들기")
+        awaitCalendarHome()
+        resumeFromCalendar()
         show("엑셀은 어느 정도 다뤄 봤나요?")
         assertEquals(level, host.viewModel.form.value.level)
         assertEquals(CreationStep.LEVEL, host.snapshot().creationDraft!!.step)
@@ -1259,31 +1483,31 @@ class MainFlowUiTest {
 
     @Test
     fun replacingASavedDraftRequiresDiscardAndKeepsItWhenTheWriteFails() = withApp { host ->
-        click("계획 생성", substring = true)
+        createFromCalendar()
         click(CERTIFICATION_NAME)
         clickDescription("뒤로")
         click("임시 저장하고 나가기")
-        waitForText("무엇을 할까요?")
+        awaitCalendarHome()
         val saved = host.snapshot()
         host.failSaves.set(true)
-        click("계획 생성", substring = true)
+        createFromCalendar()
         click("입력 버리고 새로 만들기")
         waitForText("입력을 버리지 못했어요")
         compose.onAllNodesWithText("다시 저장하기").assertCountEquals(1)
         assertEquals(saved, host.snapshot())
         host.capture("draft-discard-failed")
         click("취소")
-        show("이어서 만들기")
+        assertDraftMenu(hasDraft = true)
         host.failSaves.set(false)
-        click("계획 생성", substring = true)
+        createFromCalendar()
         click("입력 버리고 새로 만들기")
         waitForText("어떤 시험을 준비하나요?")
         assertNull(host.snapshot().creationDraft)
         assertNull(host.viewModel.form.value.certificationId)
         compose.onNodeWithText("다음").assertIsNotEnabled()
         pressBack()
-        show("무엇을 할까요?")
-        compose.onNodeWithText("이어서 만들기").assertDoesNotExist()
+        assertCalendarHome()
+        assertDraftMenu(hasDraft = false)
         assertEquals(0, host.planningCalls.get())
     }
 
@@ -1313,7 +1537,7 @@ class MainFlowUiTest {
             replaced,
         ))
         host.recreate()
-        click("이어서 만들기")
+        resumeFromCalendar()
         compose.runOnIdle { host.viewModel.setDayStart(Weekday.TUESDAY, LocalTime.of(20, 0), replaced) }
         val expected = host.viewModel.form.value
         pressBack()
@@ -1322,10 +1546,10 @@ class MainFlowUiTest {
         leaveQuizForCertification()
         clickDescription("뒤로")
         click("임시 저장하고 나가기")
-        waitForText("무엇을 할까요?")
+        awaitCalendarHome()
         assertEquals(CreationStep.AVAILABILITY, host.snapshot().creationDraft!!.step)
         host.recreate()
-        click("이어서 만들기")
+        resumeFromCalendar()
         show("이번 주 공부 시간")
         assertEquals(expected, host.viewModel.form.value)
         assertEquals(replaced, host.viewModel.availabilityWeek.value)
@@ -1338,11 +1562,11 @@ class MainFlowUiTest {
         assertEquals(1, host.snapshot().plans.size)
         assertNull(host.snapshot().creationDraft)
         click("처음으로", lazy = true)
-        show("저장된 계획 1개가 있어요.")
-        compose.onNodeWithText("이어서 만들기").assertDoesNotExist()
+        showSavedCount(1)
+        assertDraftMenu(hasDraft = false)
         host.recreate()
-        show("저장된 계획 1개가 있어요.")
-        compose.onNodeWithText("이어서 만들기").assertDoesNotExist()
+        showSavedCount(1)
+        assertDraftMenu(hasDraft = false)
         assertEquals(1, host.planningCalls.get())
     }
 
@@ -1425,20 +1649,20 @@ class MainFlowUiTest {
     }
 
     @Test fun rapidTopBarBackFromCertificationKeepsHomeUsable() = withApp {
-        click("계획 생성", substring = true)
+        createFromCalendar()
         show("어떤 시험을 준비하나요?")
         compose.onNodeWithContentDescription("뒤로").performTouchInput { click(center); click(center) }
-        show("무엇을 할까요?")
-        click("계획 생성", substring = true)
+        assertCalendarHome()
+        createFromCalendar()
         show("어떤 시험을 준비하나요?")
     }
 
     @Test fun rapidTopBarBackFromSavedPlansKeepsHomeUsable() = withApp {
-        click("내 계획")
+        openSavedPlans()
         awaitPlanList()
         compose.onNodeWithContentDescription("뒤로").performTouchInput { click(center); click(center) }
-        show("무엇을 할까요?")
-        click("내 계획")
+        assertCalendarHome()
+        openSavedPlans()
         awaitPlanList()
     }
 
@@ -1449,15 +1673,15 @@ class MainFlowUiTest {
         compose.runOnUiThread { repeat(4) { activity.onBackPressedDispatcher.onBackPressed() } }
         if (!activity.isFinishing && !activity.isDestroyed) {
             compose.waitUntil("Back leaves a visible plan route or home", 10_000) {
-                listOf(planViewTitle(), hasText(PLAN_LIST_HEADING), hasText("무엇을 할까요?")).any {
+                listOf(planViewTitle(), hasText(PLAN_LIST_HEADING), hasTestTag("calendar-home")).any {
                     compose.onAllNodes(it).fetchSemanticsNodes().isNotEmpty()
                 }
             }
             repeat(2) {
-                if (compose.onAllNodesWithText("무엇을 할까요?").fetchSemanticsNodes().isEmpty()) pressBack()
+                if (compose.onAllNodesWithTag("calendar-home").fetchSemanticsNodes().isEmpty()) pressBack()
             }
-            show("무엇을 할까요?")
-            click("내 계획")
+            assertCalendarHome()
+            openSavedPlans()
             awaitPlanList()
         }
     }
@@ -1473,7 +1697,7 @@ class MainFlowUiTest {
             questions = questions, answers = mapOf(1 to "A", 2 to "B", 3 to UNKNOWN_KEY))
         host.seedDraft(CreationDraft(form, CreationStep.RESULTS))
         host.recreate()
-        click("이어서 만들기")
+        resumeFromCalendar()
         show("예시 문항 결과")
         show("3문항 중 1문항 정답. ‘모르겠음’은 0점이에요.")
         show("단원별 예시 문항 점수예요. 공부 계획의 단원 구분은 이 결과와 다를 수 있어요.")
@@ -1488,7 +1712,8 @@ class MainFlowUiTest {
     }
 
     @Test fun cancellingDemoDeletionKeepsThePlanAndConfirmingRemovesIt() = withApp { host ->
-        val source = seedFullPlanForFreeTime(host)
+        val source = seedFullPlanForFreeTime(host, openPlan = false)
+        openDrawerPlan(1)
         clickPlanAction("계획 삭제")
         show("계획을 삭제할까요?")
         show("이 기기에서 계획과 공부 기록이 지워져요. 휴대폰 캘린더에 추가한 일정은 그대로예요.")
@@ -1505,7 +1730,7 @@ class MainFlowUiTest {
         assertEquals(0, host.calendarWrites.get())
         host.capture("delete-empty-list")
         pressBack()
-        show("무엇을 할까요?")
+        assertCalendarHome()
     }
 
     @Test fun liveDeletionOffersRetryAfterServerUncertaintyAndLocalSaveFailure() = withApp { host ->
@@ -1552,7 +1777,7 @@ class MainFlowUiTest {
         assertEquals(List(3) { second.scheduleCsvFile }, host.deletedIdentities)
         host.capture("delete-populated-list")
         pressBack()
-        show("무엇을 할까요?")
+        assertCalendarHome()
     }
 
     @Test fun deletionIsDisabledWhileThePlanHasAnAdjustmentInFlight() = withApp { host ->
@@ -1636,13 +1861,13 @@ class MainFlowUiTest {
         showWeek(weeks.first().monday, 0, weeks.size)
         host.capture("creation")
         click("처음으로", lazy = true)
-        show("무엇을 할까요?")
-        show("저장된 계획 1개가 있어요.")
+        assertCalendarHome()
+        showSavedCount(1)
     }
 
     @Test
     fun blocksIncompleteInputsUntilTheyAreCorrected() = withApp { host ->
-        click("계획 생성", substring = true)
+        createFromCalendar()
         compose.onNodeWithText("다음").assertIsNotEnabled().performClick()
         show("어떤 시험을 준비하나요?")
         click(CERTIFICATION_NAME)
@@ -2305,12 +2530,12 @@ class MainFlowUiTest {
 
     private fun seededRows() = (1..4).map { id -> ScheduleRow("study-$id", "2026/11/${11 + id}/18/00", "2026/11/${11 + id}/19/00", "공부 주제 $id") }
 
-    private fun seedSinglePlan(host: DemoUiHost, rows: List<ScheduleRow>) {
+    private fun seedSinglePlan(host: DemoUiHost, rows: List<ScheduleRow>, openPlan: Boolean = true) {
         val plan = com.swpp.licenseplanner.domain.SessionPlan.register(1, seededRequest(),
             com.swpp.licenseplanner.data.model.StudyPlanResponse(rows), true)
         host.seedSnapshot(com.swpp.licenseplanner.data.PlanSnapshot(listOf(plan)))
         host.recreate()
-        openPlanView(1)
+        if (openPlan) openPlanView(1)
     }
 
     private fun seedRemainingPlans(host: DemoUiHost, zero: Boolean = false, noFit: Boolean = false): com.swpp.licenseplanner.data.PlanSnapshot {
@@ -2572,7 +2797,7 @@ class MainFlowUiTest {
         assertEquals(noFit, host.snapshot()); assertEquals(2, host.remainingCalls.get())
     }
 
-    private fun seedFullPlanForFreeTime(host: DemoUiHost): com.swpp.licenseplanner.domain.SessionPlan {
+    private fun seedFullPlanForFreeTime(host: DemoUiHost, openPlan: Boolean = true): com.swpp.licenseplanner.domain.SessionPlan {
         val request = com.swpp.licenseplanner.data.model.StudyPlanRequest(
             com.swpp.licenseplanner.domain.CERTIFICATION_ID, "2026/11/09/00/00", "2026/11/23/00/00", "beginner",
             com.swpp.licenseplanner.data.model.AssessmentResults(com.swpp.licenseplanner.domain.CERTIFICATION_ID, emptyList()), 2,
@@ -2587,7 +2812,7 @@ class MainFlowUiTest {
             com.swpp.licenseplanner.data.model.StudyPlanResponse(rows), true)
         host.deviceMinute = LocalDate.of(2026, 11, 17).atTime(9, 5)
         host.seedSnapshot(com.swpp.licenseplanner.data.PlanSnapshot(listOf(plan))); host.recreate()
-        openPlanView(1)
+        if (openPlan) openPlanView(1)
         return plan
     }
 
@@ -2887,7 +3112,7 @@ class MainFlowUiTest {
         val draft = CreationDraft(host.viewModel.form.value, CreationStep.AVAILABILITY, host.viewModel.questionIndex.value)
         host.seedDraft(draft)
         host.recreate()
-        click("이어서 만들기")
+        resumeFromCalendar()
         val inputs = host.viewModel.form.value
         val bytes = host.snapshotBytes()
         val gate = CompletableDeferred<Unit>()
@@ -2998,7 +3223,7 @@ class MainFlowUiTest {
 
     private fun startQuestions(host: DemoUiHost, daysToExam: String? = null, firstPlan: Boolean = true) {
         if (firstPlan) show("아직 만든 계획이 없어요.")
-        click("계획 생성", substring = true)
+        createFromCalendar()
         click(CERTIFICATION_NAME)
         click("다음")
         show("필기 시험 준비")
@@ -3143,9 +3368,54 @@ class MainFlowUiTest {
         compose.onAllNodes(planViewTitle()).assertCountEquals(0)
     }
 
-    /** Home 「내 계획」, then the plan's row in 「저장된 계획」. */
+    private fun awaitCalendarHome() = compose.waitUntil("Calendar Home is shown", 10_000) {
+        compose.onAllNodesWithTag("calendar-home").fetchSemanticsNodes().isNotEmpty()
+    }
+
+    private fun assertCalendarHome() {
+        awaitCalendarHome()
+        compose.onNodeWithTag("calendar-home").assertIsDisplayed()
+    }
+
+    private fun openCalendarMenu() = clickDescription("계획 또는 일정 생성")
+
+    private fun createFromCalendar() {
+        openCalendarMenu()
+        click("학습 계획 생성")
+    }
+
+    private fun resumeFromCalendar() {
+        openCalendarMenu()
+        click("이어서 만들기")
+    }
+
+    private fun assertDraftMenu(hasDraft: Boolean) {
+        openCalendarMenu()
+        val item = compose.onNodeWithText("이어서 만들기")
+        if (hasDraft) item.assertIsDisplayed() else item.assertDoesNotExist()
+        pressBack()
+    }
+
+    private fun openSavedPlans() {
+        clickDescription("계획 목록")
+        click("저장된 계획")
+    }
+
+    private fun openDrawerPlan(ordinal: Int) {
+        clickDescription("계획 목록")
+        clickDescription("계획 $ordinal 열기")
+        awaitPlanView()
+    }
+
+    private fun showSavedCount(count: Int) {
+        clickDescription("계획 목록")
+        show("저장된 계획 ${count}개가 있어요.")
+        click("닫기")
+    }
+
+    /** Open the saved-plan list from the Home drawer, then open its selected row. */
     private fun openPlanView(ordinal: Int = 1) {
-        click("내 계획")
+        openSavedPlans()
         awaitPlanList()
         click("계획 $ordinal · $CERTIFICATION_NAME")
         awaitPlanView()
@@ -3159,8 +3429,8 @@ class MainFlowUiTest {
     }
 
     private fun openSavedPlanAdjustment() {
-        show("저장된 계획 1개가 있어요.")
-        click("내 계획")
+        showSavedCount(1)
+        openSavedPlans()
         awaitPlanList()
         val label = "계획 1 · $CERTIFICATION_NAME"
         compose.onAllNodesWithText(label).assertCountEquals(1)

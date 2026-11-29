@@ -174,6 +174,30 @@ class RemainingStudyViewModelTest {
         assertTrue(o.batch.inputs.isEmpty())
     }
 
+    @Test fun followUpAppearsOnceAfterRetryDurablySavesTheReport() = runTest(dispatcher) {
+        val o = open()
+        val vm = o.vm
+        o.store.fail += 1
+        assertTrue(vm.startCheckIn(1, "study-4"))
+        vm.chooseCheckInStatus(StudyCheckInStatus.Missed)
+        assertTrue(vm.saveCheckIn())
+        advanceUntilIdle()
+        assertEquals(CheckInSave.Unsaved, vm.checkIn.value?.save)
+        assertNull(vm.checkIn.value?.followUp)
+        assertFalse(vm.startCheckInFollowUp())
+        assertNull(restored(o).plans.first().checkInFor("study-4"))
+
+        vm.retrySave()
+        advanceUntilIdle()
+        assertEquals(CheckInSave.Saved, vm.checkIn.value?.save)
+        assertEquals("study-4", vm.checkIn.value?.followUp?.source?.scheduleId)
+        assertEquals(StudyCheckIn(StudyCheckInStatus.Missed, 0), restored(o).plans.first().checkInFor("study-4"))
+        assertTrue(vm.startCheckInFollowUp())
+        assertFalse(vm.startCheckInFollowUp())
+        assertEquals(0, o.calendar.reads)
+        assertTrue(o.batch.inputs.isEmpty())
+    }
+
     @Test fun noWindowsLegacyAndReloadRequiredPlansStillSaveTheReportWithoutAnOffer() = runTest(dispatcher) {
         val withoutWindows = a.copy(original = a.original.copy(weeklyAvailability = emptyMap()))
         val legacy = a.copy(scheduleCsvFile = null, current = a.current.copy(scheduleCsvFile = null))

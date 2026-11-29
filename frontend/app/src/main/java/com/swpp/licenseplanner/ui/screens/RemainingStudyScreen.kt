@@ -41,6 +41,7 @@ fun RemainingStudyScreen(
     onFreeTimeSelect: (Int) -> Unit = {},
     onFreeTimeConfirm: () -> Unit = {},
     onFreeTimeRetry: () -> Unit = {},
+    fromSession: Boolean = false,
 ) {
     if (state is RemainingStudyState.CalendarSearch) {
         RemainingCalendarFreeTimeScreen(state, onFreeTimeSelect, onFreeTimeConfirm, onFreeTimeRetry, onClose)
@@ -55,6 +56,8 @@ fun RemainingStudyScreen(
         is RemainingStudyState.CalendarSearch -> state.input
     }
     val busy = state is RemainingStudyState.Loading || storage == PlanStorage.Saving
+    val showResult = if (fromSession) "일정 보기" else "계획 보기"
+    val leaveResult = if (fromSession) "일정으로 돌아가기" else "계획으로 돌아가기"
     BackHandler(enabled = busy) {}
     BackHandler(enabled = !busy, onBack = onClose)
     AppScreen("남은 공부 다시 계획하기", navIcon = if (busy) null else NavIcon.Back, onNav = onClose) {
@@ -112,16 +115,16 @@ fun RemainingStudyScreen(
                     PrimaryButton("다시 저장하기", onRetrySave)
                 }
                 val showPlanEnabled = state.save != MoveSave.Saving
-                if (state.save == MoveSave.Unsaved) SecondaryButton("계획 보기", onShowPlan, enabled = showPlanEnabled)
-                else PrimaryButton("계획 보기", onShowPlan, enabled = showPlanEnabled)
+                if (state.save == MoveSave.Unsaved) SecondaryButton(showResult, onShowPlan, enabled = showPlanEnabled)
+                else PrimaryButton(showResult, onShowPlan, enabled = showPlanEnabled)
             }
             is RemainingStudyState.Failure -> {
                 AlertCard(if (state.noFit) "남은 공부를 모두 배치할 시간이 없어요" else "남은 공부를 다시 계획하지 못했어요",
                     if (state.noFit) remainingNoFitText(canSearchFreeTime) else remainingFailureMessage(state.error))
                 if (canSearchFreeTime) {
                     PrimaryButton(if (state.noFit) "캘린더에서 빈 시간 찾기" else "다시 찾기", onSearchFreeTime)
-                    SecondaryButton("계획으로 돌아가기", onShowPlan, enabled = !busy)
-                } else PrimaryButton("계획으로 돌아가기", onShowPlan, enabled = !busy)
+                    SecondaryButton(leaveResult, onShowPlan, enabled = !busy)
+                } else PrimaryButton(leaveResult, onShowPlan, enabled = !busy)
             }
             is RemainingStudyState.CalendarSearch -> Unit
             is RemainingStudyState.Invalid -> {

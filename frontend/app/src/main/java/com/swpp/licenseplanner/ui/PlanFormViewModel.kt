@@ -23,7 +23,10 @@ import com.swpp.licenseplanner.data.remainingResponseProblem
 import com.swpp.licenseplanner.domain.FreeTime
 import com.swpp.licenseplanner.domain.RemainingContribution
 import com.swpp.licenseplanner.domain.RemainingWork
+import com.swpp.licenseplanner.ui.screens.CalendarHomeState
+import com.swpp.licenseplanner.ui.screens.CalendarDisplayReader
 import com.swpp.licenseplanner.ui.screens.isNoFit
+import com.swpp.licenseplanner.data.CalendarVisibilityStore
 import com.swpp.licenseplanner.domain.RemainingStudy
 import com.swpp.licenseplanner.domain.Reassessment
 import com.swpp.licenseplanner.domain.ReassessmentFailure
@@ -346,6 +349,7 @@ class PlanFormViewModel(
     private val reassessmentRepository: ReassessmentRepository = UnavailableReassessment,
     /** Opt-in evaluator task diagnostics; it never changes a request, save, result or screen. */
     private val telemetry: TaskTelemetry = TaskTelemetry.Off,
+    calendarVisibility: CalendarVisibilityStore? = null,
 ) : ViewModel() {
     /** Open attempts by task; a new start of the same task replaces (and abandons) the earlier one. */
     private val attempts = mutableMapOf<TrackedTask, TaskTelemetry.Attempt>()
@@ -379,6 +383,9 @@ class PlanFormViewModel(
 
     /** The device's current local date, read on every call. */
     fun currentLocalDate(): LocalDate = currentDate()
+
+    internal val calendarHome = CalendarHomeState(currentDate(), calendarVisibility)
+    internal val calendarDisplay = CalendarDisplayReader(viewModelScope, calendarReadRepository)
 
     private val _questionLoad = MutableStateFlow<QuestionLoadState>(QuestionLoadState.Idle)
     val questionLoad: StateFlow<QuestionLoadState> = _questionLoad.asStateFlow()
@@ -606,6 +613,7 @@ class PlanFormViewModel(
         foreground = true
         foregroundGrant = readGranted
         foregroundEpoch++
+        calendarDisplay.refresh(calendarHome.view, calendarHome.anchor, readGranted, refreshExisting = true)
         noticePending = true
         refreshNoticesWhenIdle()
     }
@@ -613,6 +621,11 @@ class PlanFormViewModel(
     fun leaveForeground() {
         foreground = false
         foregroundEpoch++
+        calendarDisplay.invalidatePending()
+    }
+
+    internal fun updateCalendarDisplay(readGranted: Boolean) {
+        if (foreground) calendarDisplay.refresh(calendarHome.view, calendarHome.anchor, readGranted)
     }
 
     fun requestNoticeCheck(): Boolean {
@@ -637,6 +650,7 @@ class PlanFormViewModel(
         if (_noticePermission.value == null) return
         _noticePermission.value = null
         foregroundGrant = granted
+        updateCalendarDisplay(granted)
         noticePending = true
         refreshNoticesWhenIdle()
     }
@@ -2369,6 +2383,7 @@ class PlanFormViewModel(
             return
         }
         _plans.value = committedSnapshot.plans
+        calendarHome.retainPlans(committedSnapshot.plans.mapTo(mutableSetOf()) { it.ordinal })
         _notices.update { it - ordinal }
         if (_generatedPlan.value == ordinal) _generatedPlan.value = null
         if (_adjustment.value.planOrdinal == ordinal) {
@@ -2648,6 +2663,7 @@ class PlanFormViewModel(
         when (val result = planStore.load()) {
             is PlanStoreLoad.Loaded -> {
                 committedSnapshot = result.snapshot
+                calendarHome.retainPlans(result.snapshot.plans.mapTo(mutableSetOf()) { it.ordinal })
                 _plans.value = result.snapshot.plans
                 _savedPlans.value = result.snapshot.plans
                 nextOrdinal = result.snapshot.nextOrdinal
@@ -2830,21 +2846,20 @@ class PlanFormViewModel(
         fun factory(telemetry: TaskTelemetry): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 val application = checkNotNull(this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY])
+                val scope = PlanStorageScope.of(BuildConfig.DEMO_MODE, BuildConfig.API_BASE_URL)
                 // Opened on the first live request's worker thread; demo never reads it.
                 val tokens = DeviceTokenSource { DeviceTokenStore.open(application).token() }
                 PlanFormViewModel(
                     FlavorRepositories.questionRepository(tokens, telemetry),
                     FlavorRepositories.planningRepository(tokens, telemetry),
                     FlavorRepositories.adjustmentRepository(tokens, telemetry),
-                    planStore = AtomicFilePlanStore.open(
-                        application,
-                        PlanStorageScope.of(BuildConfig.DEMO_MODE, BuildConfig.API_BASE_URL),
-                    ),
+                    planStore = AtomicFilePlanStore.open(application, scope),
                     calendarExportRepository = AndroidCalendarExportRepository.create(application),
                     calendarReadRepository = AndroidCalendarReadRepository.create(application),
                     remainingStudyRepository = FlavorRepositories.remainingStudyRepository(tokens, telemetry),
                     reassessmentRepository = FlavorRepositories.reassessmentRepository(tokens, telemetry),
                     telemetry = telemetry,
+                    calendarVisibility = CalendarVisibilityStore.open(application, scope),
                 )
             }
         }

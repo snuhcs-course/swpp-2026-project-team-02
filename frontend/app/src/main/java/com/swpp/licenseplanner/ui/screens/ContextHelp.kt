@@ -4,7 +4,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -21,13 +23,18 @@ import com.swpp.licenseplanner.BuildConfig
 
 /** Screen-specific guidance, shown only where the related action is available. */
 internal enum class ContextHelpTopic(val label: String, val title: String, val body: String) {
-    START(
+    CALENDAR(
         "시작 안내",
-        "계획 시작하기",
-        "계획 생성에서 자격증과 시험 날짜를 입력하고 진단 문항에 답한 뒤, 공부 시간과 시작 시간을 정해요. " +
-            "만든 계획은 이 기기의 앱에 저장돼요. " +
-            if (BuildConfig.DEMO_MODE) "데모 버전은 계획 생성과 조정을 이 기기에서 시연용으로 계산해요."
-            else "계획 생성과 조정은 서버에서 처리해요.",
+        "캘린더 사용하기",
+        "초록은 다 했어요, 노랑은 일부 했어요, 빨강은 못 했어요, 진회색은 기록 없음이에요. " +
+            "줄무늬 회색은 휴대폰 일정이에요. ! 표시는 캘린더 일정과 충돌한 공부 일정이고, 시험일 표시로 시험 날짜를 확인할 수 있어요. " +
+            "지난 공부 일정은 어둡게 표시돼요.\n\n" +
+            "계획 목록에서 년·월·주·일 보기와 표시할 계획을 고르세요. 달력의 빈 곳을 좌우로 밀면 이전이나 다음 기간으로 이동해요. " +
+            "월간 보기에서 아래 일정 목록의 손잡이를 위로 끌어 올리거나 누르면 펼쳐져요. 목록을 좌우로 밀면 하루씩 이동해요. " +
+            "일정을 누르면 자세히 볼 수 있고, 일정 검색에서 주제나 휴대폰 일정 제목을 찾을 수 있어요. " +
+            "+ 버튼으로 학습 계획을 만들거나 저장한 초안을 이어서 만들 수 있어요. " +
+            (if (BuildConfig.DEMO_MODE) "데모 버전은 계획 생성과 조정을 이 기기에서 시연용으로 계산해요."
+            else "계획 생성과 조정은 서버에서 처리해요."),
     ),
     SAVED_PLANS(
         "저장 안내",
@@ -65,10 +72,15 @@ internal enum class ContextHelpTopic(val label: String, val title: String, val b
 internal fun ContextHelpButton(topic: ContextHelpTopic, vararg additionalTopics: ContextHelpTopic) {
     var showing by rememberSaveable(topic) { mutableStateOf(false) }
     val topics = listOf(topic) + additionalTopics
-    TextButton(
-        onClick = { showing = true },
-        modifier = Modifier.semantics { contentDescription = topics.joinToString(" · ") { it.label } },
-    ) { Text("안내") }
+    if (topic == ContextHelpTopic.CALENDAR) {
+        IconButton(onClick = { showing = true }, modifier = Modifier.size(48.dp)
+            .semantics { contentDescription = topic.label }) { Text("?") }
+    } else {
+        TextButton(
+            onClick = { showing = true },
+            modifier = Modifier.semantics { contentDescription = topics.joinToString(" · ") { it.label } },
+        ) { Text("안내") }
+    }
     if (showing) {
         AlertDialog(
             onDismissRequest = { showing = false },

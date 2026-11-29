@@ -173,21 +173,25 @@ fun StudyCheckInScreen(
     onRetrySave: () -> Unit,
     onClose: () -> Unit,
     onFollowUp: () -> Unit,
+    fromSession: Boolean = false,
 ) {
     val session = PlanGrouping.sessions(plan.current.schedules).firstOrNull { it.scheduleId == editor.scheduleId }
     val saving = editor.save == CheckInSave.Saving
     val editing = editor.save == CheckInSave.Editing
     val keyboardVisible = WindowInsets.isImeVisible
+    val screenTitle = if (fromSession) "학습 일정" else "공부 기록"
+    val returnLabel = if (fromSession) "일정으로 돌아가기" else "계획으로 돌아가기"
     // Back cancels like the top-bar arrow; while saving it is held so the write is not abandoned.
     BackHandler { if (!saving) onClose() }
 
     val followUp = editor.followUp
     if (followUp != null && session != null) {
-        AppScreen("공부 기록", onNav = onClose, footer = {
+        AppScreen(screenTitle, onNav = onClose, footer = {
             PrimaryButton("빈 시간에 이어서 공부하기", onFollowUp)
             SecondaryButton("나중에", onClose)
         }) {
             Heading("기록을 저장했어요.")
+            if (fromSession) SessionCertificate(plan.ordinal)
             OutlinedCard {
                 InfoRow("공부 일정", session.topic)
                 InfoRow("시간", freeTimeLabel(session.start, session.end))
@@ -208,22 +212,25 @@ fun StudyCheckInScreen(
             CheckInSave.Saving -> PrimaryButton("저장하는 중…", {}, enabled = false)
             CheckInSave.Unsaved -> {
                 PrimaryButton("다시 저장하기", onRetrySave)
-                SecondaryButton("계획으로 돌아가기", onClose)
+                SecondaryButton(returnLabel, onClose)
             }
-            CheckInSave.Saved -> PrimaryButton("계획으로 돌아가기", onClose)
+            CheckInSave.Saved -> PrimaryButton(returnLabel, onClose)
         }
     }
     AppScreen(
-        title = "공부 기록",
+        title = screenTitle,
         navIcon = if (saving) null else NavIcon.Back,
         onNav = onClose,
         footer = if (keyboardVisible) null else actions,
     ) {
         val date = session?.start?.toLocalDate()
-        Heading(
-            date?.let { "${monthDay(it)} ${it.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.KOREAN)}" } ?: "공부 기록",
-            "계획 ${plan.ordinal} · $CERTIFICATION_NAME",
-        )
+        val day = date?.let { "${monthDay(it)} ${it.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.KOREAN)}" }
+        if (fromSession) {
+            SessionCertificate(plan.ordinal)
+            day?.let { Heading(it) }
+        } else {
+            Heading(day ?: "공부 기록", "계획 ${plan.ordinal} · $CERTIFICATION_NAME")
+        }
         OutlinedCard {
             Text("공부 일정", style = MaterialTheme.typography.labelMedium, color = InkBody)
             Text(session?.topic.orEmpty(), style = MaterialTheme.typography.titleMedium, color = Ink)

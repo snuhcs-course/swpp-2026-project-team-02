@@ -32,6 +32,7 @@ import com.swpp.licenseplanner.data.PlanStoreLoad
 import com.swpp.licenseplanner.data.PlanningRepository
 import com.swpp.licenseplanner.data.ReloadOutcome
 import com.swpp.licenseplanner.data.CalendarReadRepository
+import com.swpp.licenseplanner.data.CalendarDisplayOutcome
 import com.swpp.licenseplanner.data.CalendarReadOutcome
 import com.swpp.licenseplanner.data.CalendarReadWindow
 import com.swpp.licenseplanner.data.CalendarBusySnapshot
@@ -41,6 +42,7 @@ import com.swpp.licenseplanner.data.CalendarListOutcome
 import com.swpp.licenseplanner.data.CalendarWriteOutcome
 import com.swpp.licenseplanner.domain.CalendarEvent
 import com.swpp.licenseplanner.data.model.StudyPlanRequest
+import com.swpp.licenseplanner.diagnostics.TaskTelemetry
 import com.swpp.licenseplanner.ui.theme.LicensePlannerTheme
 import java.io.File
 import java.time.LocalDate
@@ -87,6 +89,8 @@ internal class DemoUiHost(private val rule: UiRule, private val testName: String
     val calendarWrites = AtomicInteger()
     val planningRequests = java.util.concurrent.CopyOnWriteArrayList<StudyPlanRequest>()
     @Volatile var calendarOutcome: CalendarReadOutcome = CalendarReadOutcome.Loaded(CalendarBusySnapshot(emptyList(), 0, 0))
+    var calendarDisplayOutcome: CalendarDisplayOutcome = CalendarDisplayOutcome.Loaded(emptyList())
+    var telemetry = TaskTelemetry.Off
     val holdCalendarReads = AtomicReference<CompletableDeferred<Unit>?>(null)
     val holdPlanning = AtomicReference<CompletableDeferred<Unit>?>(null)
     val destination = CalendarDestination(91, "테스트 전용 캘린더")
@@ -126,13 +130,13 @@ internal class DemoUiHost(private val rule: UiRule, private val testName: String
         awaitSaved()
     }
 
-    fun recreate() {
+    fun recreate(snapshot: PlanSnapshot? = null) {
         disposeState()
-        freshState()
+        freshState(snapshot)
         awaitSaved()
     }
 
-    private fun freshState() {
+    private fun freshState(snapshot: PlanSnapshot? = null) {
         val nextOwner = object : ViewModelStoreOwner { override val viewModelStore = ViewModelStore() }
         val today = LocalDate.of(2026, 11, 16)
         val adjustment = DemoAdjustmentRepository { today.atStartOfDay() }
@@ -173,10 +177,17 @@ internal class DemoUiHost(private val rule: UiRule, private val testName: String
         }
         val store = AtomicFilePlanStore.open(storeContext, storageScope)
         val failableStore = object : LocalPlanStore by store {
+            private var memory = snapshot
+
+            override suspend fun load(): PlanStoreLoad = memory?.let { PlanStoreLoad.Loaded(it) } ?: store.load()
+
             override suspend fun save(snapshot: PlanSnapshot): Boolean {
                 saveCalls.incrementAndGet()
                 holdSaves.get()?.await()
-                return !failSaves.get() && store.save(snapshot)
+                if (failSaves.get()) return false
+                if (memory == null) return store.save(snapshot)
+                memory = snapshot
+                return true
             }
         }
         val factory = object : ViewModelProvider.Factory {
@@ -199,6 +210,8 @@ internal class DemoUiHost(private val rule: UiRule, private val testName: String
                     }
                 },
                 calendarReadRepository = object : CalendarReadRepository {
+                    override suspend fun readDisplay(window: CalendarReadWindow) = calendarDisplayOutcome
+
                     override suspend fun read(window: CalendarReadWindow): CalendarReadOutcome {
                         calendarReads.incrementAndGet()
                         val result = calendarOutcome
@@ -207,7 +220,9 @@ internal class DemoUiHost(private val rule: UiRule, private val testName: String
                     }
                 },
                 currentDate = { deviceDate },
+                telemetry = telemetry,
                 currentMinute = { deviceMinute },
+                calendarVisibility = com.swpp.licenseplanner.data.CalendarVisibilityStore.open(storeContext, storageScope),
                 remainingStudyRepository = object : com.swpp.licenseplanner.data.RemainingStudyRepository {
                     private val delegate = com.swpp.licenseplanner.data.DemoRemainingStudyRepository { deviceMinute }
                     override suspend fun replan(input: com.swpp.licenseplanner.data.RemainingStudyInput) = delegate.replan(input).also {

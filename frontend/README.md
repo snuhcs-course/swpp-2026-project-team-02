@@ -3,21 +3,51 @@
 Android app for the License Planner MVP (Kotlin, Jetpack Compose, single `:app`
 module, minSdk 26, target SDK 36).
 
-**Flow:** home (계획 생성 / 내 계획). An explicitly saved draft adds 이어서 만들기.
-Creation: select 컴퓨터활용능력 2급 →
+**Calendar home.** The app opens on today's month. The plan drawer switches
+among year, month, week and day, opens a plan or 저장된 계획, and shows each
+plan's exam date with D-N or D-DAY until the exam passes. A plan's switch hides
+its sessions from the calendar and search, and its exam date from the calendar.
+Visibility is local to the demo flavor or live API URL. New plans are visible by default. If the
+setting cannot be read, all plans are visible. A failed write leaves the
+current on-screen choice in effect for the process.
+
+Use the toolbar or swipe an empty part of the calendar to page. In month view,
+tap a date to see its sessions below the grid. Drag or tap the sheet handle to
+expand it and swipe across the sheet to page by day. Study entries show report
+status, with `!` on sessions with a current calendar conflict notice. 시험일
+marks an exam date. Use `?` for the legend and gestures. Back from a detail
+keeps the calendar view, date, sheet and scroll position. A new app process
+starts on today's month.
+
+With calendar read permission already granted, phone events appear in gray
+stripes and open read-only. Search matches topics across all dates for visible
+plans and phone titles within the range shown under the search box. The app
+reads the displayed year in year view and the displayed and neighboring
+periods in other views. The drawer explains when phone events are unavailable.
+Phone titles are held in memory for display, kept out of saved data, logs and
+requests, and cleared on permission loss or a failed read. Busy-time reads
+continue to use timing data only.
+
+**Creation.** Use `+` or the drawer's 학습 계획 생성. The `+` menu adds
+이어서 만들기 for an explicitly saved draft. The existing creation flow stays in
+place until the plan-creation redesign. Select 컴퓨터활용능력 2급 →
 enter preparation start and exam dates → choose current level and answer example
 questions → set weekday study windows (and optional per-week changes; see
 [Study availability](#study-availability)) → generate a plan → browse it by week and
-day in its plan view; Back from a new plan returns home. 내 계획 opens
-저장된 계획; choosing a plan opens the same plan view. Adjustment starts there:
+day in its plan view. The drawer and 저장된 계획 open the same plan view.
+Adjustment starts there:
 일정 조정하기 → 일정 조정 → mark one missed study session → see the updated
 plan, or move that session to a time you choose (시간 직접 옮기기); Back returns
 to the plan view. See [Plan adjustment](#plan-adjustment).
 Calendar reviews can also lead to a single-session move, opened in 일정 조정
 above the current screen (Back returns there), or a confirmed
 replacement of the selected plan. See [Calendar conflict review](#calendar-conflict-review).
-Both the new plan and a reopened saved plan let you record how each study session
-went (공부 기록하기); see [Study reports](#study-reports).
+Open a study session from the calendar or search to see its plan, topic, time,
+duration, and report. 공부 기록하기 uses the same editor as the plan view.
+Future unreported sessions show their record-from date. After an eligible
+report is saved, 나중에 or cancelling the follow-up returns to session detail.
+Finishing a follow-up also shows the added session's date and time there. Back
+to search restores the query and list position. See [Study reports](#study-reports).
 
 **Plan view (내 계획).** Below the heading, any demo disclosure, calendar notices
 and save alert, the week picker is followed by that week's totals
@@ -492,7 +522,8 @@ supplied, and the SDKs are evaluator-only dependencies. Demo, live debug and
 live release APKs therefore contain no Firebase classes, providers or collection
 metadata. Build them without the evaluator properties. The evaluator manifest
 starts with Analytics, advertising ID, SSAID, ad personalization and
-Crashlytics collection off, and removes the `AD_ID` permission.
+Crashlytics collection off. It removes `AD_ID`, `ACCESS_ADSERVICES_AD_ID` and
+`ACCESS_ADSERVICES_ATTRIBUTION` from the packaged manifest.
 
 Evaluator builds add a `테스트 참여 및 피드백` button at the end of Home. Its
 dialog holds the opt-in usage-diagnostics choice and any crash or ANR reports
@@ -1003,9 +1034,9 @@ message in [Validation errors](#validation-errors). The current app then shows
 이 계획에는 시험일 정보가 저장되어 있지 않아요. 홈의 '계획 생성'에서 새 계획을
 만든 뒤 그 계획에서 조정해 주세요. in the existing error panel. Every plan, its rows,
 the selection and the original inputs stay as they were, and nothing is sent
-automatically. 다시 시도 follows the usual rules and gets the same answer; Back
-returns to the plan view and then the list, and Home's 계획 생성 is the way
-forward. Old plans stay viewable.
+automatically. 다시 시도 gets the same answer. Back returns through the plan
+view to the screen it was opened from. To start a new plan, use 학습 계획 생성
+from the calendar's `+` menu or drawer. Old plans stay viewable.
 Earlier app releases do not know this message and show the general
 요청 정보를 확인하지 못했어요 instead; only an app update changes that.
 
@@ -1588,7 +1619,7 @@ the actual minutes as a separate field. 다 했어요 suggests the planned minut
 both 다 했어요 and 일부 했어요 accept any positive whole number of minutes, including
 more than planned; 못 했어요 disables the field and saves 0. Invalid entries show
 an error and keep the saved report. 기록 저장하기 / 기록 수정하기 saves explicitly
-and returns to the plan unless the saved report offers a follow-up. 취소 or back
+and returns to the plan or session detail unless the saved report offers a follow-up. 취소 or back
 writes nothing before saving. Rows show the saved status
 and actual minutes (for example 다 했어요 · 실제 20분) apart from the scheduled
 duration.
@@ -1605,7 +1636,8 @@ skip (이미 아는 내용이에요) action and no history of earlier reports.
 Saving **못 했어요** or **일부 했어요** on a ready plan with entered study windows
 offers **빈 시간에 이어서 공부하기** when that topic has minutes left. Saving the
 report reads no calendar and sends no request. **나중에** returns to the plan
-with the report saved and the schedule unchanged.
+view or session detail where the editor was opened, with the report saved and
+the schedule unchanged.
 
 Opening the offer checks calendar read access and lists up to three times on
 different dates in the usual study band before the exam. Each suggestion shows

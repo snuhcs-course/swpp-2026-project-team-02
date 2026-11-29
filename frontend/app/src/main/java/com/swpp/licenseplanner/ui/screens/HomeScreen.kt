@@ -1,23 +1,33 @@
 package com.swpp.licenseplanner.ui.screens
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
@@ -28,27 +38,29 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.swpp.licenseplanner.domain.PlanGrouping
-import com.swpp.licenseplanner.domain.PlanSession
 import com.swpp.licenseplanner.domain.SessionPlan
-import com.swpp.licenseplanner.domain.StudyCheckInStatus
 import com.swpp.licenseplanner.domain.WireDateTime
+import com.swpp.licenseplanner.ui.PlanConflictNotice
 import com.swpp.licenseplanner.ui.PlanStorage
 import com.swpp.licenseplanner.ui.components.AlertCard
+import com.swpp.licenseplanner.ui.components.DemoBadge
 import com.swpp.licenseplanner.ui.components.EVALUATOR_ENTRY
 import com.swpp.licenseplanner.ui.components.LoadingBlock
 import com.swpp.licenseplanner.ui.components.PrimaryButton
@@ -63,7 +75,9 @@ import java.util.Locale
  * current plan snapshot; the prototype's example plans and in-memory actions are not used.
  */
 @Composable
-fun HomeScreen(
+internal fun HomeScreen(
+    calendar: CalendarHomeState,
+    currentDate: () -> LocalDate,
     plans: List<SessionPlan>,
     savedPlans: List<SessionPlan>,
     storage: PlanStorage,
@@ -76,58 +90,57 @@ fun HomeScreen(
     onRetrySave: () -> Unit,
     conflictNotices: @Composable () -> Unit = {},
     onEvaluator: (() -> Unit)? = null,
+    phoneDisplay: CalendarDisplay = CalendarDisplay.PermissionMissing,
+    notices: Map<Int, PlanConflictNotice> = emptyMap(),
+    onOpenEntry: (CalendarEntry) -> Unit = { it.planOrdinal?.let(onOpenPlan) },
+    onSearch: () -> Unit = {},
 ) {
-    val today = LocalDate.now()
-    var monthKey by rememberSaveable { mutableStateOf(YearMonth.from(today).toString()) }
-    var selectedDay by rememberSaveable { mutableLongStateOf(today.toEpochDay()) }
-    val month = YearMonth.parse(monthKey)
-    val selectedDate = LocalDate.ofEpochDay(selectedDay)
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val preferences = remember(context) {
-        val scope = com.swpp.licenseplanner.data.PlanStorageScope.of(
-            com.swpp.licenseplanner.BuildConfig.DEMO_MODE, com.swpp.licenseplanner.BuildConfig.API_BASE_URL,
-        )
-        context.getSharedPreferences("calendar-visibility-" + com.swpp.licenseplanner.data.PlanStorageScope.fileName(scope), 0)
+    val today = currentDate()
+    val selectedDate = calendar.selectedDate
+    val hidden = calendar.hiddenPlans
+    val activePlans = remember(plans, hidden) { plans.filter { it.ordinal !in hidden } }
+    val phone = (phoneDisplay as? CalendarDisplay.Ready)?.events.orEmpty()
+    val entries = remember(activePlans, notices, phone) { calendarEntries(activePlans, notices, phone) }
+    val exams = remember(activePlans) {
+        activePlans.mapNotNull { WireDateTime.parseOrNull(it.original.examDate)?.toLocalDate() }.toSet()
     }
-    var hidden by remember(preferences) {
-        mutableStateOf(preferences.getStringSet("hidden", emptySet()).orEmpty().toSet())
-    }
-    val activePlans = remember(plans, hidden) { plans.filter { it.ordinal.toString() !in hidden } }
-    val entries = remember(activePlans) { calendarEntries(activePlans) }
-    val byDate = remember(entries) { entries.groupBy { it.session.start.toLocalDate() } }
-    var createMenuOpen by rememberSaveable { mutableStateOf(false) }
-    fun changeMonth(target: YearMonth) {
-        monthKey = target.toString()
-        selectedDay = target.atDay(selectedDate.dayOfMonth.coerceAtMost(target.lengthOfMonth())).toEpochDay()
-    }
-    CalendarPlanDrawer(plans, hidden, storage, onOpenPlan, onCreate, onAdjust, onToggle = { ordinal, visible ->
-        hidden = if (visible) hidden - ordinal.toString() else hidden + ordinal.toString()
-        preferences.edit().putStringSet("hidden", hidden).apply()
-    }) { openList ->
+    var createMenuOpen by remember { mutableStateOf(false) }
+    CalendarPlanDrawer(plans, savedPlans.size, hidden, storage, calendar.view, currentDate, phoneDisplay.drawerNote(),
+        { calendar.show(it, selectedDate) },
+        onOpenPlan, onCreate, onAdjust, onToggle = calendar::setPlanVisible) { openList ->
     Scaffold(
+        modifier = Modifier.testTag("calendar-home"),
         containerColor = Color.White,
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
             Row(
-                Modifier.fillMaxWidth().height(68.dp).padding(horizontal = 8.dp),
+                Modifier.fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                    .height(68.dp).padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                CalendarNavButton("☰", "계획 목록", openList)
-                Text("${month.monthValue}월", Modifier.clickable {
-                    monthKey = YearMonth.from(today).toString()
-                    selectedDay = today.toEpochDay()
-                }, fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
-                Text("${month.year}", Modifier.weight(1f).padding(start = 4.dp), fontSize = 12.sp, color = CalendarMuted)
-                CalendarNavButton("‹", "이전 달") { changeMonth(month.minusMonths(1)) }
-                CalendarNavButton("›", "다음 달") { changeMonth(month.plusMonths(1)) }
-                ContextHelpButton(ContextHelpTopic.START)
+                CalendarNavButton("☰", "계획 목록", onClick = openList)
+                Column(Modifier.weight(1f)) {
+                    val title = periodTitle(calendar.view, calendar.anchor)
+                    Text(title, Modifier.testTag("calendar-period-title").semantics { contentDescription = title },
+                        fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2,
+                        overflow = TextOverflow.Ellipsis)
+                    DemoBadge()
+                }
+                val unit = if (calendar.view == CalendarView.Month) "달" else calendar.view.label
+                CalendarNavButton("‹", "이전 $unit") { calendar.page(-1) }
+                CalendarNavButton("›", "다음 $unit") { calendar.page(1) }
+                CalendarNavButton("오늘", "오늘로 이동", fontSize = 12) { calendar.show(calendar.view, currentDate()) }
+                CalendarNavButton("⌕", "일정 검색", onClick = onSearch)
+                ContextHelpButton(ContextHelpTopic.CALENDAR)
             }
         },
         bottomBar = {
-            Box(Modifier.navigationBarsPadding()) {
-                CalendarAgenda(selectedDate, byDate[selectedDate].orEmpty(), plans.size, storage, onOpenPlan)
-                Box(Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = 34.dp)) {
+            Box(Modifier.fillMaxWidth().navigationBarsPadding()) {
+                if (calendar.view == CalendarView.Month) {
+                    CalendarAgenda(calendar, entries, plans.size, storage, onOpenEntry)
+                }
+                Box(Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = 16.dp)) {
                     Surface(
                         onClick = { createMenuOpen = true },
                         shape = CircleShape,
@@ -156,9 +169,25 @@ fun HomeScreen(
                     StorageAlert(storage, onRetryLoad, onRetrySave)
                 }
             }
-            CalendarMonth(month, selectedDate, today, byDate, activePlans, Modifier.weight(1f)) { date ->
-                selectedDay = date.toEpochDay()
-                monthKey = YearMonth.from(date).toString()
+            CalendarSwipePager(calendar.view, calendar.anchor, Modifier.weight(1f), calendar::page,
+                onEmptyTap = { if (calendar.view == CalendarView.Month) calendar.expandAgenda(false) }) { anchor, adjacent ->
+                val page = Modifier.fillMaxSize()
+                val scroll = when (calendar.view) {
+                    CalendarView.Year -> calendar.yearScroll
+                    CalendarView.Week -> calendar.weekScroll
+                    CalendarView.Day -> calendar.dayScroll
+                    CalendarView.Month -> calendar.agendaScroll
+                }
+                val pageScroll = if (adjacent) remember(anchor) { ScrollState(scroll.value) } else scroll
+                when (calendar.view) {
+                    CalendarView.Year -> CalendarYear(anchor.year, today, entries, exams, pageScroll,
+                        page, onMonth = { calendar.show(CalendarView.Month, it.atDay(1)) },
+                        onDay = { calendar.show(CalendarView.Day, it) })
+                    CalendarView.Month -> CalendarMonth(YearMonth.from(anchor), anchor, today, entries, exams, page,
+                        onSelect = { date -> calendar.show(CalendarView.Month, date) }, onEntry = onOpenEntry)
+                    CalendarView.Week, CalendarView.Day -> TimedCalendar(calendar.view.range(anchor), today,
+                        entries, exams, pageScroll, page, onDay = { calendar.show(CalendarView.Day, it) }, onEntry = onOpenEntry)
+                }
             }
             // Evaluator builds only; ordinary builds pass no handler and show no entry.
             onEvaluator?.let { open ->
@@ -169,40 +198,13 @@ fun HomeScreen(
     }
 }
 
-private val CalendarGreen = Color(0xFF48A66C)
-private val CalendarYellow = Color(0xFFF2CE55)
-private val CalendarRed = Color(0xFFD85A61)
-private val CalendarGray = Color(0xFF55585F)
 private val CalendarMuted = Color(0xFF777E79)
 private val CalendarToday = Color(0xFF2B8A57)
 
-internal data class CalendarEntry(val planOrdinal: Int, val session: PlanSession, val status: StudyCheckInStatus?)
-
-internal fun calendarEntries(plans: List<SessionPlan>): List<CalendarEntry> = plans.flatMap { plan ->
-    PlanGrouping.sessions(plan.current.schedules).map { session ->
-        CalendarEntry(plan.ordinal, session, plan.checkInFor(session.scheduleId)?.status)
-    }
-}.sortedWith(compareBy<CalendarEntry> { it.session.start }.thenBy { it.planOrdinal })
-
-internal fun calendarDays(month: YearMonth): List<LocalDate> {
-    val first = month.atDay(1)
-    val leading = first.dayOfWeek.value % 7
-    val count = ((leading + month.lengthOfMonth() + 6) / 7) * 7
-    return (0 until count).map { first.plusDays((it - leading).toLong()) }
-}
-
-private fun entryColor(entry: CalendarEntry): Color = when {
-    entry.session.isExternal -> CalendarMuted
-    entry.status == StudyCheckInStatus.Done -> CalendarGreen
-    entry.status == StudyCheckInStatus.Partly -> CalendarYellow
-    entry.status == StudyCheckInStatus.Missed -> CalendarRed
-    else -> CalendarGray
-}
-
 @Composable
-private fun CalendarNavButton(symbol: String, label: String, onClick: () -> Unit) {
-    Surface(onClick = onClick, shape = MaterialTheme.shapes.small, color = Color.White, modifier = Modifier.size(36.dp, 44.dp).semantics { contentDescription = label }) {
-        Box(contentAlignment = Alignment.Center) { Text(symbol, fontSize = 22.sp, color = Color(0xFF34373A)) }
+internal fun CalendarNavButton(symbol: String, label: String, fontSize: Int = 22, onClick: () -> Unit) {
+    Surface(onClick = onClick, shape = MaterialTheme.shapes.small, color = Color.White, modifier = Modifier.size(48.dp).semantics { contentDescription = label }) {
+        Box(contentAlignment = Alignment.Center) { Text(symbol, fontSize = fontSize.sp, color = Color(0xFF34373A)) }
     }
 }
 
@@ -211,14 +213,14 @@ private fun CalendarMonth(
     month: YearMonth,
     selected: LocalDate,
     today: LocalDate,
-    entries: Map<LocalDate, List<CalendarEntry>>,
-    plans: List<SessionPlan>,
+    entries: List<CalendarEntry>,
+    examDates: Set<LocalDate>,
     modifier: Modifier = Modifier,
     onSelect: (LocalDate) -> Unit,
+    onEntry: (CalendarEntry) -> Unit,
 ) {
-    val examDates = remember(plans) { plans.mapNotNull { plan ->
-        WireDateTime.parseOrNull(plan.original.examDate)?.toLocalDate()?.let { it to plan.ordinal }
-    }.groupBy({ it.first }, { it.second }) }
+    val dates = remember(month) { calendarDays(month) }
+    val byDate = remember(dates, entries) { dates.associateWith { date -> entries.filter { it.covers(date) } } }
     Column(modifier) {
         Row(Modifier.fillMaxWidth().height(35.dp).padding(horizontal = 10.dp)) {
             listOf("일", "월", "화", "수", "목", "금", "토").forEach { day ->
@@ -227,38 +229,32 @@ private fun CalendarMonth(
                 }
             }
         }
-        calendarDays(month).chunked(7).forEach { week ->
+        dates.chunked(7).forEach { week ->
             Row(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 10.dp)) {
                 week.forEach { date ->
-                    val dayEntries = entries[date].orEmpty()
+                    val dayEntries = byDate[date].orEmpty()
                     val inMonth = YearMonth.from(date) == month
                     Column(
-                        Modifier.weight(1f).fillMaxHeight().clickable { onSelect(date) }
-                            .padding(horizontal = 2.dp)
-                            .semantics { contentDescription = "${date.year}년 ${date.monthValue}월 ${date.dayOfMonth}일, 일정 ${dayEntries.size}개" },
+                        Modifier.weight(1f).fillMaxHeight().padding(horizontal = 2.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Box(
                             Modifier.padding(top = 3.dp, bottom = 6.dp).size(32.dp, 34.dp)
                                 .background(if (date == today) CalendarToday else Color.Transparent, CircleShape)
-                                .then(if (date == selected && date != today) Modifier.background(Color(0xFFF1F2F4), CircleShape) else Modifier),
+                                .then(if (date == selected && date != today) Modifier.background(Color(0xFFF1F2F4), CircleShape) else Modifier)
+                                .clickable { onSelect(date) }
+                                .semantics { contentDescription = "${date.year}년 ${date.monthValue}월 ${date.dayOfMonth}일, 일정 ${dayEntries.size}개" },
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(date.dayOfMonth.toString(), fontSize = 17.sp,
                                 color = when { date == today -> Color.White; !inMonth -> Color(0xFFC6C7C9); else -> Color(0xFF202124) })
                         }
-                        if (examDates[date].orEmpty().isNotEmpty()) {
-                            Text("시험일", Modifier.fillMaxWidth().background(Color(0xFFFFE7E9), RoundedCornerShape(4.dp)).padding(vertical = 1.dp),
-                                fontSize = 9.sp, color = Color(0xFFB52E3C), maxLines = 1)
+                        if (date in examDates) {
+                            ExamDateTag(Modifier.clickable { onSelect(date) })
                         }
                         dayEntries.take(3).forEach { entry ->
-                            Text(
-                                entry.session.topic.ifBlank { if (entry.session.isExternal) "기존 일정" else "학습 일정" },
-                                Modifier.fillMaxWidth().padding(bottom = 3.dp)
-                                    .background(entryColor(entry), RoundedCornerShape(3.dp)).padding(horizontal = 3.dp),
-                                color = if (entry.status == StudyCheckInStatus.Partly || entry.session.isExternal) Color(0xFF26262A) else Color.White,
-                                fontSize = 9.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            )
+                            CalendarEntryChip(entry, date, today, Modifier.fillMaxWidth().padding(bottom = 3.dp),
+                                onClick = { onEntry(entry) })
                         }
                         if (dayEntries.size > 3) Text("+${dayEntries.size - 3}개 더", fontSize = 8.sp, color = CalendarMuted, maxLines = 1)
                     }
@@ -269,25 +265,82 @@ private fun CalendarMonth(
 }
 
 @Composable
-private fun CalendarAgenda(date: LocalDate, entries: List<CalendarEntry>, planCount: Int, storage: PlanStorage, onOpenPlan: (Int) -> Unit) {
-    Column(Modifier.fillMaxWidth().height(153.dp)) {
+private fun CalendarAgenda(
+    calendar: CalendarHomeState,
+    entries: List<CalendarEntry>,
+    planCount: Int,
+    storage: PlanStorage,
+    onEntry: (CalendarEntry) -> Unit,
+) {
+    val date = calendar.selectedDate
+    val collapsed = 153.dp
+    val expanded = (LocalConfiguration.current.screenHeightDp.dp / 2).coerceAtLeast(collapsed)
+    val motion = calendarAnimationsEnabled(LocalContext.current.contentResolver)
+    val animatedHeight by animateDpAsState(if (calendar.agendaExpanded) expanded else collapsed,
+        if (motion) tween(320) else snap(), label = "day sheet height")
+    var dragHeight by remember { mutableStateOf<Dp?>(null) }
+    Column(Modifier.fillMaxWidth().height(dragHeight ?: animatedHeight).testTag("calendar-day-sheet")
+        .pointerInput(date) {
+            var dx = 0f
+            detectHorizontalDragGestures(
+                onDragStart = { dx = 0f },
+                onDragEnd = {
+                    val days = calendarSwipePage(dx / density, 0f, false)
+                    if (days != 0L) calendar.show(CalendarView.Month, date.plusDays(days))
+                },
+                onHorizontalDrag = { change, amount ->
+                    change.consume()
+                    dx += amount
+                },
+            )
+        }) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFFEEEEEE)))
-        Row(Modifier.fillMaxSize().padding(start = 24.dp, end = 24.dp, top = 27.dp, bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            Column(Modifier.width(128.dp)) {
-                Text("${date.dayOfMonth}일 ${date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.KOREAN)}", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                Text("${date.year}년 ${date.monthValue}월", Modifier.padding(top = 10.dp), fontSize = 11.sp, color = CalendarMuted)
-            }
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(end = 42.dp)) {
-                if (entries.isEmpty()) {
-                    Text(if (planCount == 0 && storage == PlanStorage.Ready) "계획을 만들어 시작하세요" else "일정이 없습니다",
-                        Modifier.padding(top = 15.dp), fontSize = 13.sp, color = Color(0xFF999999))
-                } else entries.forEach { entry ->
-                    Row(Modifier.fillMaxWidth().clickable { onOpenPlan(entry.planOrdinal) }.padding(bottom = 11.dp), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                        Box(Modifier.width(3.dp).height(36.dp).background(entryColor(entry), RoundedCornerShape(2.dp)))
-                        Column {
-                            Text(entry.session.topic.ifBlank { if (entry.session.isExternal) "기존 일정" else "학습 일정" },
-                                fontSize = 11.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text("${entry.session.start.toLocalTime()} – ${entry.session.end.toLocalTime()}", fontSize = 10.sp, color = CalendarMuted)
+        val label = if (calendar.agendaExpanded) "선택 날짜 일정 접기" else "선택 날짜 일정 펼치기"
+        Box(Modifier.fillMaxWidth().height(48.dp)
+            .pointerInput(collapsed, expanded) {
+                detectVerticalDragGestures(
+                    onDragStart = { dragHeight = animatedHeight },
+                    onDragEnd = {
+                        calendar.expandAgenda((dragHeight ?: animatedHeight) > (collapsed + expanded) / 2)
+                        dragHeight = null
+                    },
+                    onDragCancel = { dragHeight = null },
+                    onVerticalDrag = { change, amount ->
+                        change.consume()
+                        dragHeight = ((dragHeight ?: animatedHeight) - amount.toDp()).coerceIn(collapsed, expanded)
+                    },
+                )
+            }.clickable { calendar.expandAgenda(!calendar.agendaExpanded) }
+            .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
+            Box(Modifier.size(36.dp, 4.dp).background(Color(0xFFDFDFDF), RoundedCornerShape(3.dp)))
+        }
+        Crossfade(targetState = date to calendar.agendaScroll, animationSpec = if (motion) tween(240) else snap(),
+            modifier = Modifier.weight(1f), label = "day sheet date") { (shown, scroll) ->
+            val dateEntries = remember(shown, entries) { entries.filter { it.covers(shown) } }
+            Row(Modifier.fillMaxSize().padding(start = 24.dp, end = 24.dp, bottom = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                Column(Modifier.width(128.dp)) {
+                    Text("${shown.dayOfMonth}일 ${shown.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.KOREAN)}",
+                        fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Text("${shown.year}년 ${shown.monthValue}월", Modifier.padding(top = 10.dp),
+                        fontSize = 11.sp, color = CalendarMuted)
+                }
+                Column(Modifier.weight(1f).verticalScroll(scroll).padding(end = 42.dp)) {
+                    if (dateEntries.isEmpty()) {
+                        Text(if (planCount == 0 && storage == PlanStorage.Ready) "아직 만든 계획이 없어요." else "일정이 없습니다",
+                            Modifier.padding(top = 15.dp), fontSize = 13.sp, color = Color(0xFF999999))
+                    } else dateEntries.forEach { entry ->
+                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { onEntry(entry) }
+                            .semantics { contentDescription = entry.accessibilityLabel() }.padding(bottom = 11.dp),
+                            horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                            Box(Modifier.width(3.dp).height(36.dp).background(entryColor(entry), RoundedCornerShape(2.dp)))
+                            Column {
+                                Text(if (entry.conflict) "! ${entry.title}" else entry.title,
+                                    fontSize = 11.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(if (entry.allDay) "종일" else "${entry.start.toLocalTime()} – ${entry.end.toLocalTime()}",
+                                    fontSize = 10.sp, color = CalendarMuted)
+                                if (!entry.phone) Text(entry.statusLabel(), fontSize = 10.sp, color = CalendarMuted)
+                            }
                         }
                     }
                 }

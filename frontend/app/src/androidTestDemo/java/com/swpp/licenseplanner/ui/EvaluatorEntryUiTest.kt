@@ -10,6 +10,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -19,8 +20,10 @@ import com.swpp.licenseplanner.diagnostics.EvaluatorCollector
 import com.swpp.licenseplanner.diagnostics.MemoryActiveDayLog
 import com.swpp.licenseplanner.diagnostics.TelemetryEvent
 import com.swpp.licenseplanner.ui.components.EvaluatorDialog
+import com.swpp.licenseplanner.ui.screens.CalendarHomeState
 import com.swpp.licenseplanner.ui.screens.HomeScreen
 import com.swpp.licenseplanner.ui.theme.LicensePlannerTheme
+import java.time.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -63,7 +66,10 @@ class EvaluatorEntryUiTest {
     private fun Host(evaluator: EvaluatorViewModel) {
         val panel = evaluator.panel.collectAsState().value
         var open by remember { mutableStateOf(false) }
+        val today = LocalDate.of(2026, 11, 29)
         HomeScreen(
+            calendar = remember { CalendarHomeState(today) },
+            currentDate = { today },
             plans = emptyList(),
             savedPlans = emptyList(),
             storage = PlanStorage.Ready,
@@ -92,7 +98,7 @@ class EvaluatorEntryUiTest {
     }
 
     private fun openEntry() {
-        compose.onNodeWithText(ENTRY).performScrollTo().performClick()
+        compose.onNodeWithText(ENTRY).assertIsDisplayed().performClick()
         compose.onNodeWithText("사용 진단").assertIsDisplayed()
     }
 
@@ -121,7 +127,7 @@ class EvaluatorEntryUiTest {
         openEntry()
         compose.onNodeWithText("꺼짐").assertIsDisplayed()
         compose.onNodeWithText(ENABLE).assertExists()
-        compose.onNodeWithText("닫기").performScrollTo().performClick()
+        compose.onNodeWithText("닫기").performClick()
         compose.onNodeWithText("사용 진단").assertDoesNotExist()
     }
 
@@ -144,7 +150,7 @@ class EvaluatorEntryUiTest {
         launch(collector = null)
         setUp()
 
-        compose.onNodeWithText("계획 생성").assertIsDisplayed()
+        compose.onNodeWithContentDescription("계획 또는 일정 생성").assertIsDisplayed()
         compose.onNodeWithText(ENTRY).assertDoesNotExist()
     }
 
