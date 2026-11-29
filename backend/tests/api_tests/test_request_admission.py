@@ -13,7 +13,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import api_service
-from api_admission import DEFAULT_ROUTE_LIMITS, REASSESSMENT_PREVIEW_BUCKET, AdmissionLimiter, RouteLimits
+from api_admission import (DEFAULT_ROUTE_LIMITS, DETERMINISTIC_EDIT_BUCKET, REASSESSMENT_PREVIEW_BUCKET,
+                           AdmissionLimiter, RouteLimits)
 from api_server import DEFAULT_API_CONFIG, make_handler, proxied_client_ip
 
 GENERATE = "/api/v1/study-plans"
@@ -285,14 +286,34 @@ class AdmissionHttpTests(unittest.TestCase):
     def test_every_adjustment_mode_shares_one_bucket(self):
         self.start_server()
         bodies = [{"mode": "automatic", "schedule_id": "study-1"}, {"mode": "automatic", "schedule_id": "external-1"},
-                  {"mode": "manual"}, {"mode": "remaining"}, {"mode": "reassessment", "commit": True},
-                  {"mode": "reassessment", "commit": 0}]
+                  {"mode": "Manual"}, {"mode": ["batch"]}, {"mode": "reassessment", "commit": True},
+                  {"mode": "reassessment", "commit": 0}, {"schedule_id": "study-1"}]
         for number in range(12):
             body = json.dumps(bodies[number % 4]).encode()
             self.assertEqual(self.send("POST", ADJUST, 7, body).status, 422)
         for body in bodies:
             self.assertEqual(self.send("POST", ADJUST, 7, json.dumps(body).encode()).status, 429)
         self.assertEqual(self.send("POST", GENERATE, 7).status, 422)
+
+    def test_deterministic_edits_share_their_own_larger_bucket(self):
+        self.assertEqual(DEFAULT_ROUTE_LIMITS[DETERMINISTIC_EDIT_BUCKET], RouteLimits(60, 240, 600))
+        self.start_server()
+        modes = [b'{"mode":"manual"}', b'{"mode":"batch"}', b'{"mode":"remaining"}', b'{"mode":"remaining_preview"}']
+        for number in range(60):
+            self.assertEqual(self.send("POST", ADJUST, 3, modes[number % 4]).status, 422)
+        for body in modes:
+            rejected = self.send("POST", ADJUST, 3, body)
+            self.assertEqual(rejected.status, 429)
+            self.assertEqual(json.loads(rejected.body), RATE_LIMITED_BODY)
+            self.assertEqual(rejected.headers["Retry-After"], "3600")
+        # Exhaustion leaves the adjustment, preview and generation buckets untouched.
+        self.assertEqual(self.send("POST", ADJUST, 3, b'{"mode":"automatic"}').status, 422)
+        self.assertEqual(self.send("POST", ADJUST, 3, b'{"mode":"reassessment","commit":false}').status, 422)
+        self.assertEqual(self.send("POST", GENERATE, 3).status, 422)
+        # A malformed body never counts as a deterministic edit.
+        self.assertEqual(self.send("POST", ADJUST, 4, b'{"mode":"batch"').status, 422)
+        self.clock.now += 3600
+        self.assertEqual(self.send("POST", ADJUST, 3, modes[1]).status, 422)
 
     def test_reassessment_previews_and_adjustments_have_independent_quotas(self):
         self.start_server()

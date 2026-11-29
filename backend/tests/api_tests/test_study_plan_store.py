@@ -390,3 +390,218 @@ class OwnerStoreTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SimulatedCrash(Exception):
+    """Stops a publication at one step, leaving files as a process crash would."""
+
+
+class ContextPublicationTests(unittest.TestCase):
+    """Rows and sidecar published together through a durable intent."""
+
+    def setUp(self):
+        from study_availability import parse_availability_context
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.store = StudyPlanStore(self.root)
+        self.context = parse_availability_context({"monday": [{"start": "18:00", "duration_minutes": 120}]})
+        self.csv = render_schedule_csv(parse_schedule_rows(ROWS))
+        self.identifier = self.store.create(self.csv, EXAM, preparation_start=datetime(2026, 10, 1),
+                                            availability=self.context, certification_id="computer_specialist_level_2")
+        self.path = self.root / self.identifier.rsplit("/", 1)[1]
+        self.metadata = self.path.with_name(self.path.stem + ".meta.json")
+        self.new_csv = self.csv.replace("19/00", "19/30")
+        self.new_metadata = study_plan_store.metadata_record(
+            datetime(2026, 10, 25, 0, 0), datetime(2026, 10, 1), self.context, "computer_specialist_level_2")
+
+    def state(self):
+        return self.path.read_bytes(), self.metadata.read_bytes()
+
+    def new_state(self):
+        return self.new_csv.encode(), self.new_metadata.encode()
+
+    def crash_on_replace(self, number):
+        """Let ``number - 1`` renames succeed, then stop; renames are intent, sidecar, CSV."""
+        real, calls = os.replace, []
+
+        def replace(source, target):
+            calls.append(target)
+            if len(calls) == number:
+                raise SimulatedCrash()
+            return real(source, target)
+        return patch.object(study_plan_store.os, "replace", replace)
+
+    def publish(self):
+        return self.store.update_with_context(self.store.snapshot(self.identifier), self.new_csv, self.new_metadata)
+
+    def test_revision_is_content_derived_and_stable_across_store_instances(self):
+        first = self.store.snapshot(self.identifier).revision
+        self.assertEqual(first, study_plan_store.plan_revision(*self.state()))
+        self.assertEqual(StudyPlanStore(self.root).snapshot(self.identifier).revision, first)
+        self.assertEqual(StudyPlanStore(self.root).list_plans(self.identifier)[0]["revision"], first)
+
+    def test_context_only_change_changes_the_revision_and_keeps_the_sidecar_shape(self):
+        snapshot = self.store.snapshot(self.identifier)
+        revision = self.store.update_with_context(snapshot, self.csv, self.new_metadata)
+        self.assertNotEqual(revision, snapshot.revision)
+        self.assertEqual(self.store.snapshot(self.identifier).revision, revision)
+        record = json.loads(self.metadata.read_text(encoding="utf-8"))
+        self.assertEqual(list(record), ["version", "exam_date", "preparation_start", "availability_snapshot",
+                                        "certification_id"])
+        self.assertEqual(record["exam_date"], "2026/10/25/00/00")
+        item = self.store.list_plans(self.identifier)[0]
+        self.assertEqual((item["exam_date"], item["preparation_start"]), ("2026/10/25/00/00", "2026/10/01/00/00"))
+
+    def test_successful_publication_leaves_no_intent_or_stage(self):
+        self.publish()
+        self.assertEqual(self.state(), self.new_state())
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()), sorted([self.path.name, self.metadata.name]))
+
+    def test_identical_rows_keep_the_revision(self):
+        snapshot = self.store.snapshot(self.identifier)
+        self.assertEqual(self.store.update(snapshot, self.csv), snapshot.revision)
+
+    def test_interruption_before_the_intent_keeps_the_old_pair(self):
+        before = self.state()
+        old_revision = self.store.snapshot(self.identifier).revision
+        with self.crash_on_replace(1), self.assertRaises(SimulatedCrash):
+            self.publish()
+        # A crash leaves stray stages; they are neither listed nor applied.
+        (self.root / f"{self.path.stem}.csv.leftover.stage").write_bytes(self.new_csv.encode())
+        fresh = StudyPlanStore(self.root)
+        self.assertEqual(self.state(), before)
+        self.assertEqual(fresh.snapshot(self.identifier).revision, old_revision)
+        self.assertEqual([item["schedule_csv_file"] for item in fresh.list_plans()], [self.identifier])
+
+    def test_interruption_after_the_intent_or_either_rename_rolls_forward(self):
+        for number, label in ((2, "after intent"), (3, "after sidecar rename")):
+            with self.subTest(label):
+                self.setUp()
+                with self.crash_on_replace(number), self.assertRaises(SimulatedCrash):
+                    self.publish()
+                self.assertTrue(self.path.with_name(self.path.stem + ".commit.json").exists())
+                fresh = StudyPlanStore(self.root)
+                self.assertEqual(fresh.snapshot(self.identifier).revision,
+                                 study_plan_store.plan_revision(*self.new_state()))
+                self.assertEqual(self.state(), self.new_state())
+                self.assertEqual(sorted(p.name for p in self.root.iterdir()),
+                                 sorted([self.path.name, self.metadata.name]))
+
+    def test_interruption_around_intent_cleanup_reads_the_complete_pair(self):
+        real_unlink = Path.unlink
+
+        def unlink(path, missing_ok=False):
+            if path.name.endswith(".commit.json"):
+                raise SimulatedCrash()
+            return real_unlink(path, missing_ok=missing_ok)
+        with patch.object(Path, "unlink", unlink), self.assertRaises(SimulatedCrash):
+            self.publish()
+        # Both targets already match the intent; recovery only removes it.
+        for read in (lambda s: s.snapshot(self.identifier), lambda s: s.list_plans(),
+                     lambda s: s.download(self.path.name)):
+            self.assertIsNotNone(read(StudyPlanStore(self.root)))
+        self.assertEqual(self.state(), self.new_state())
+        self.assertFalse(self.path.with_name(self.path.stem + ".commit.json").exists())
+        # After the intent is gone a later commit from the old revision conflicts.
+        with self.assertRaises(PlanConflictError):
+            self.store.update_with_context(
+                study_plan_store.PlanSnapshot(self.identifier, b"", (), revision="stale"), self.csv, self.new_metadata)
+
+    def test_lost_success_response_is_visible_on_readback(self):
+        revision = self.publish()
+        item = StudyPlanStore(self.root).list_plans(self.identifier)[0]
+        self.assertEqual((item["revision"], item["exam_date"]), (revision, "2026/10/25/00/00"))
+
+    def test_row_edit_and_context_edit_from_one_revision_cannot_both_publish(self):
+        for first in ("rows", "context"):
+            with self.subTest(first=first):
+                self.setUp()
+                snapshot = self.store.snapshot(self.identifier)
+                rows = lambda: self.store.update(snapshot, self.new_csv)
+                context = lambda: self.store.update_with_context(snapshot, self.csv, self.new_metadata)
+                winner, loser = (rows, context) if first == "rows" else (context, rows)
+                winner()
+                after = self.state()
+                with self.assertRaises(PlanConflictError):
+                    loser()
+                self.assertEqual(self.state(), after)
+
+    def test_concurrent_publications_admit_exactly_one(self):
+        import threading
+        snapshot = self.store.snapshot(self.identifier)
+        original_metadata = self.metadata.read_bytes()
+        barrier, outcomes = threading.Barrier(2), []
+
+        def run(action):
+            barrier.wait()
+            try:
+                action()
+                outcomes.append("saved")
+            except PlanConflictError:
+                outcomes.append("conflict")
+        threads = [threading.Thread(target=run, args=(lambda: self.store.update(snapshot, self.new_csv),)),
+                   threading.Thread(target=run, args=(lambda: self.store.update_with_context(
+                       snapshot, self.csv, self.new_metadata),))]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(sorted(outcomes), ["conflict", "saved"])
+        # Exactly one edit is visible, never a mix of both.
+        self.assertIn(self.state(), [(self.new_csv.encode(), original_metadata),
+                                     (self.csv.encode(), self.new_metadata.encode())])
+
+    def corrupt_intent(self):
+        with self.crash_on_replace(2), self.assertRaises(SimulatedCrash):
+            self.publish()
+        intent = self.path.with_name(self.path.stem + ".commit.json")
+        return intent
+
+    def test_corrupt_intent_fails_closed(self):
+        for damage in ("malformed", "missing stage"):
+            with self.subTest(damage):
+                self.setUp()
+                intent = self.corrupt_intent()
+                before = self.state()
+                if damage == "malformed":
+                    intent.write_text("{", encoding="utf-8")
+                else:
+                    for stage in self.root.glob("*.stage"):
+                        stage.unlink()
+                for operation in (lambda: self.store.snapshot(self.identifier),
+                                  lambda: self.store.list_plans(self.identifier),
+                                  lambda: self.store.download(self.path.name),
+                                  lambda: self.store.delete(self.identifier)):
+                    with self.assertRaises(PlanStorageError):
+                        operation()
+                self.assertEqual(self.state(), before)
+
+    def test_delete_resolves_a_recoverable_intent_and_removes_remnants(self):
+        self.corrupt_intent()
+        (self.root / f"{self.path.stem}.csv.leftover.stage").write_bytes(b"x")
+        self.store.delete(self.identifier)
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_pruning_skips_an_unrecoverable_plan_and_resolves_a_recoverable_one(self):
+        recoverable_path, recoverable_intent = self.path, self.corrupt_intent()
+        # A second, newer plan in the same store whose intent cannot be recovered.
+        self.identifier = self.store.create(self.csv, EXAM, preparation_start=datetime(2026, 10, 1),
+                                            availability=self.context)
+        self.path = self.root / self.identifier.rsplit("/", 1)[1]
+        self.metadata = self.path.with_name(self.path.stem + ".meta.json")
+        broken = self.corrupt_intent()
+        broken.write_text("{", encoding="utf-8")
+        os.utime(recoverable_path, ns=(1, 1))
+        os.utime(self.path, ns=(2, 2))
+        with patch.object(study_plan_store, "MAX_STUDY_PLAN_CSV_FILES", 1):
+            self.store.create(self.csv)
+        names = {p.name for p in self.root.iterdir()}
+        self.assertFalse({recoverable_path.name, recoverable_intent.name} & names)
+        self.assertFalse(any(name.startswith(recoverable_path.stem) for name in names))
+        self.assertTrue({self.path.name, self.metadata.name, broken.name} <= names)
+
+    def test_unreadable_sidecar_omits_revision_and_dates(self):
+        self.metadata.write_text("{", encoding="utf-8")
+        item = self.store.list_plans(self.identifier)[0]
+        self.assertFalse({"revision", "exam_date", "preparation_start", "availability_snapshot"} & item.keys())

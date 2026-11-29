@@ -23,11 +23,15 @@ class RouteLimits:
 
 WINDOW_SECONDS = 3600
 REASSESSMENT_PREVIEW_BUCKET = "reassessment_preview"
+# Deterministic saved-plan edits make no provider call, so they get a larger separate quota.
+DETERMINISTIC_EDIT_BUCKET = "deterministic_edit"
+DETERMINISTIC_EDIT_MODES = frozenset({"manual", "batch", "remaining", "remaining_preview"})
 _ADJUSTMENT_LIMITS = RouteLimits(per_owner=12, per_ip=40, service=60)
 DEFAULT_ROUTE_LIMITS = {
     "/api/v1/study-plans": RouteLimits(per_owner=10, per_ip=60, service=120),
     "/api/v1/schedules/adjust": _ADJUSTMENT_LIMITS,
     REASSESSMENT_PREVIEW_BUCKET: _ADJUSTMENT_LIMITS,
+    DETERMINISTIC_EDIT_BUCKET: RouteLimits(per_owner=60, per_ip=240, service=600),
 }
 
 

@@ -174,3 +174,107 @@ def validate_remaining_destinations(schedule: tuple[ScheduleEntry, ...], instruc
                                   "The chosen time is outside the study windows. Confirm this one-time exception.")
         candidate.append(ScheduleEntry(instruction.replacement_schedule_id, start, end, source.topic))
     return tuple(candidate)
+
+
+SPLIT_PIECE_MINUTES = 30  # Shortest piece a split source may produce or leave over.
+SPLIT_SOURCE_MINUTES = 2 * SPLIT_PIECE_MINUTES  # Shorter sources are always placed whole.
+
+
+@dataclass(frozen=True)
+class RemainingPlacement:
+    """One proposed placement of part or all of a source's remaining minutes."""
+    entry: ScheduleEntry
+    source_schedule_id: str
+
+
+def _free_segments(lower_bound: datetime, busy: list[ScheduleEntry], availability: AvailabilityContext,
+                   exam_date: datetime):
+    """Yield free (start, end) intervals inside the effective windows, in time order, before the exam."""
+    day = lower_bound.date() - timedelta(days=1)  # An overnight window from the previous day may still be open.
+    while datetime.combine(day, time()) < exam_date:
+        for window_start, window_end in availability.windows_for(day):
+            start, end = max(lower_bound, window_start), min(window_end, exam_date)
+            for entry in sorted(busy, key=lambda item: item.start_datetime):
+                if start >= end:
+                    break
+                if intervals_overlap(start, end, entry.start_datetime, entry.end_datetime):
+                    if entry.start_datetime > start:
+                        yield start, entry.start_datetime
+                    start = max(start, entry.end_datetime)
+            if start < end:
+                yield start, end
+        day += timedelta(days=1)
+
+
+def _split_placement(minutes: int, lower_bound: datetime, busy: list[ScheduleEntry],
+                     availability: AvailabilityContext, exam_date: datetime) -> list[tuple[datetime, datetime]] | None:
+    """Earliest pieces of at least 30 minutes that never leave a positive remainder under 30 minutes."""
+    pieces: list[tuple[datetime, datetime]] = []
+    remaining = minutes
+    for start, end in _free_segments(lower_bound, busy, availability, exam_date):
+        length = int((end - start).total_seconds() // 60)
+        piece = min(length, remaining)
+        if 0 < remaining - piece < SPLIT_PIECE_MINUTES:
+            piece = remaining - SPLIT_PIECE_MINUTES
+        if piece < SPLIT_PIECE_MINUTES:
+            continue
+        pieces.append((start, start + timedelta(minutes=piece)))
+        remaining -= piece
+        if remaining == 0:
+            return pieces
+    return None
+
+
+def preview_remaining_placements(schedule: tuple[ScheduleEntry, ...],
+                                 sources: tuple[tuple[ScheduleEntry, int], ...], *,
+                                 availability: AvailabilityContext, preparation_start: datetime,
+                                 exam_date: datetime, replan_from: datetime, now: datetime,
+                                 first_new_study_id: int,
+                                 busy_intervals: tuple[tuple[datetime, datetime], ...] = ()
+                                 ) -> tuple[tuple[ScheduleEntry, ...], tuple[RemainingPlacement, ...]]:
+    """Propose placements for each source's remaining minutes without saving anything.
+
+    Sources go in original order.  Each is placed whole at the earliest fit
+    that keeps the minimum study session rule; a source of at least 60
+    minutes that has no whole fit is split into the earliest pieces of at
+    least 30 minutes.  Every placement takes a fresh consecutive study ID.
+    ``sources`` are already validated study rows of ``schedule`` with their
+    remaining minutes.  Returns the full proposed schedule and the placements.
+    """
+    pairs = sorted(sources, key=lambda pair: (pair[0].start_datetime, pair[0].end_datetime,
+                                              _suffix(pair[0].schedule_id)))
+    selected = {source.schedule_id for source, _ in pairs}
+    candidate = [entry for entry in schedule if entry.schedule_id not in selected]
+    busy_rows = [ScheduleEntry(f"external-busy-{index}", start, end)
+                 for index, (start, end) in enumerate(busy_intervals, start=1)]
+    lower_bound = max(preparation_start, replan_from, now + NEXT_MINUTE)
+    next_id = first_new_study_id
+    placements: list[RemainingPlacement] = []
+    for index, (source, minutes) in enumerate(pairs):
+        duration = timedelta(minutes=minutes)
+        row_id = f"{STUDY_ID_PREFIX}{next_id}"
+        future_from = lower_bound if index == len(pairs) - 1 else None
+        busy = [*candidate, *busy_rows]
+
+        def keeps_sessions(start: datetime) -> bool:
+            row = ScheduleEntry(row_id, start, start + duration, source.topic)
+            return keeps_study_sessions((*candidate, row), {row_id}, schedule, future_from)
+
+        start = _earliest_fit(lower_bound, duration, busy, availability, exam_date, accept=keeps_sessions)
+        if start is not None:
+            intervals = [(start, start + duration)]
+        elif minutes >= SPLIT_SOURCE_MINUTES:
+            intervals = _split_placement(minutes, lower_bound, busy, availability, exam_date)
+        else:
+            intervals = None
+        if intervals is None:
+            raise ValueError(
+                f"NOT_ENOUGH_TIME: {minutes} remaining minutes of {source.schedule_id!r} do not fit in free "
+                "study windows before the exam date. Nothing was changed.")
+        for piece_start, piece_end in intervals:
+            row = ScheduleEntry(f"{STUDY_ID_PREFIX}{next_id}", piece_start, piece_end, source.topic)
+            next_id += 1
+            candidate.append(row)
+            placements.append(RemainingPlacement(row, source.schedule_id))
+    placements.sort(key=lambda item: (item.entry.start_datetime, _suffix(item.entry.schedule_id)))
+    return tuple(candidate), tuple(placements)

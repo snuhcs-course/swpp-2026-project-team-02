@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, time, timedelta
+from typing import Literal
 
 from study_availability import AvailabilityContext, as_context
 
@@ -14,11 +16,82 @@ NOT_ENOUGH_TIME_MESSAGE = "NOT_ENOUGH_TIME: no available study slot remains befo
 
 
 class ManualMoveError(ValueError):
-    """A rejected manual move with a public error code."""
+    """A rejected manual move with a public error code and, for a batch item, the row it names."""
 
-    def __init__(self, code: str, message: str):
+    def __init__(self, code: str, message: str, schedule_id: str | None = None):
         super().__init__(message)
         self.code = code
+        self.schedule_id = schedule_id
+
+
+STARTED_ROW_DATE_CHANGE_MESSAGE = "A session that has started can only be re-timed on its own day."
+
+
+@dataclass(frozen=True)
+class CandidateChange:
+    """One moved, added or placed row of a batch and the consents it carries.
+
+    ``source`` is the stored row a move starts from; additions and placements
+    have none.  ``confirm_study_overlap_ids`` is only meaningful on a move.
+    """
+    kind: Literal["move", "addition", "placement"]
+    entry: ScheduleEntry
+    source: ScheduleEntry | None = None
+    confirm_outside_availability: bool = False
+    confirm_external_overlap: bool = False
+    confirm_study_overlap_ids: frozenset[str] | None = None
+
+
+def validate_final_candidate(candidate: tuple[ScheduleEntry, ...], changes: tuple[CandidateChange, ...], *,
+                             busy: tuple[tuple[datetime, datetime], ...],
+                             availability: AvailabilityContext | None, preparation_start: datetime,
+                             exam_date: datetime, now: datetime, replan_from: datetime | None = None) -> None:
+    """Check every changed row against the complete final row set; untouched rows are not checked.
+
+    A move may start before ``now`` only on its stored row's own date, and a
+    started row may not change date.  Additions start at or after ``now``;
+    placements start after the current minute and not before ``replan_from``.
+    Each consent waives only its own check for its own row.  The first failing
+    row raises ``ManualMoveError`` naming it.
+    """
+    for change in changes:
+        row = change.entry
+        start, end, row_id = row.start_datetime, row.end_datetime, row.schedule_id
+
+        def reject(code: str, message: str) -> None:
+            raise ManualMoveError(code, message, row_id)
+
+        if change.kind == "move":
+            same_date = start.date() == change.source.start_datetime.date()
+            if change.source.start_datetime < now and not same_date:
+                reject("INVALID_INPUT", STARTED_ROW_DATE_CHANGE_MESSAGE)
+            if start < now and not same_date:
+                reject("MANUAL_MOVE_IN_PAST", "The chosen start time has already passed.")
+        elif start < (now + timedelta(minutes=1) if change.kind == "placement" else now):
+            reject("MANUAL_MOVE_IN_PAST", "The chosen start time has already passed.")
+        if start < preparation_start:
+            reject("BEFORE_PREPARATION_START", "The chosen start time is before the preparation period.")
+        if change.kind == "placement" and replan_from is not None and start < replan_from:
+            reject("INVALID_INPUT", "remaining placements must not start before replan_from")
+        if end > exam_date:
+            reject("EXAM_BOUND_EXCEEDED", "The moved session would end after the exam date.")
+        overlapping = [entry for entry in candidate if entry.schedule_id != row_id
+                       and intervals_overlap(start, end, entry.start_datetime, entry.end_datetime)]
+        study = {entry.schedule_id for entry in overlapping if entry.schedule_type == "study"}
+        if change.confirm_study_overlap_ids is not None:
+            if change.kind != "move" or start.time() != change.source.start_datetime.time():
+                reject("INVALID_INPUT", "confirm_study_overlap_ids is only valid on a move that changes only the date")
+            if study != change.confirm_study_overlap_ids:
+                reject("STUDY_SESSION_OVERLAP", "The chosen time overlaps another study session.")
+        elif study:
+            reject("STUDY_SESSION_OVERLAP", "The chosen time overlaps another study session.")
+        external = (any(entry.schedule_type == "external" for entry in overlapping)
+                    or any(intervals_overlap(start, end, busy_start, busy_end) for busy_start, busy_end in busy))
+        if external and not change.confirm_external_overlap:
+            reject("EXTERNAL_EVENT_OVERLAP", "The chosen time overlaps an external calendar event.")
+        if not change.confirm_outside_availability and not fits_one_window(start, end, availability):
+            reject("OUTSIDE_STUDY_WINDOWS",
+                   "The chosen time is outside the study windows. Confirm this one-time exception.")
 
 
 def classify_schedule_id(schedule_id: str) -> str | None:
