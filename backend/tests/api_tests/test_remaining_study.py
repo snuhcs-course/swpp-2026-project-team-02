@@ -9,8 +9,8 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
-from urllib.request import Request, urlopen
 from urllib.parse import quote
+from urllib.request import Request, urlopen
 
 import api_service
 from api_server import DEFAULT_API_CONFIG, make_handler
@@ -19,6 +19,7 @@ from study_availability import parse_availability_context
 from study_plan_store import StudyPlanStore
 from test_support.admission import roomy_admission
 from test_support.device_tokens import bearer, owner_store
+from tests.api_tests import test_plan_updates as batch_tests
 
 PREPARATION = datetime(2026, 11, 16, 0, 0)
 EXAM = datetime(2026, 12, 7, 0, 0)
@@ -386,16 +387,10 @@ class RemainingStudyApiTests(unittest.TestCase):
         self.assertEqual(self.files(), self.before)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
-from test_plan_updates import BATCH_EXAMPLE, BatchEditTests, _every_day  # noqa: E402
-
 PREVIEW_EXAMPLE = {
     "sources": [{"schedule_id": "study-7", "remaining_minutes": 120}],
     "replan_from": "2026/11/20/12/00", "first_new_study_id": "study-10", "exam_date": "2026/12/04/00/00",
-    "weekly_availability": _every_day(90), "availability_overrides": {},
+    "weekly_availability": batch_tests._every_day(90), "availability_overrides": {},
     "busy_intervals": [{"start_date": "2026/11/25/19/00", "end_date": "2026/11/25/20/00"}],
 }
 PREVIEW_PLACEMENTS = [
@@ -409,16 +404,16 @@ PREVIEW_PLACEMENTS = [
 class RemainingPreviewTests(unittest.TestCase):
     """Read-only remaining-work proposals and their batch commit."""
 
-    setUp = BatchEditTests.setUp
+    setUp = batch_tests.BatchEditTests.setUp
     call, create, files, readback, batch, assert_rejected, commit = (
-        BatchEditTests.call, BatchEditTests.create, BatchEditTests.files, BatchEditTests.readback,
-        BatchEditTests.batch, BatchEditTests.assert_rejected, BatchEditTests.commit)
+        batch_tests.BatchEditTests.call, batch_tests.BatchEditTests.create, batch_tests.BatchEditTests.files, batch_tests.BatchEditTests.readback,
+        batch_tests.BatchEditTests.batch, batch_tests.BatchEditTests.assert_rejected, batch_tests.BatchEditTests.commit)
 
     def preview(self, identifier=None, **fields):
         return {**self.batch(identifier, **fields), "mode": "remaining_preview"}
 
     def edited_plan(self):
-        self.commit(self.batch(**copy.deepcopy(BATCH_EXAMPLE)))
+        self.commit(self.batch(**copy.deepcopy(batch_tests.BATCH_EXAMPLE)))
         self.before = self.files()
 
     def test_documented_preview_and_commit(self):
@@ -437,7 +432,7 @@ class RemainingPreviewTests(unittest.TestCase):
         placements = [{key: item[key] for key in ("schedule_id", "source_schedule_id", "start_date", "end_date")}
                       for item in PREVIEW_PLACEMENTS]
         placements[1].update(start_date="2026/11/23/19/00", end_date="2026/11/23/19/30")
-        commit = {"exam_date": "2026/12/04/00/00", "weekly_availability": _every_day(90),
+        commit = {"exam_date": "2026/12/04/00/00", "weekly_availability": batch_tests._every_day(90),
                   "availability_overrides": {}, "keep_after_exam_ids": ["study-5"],
                   "remaining": {"replan_from": "2026/11/20/12/00", "sources": PREVIEW_EXAMPLE["sources"],
                                 "placements": placements},
@@ -454,6 +449,22 @@ class RemainingPreviewTests(unittest.TestCase):
         self.assert_rejected({**self.preview(**copy.deepcopy(PREVIEW_EXAMPLE)), "base_revision": base},
                              409, "PLAN_CONFLICT")
 
+        # A later remaining edit uses the stored exam bound and preserves the kept row.
+        sources = [{"schedule_id": "study-2", "remaining_minutes": 60}]
+        replan_from = "2026/11/20/12/00"
+        status, later_preview = self.call("/schedules/adjust", self.preview(
+            sources=sources, replan_from=replan_from, first_new_study_id="study-12"))
+        self.assertEqual(status, 200, later_preview)
+        kept = rows["study-5"]
+        self.assertIn(kept, later_preview["schedules"])
+        placements = [{key: item[key] for key in ("schedule_id", "source_schedule_id", "start_date", "end_date")}
+                      for item in later_preview["placements"]]
+        later_commit = self.commit(self.batch(remaining={
+            "replan_from": replan_from, "sources": sources, "placements": placements,
+        }))
+        self.assertIn(kept, later_commit["schedules"])
+        self.assertEqual(later_commit["revision"], self.readback()["revision"])
+
     def sources(self, *pairs, identifier=None, **fields):
         return self.preview(identifier, sources=[{"schedule_id": s, "remaining_minutes": m} for s, m in pairs],
                             replan_from="2026/11/20/12/00", first_new_study_id="study-10", **fields)
@@ -467,12 +478,12 @@ class RemainingPreviewTests(unittest.TestCase):
     def test_whole_fit_short_sources_and_remainders(self):
         # A source that fits whole is not split.
         self.assertEqual(self.placed(self.sources(("study-7", 120))), [("2026/11/20/19/00", "2026/11/20/21/00")])
-        narrow = {"weekly_availability": _every_day(90), "availability_overrides": {}}
+        narrow = {"weekly_availability": batch_tests._every_day(90), "availability_overrides": {}}
         # 100 minutes in 90-minute windows: 70 + 30 so that no piece under 30 minutes is left.
         self.assertEqual(self.placed(self.sources(("study-7", 100), **narrow)),
                          [("2026/11/20/19/00", "2026/11/20/20/10"), ("2026/11/21/20/00", "2026/11/21/20/30")])
         # A source under 60 minutes is never split.
-        tiny = {"weekly_availability": _every_day(40), "availability_overrides": {}}
+        tiny = {"weekly_availability": batch_tests._every_day(40), "availability_overrides": {}}
         result = self.assert_rejected(self.sources(("study-6", 30), ("study-5", 50), **tiny),
                                       422, "INVALID_INPUT")
         self.assertIn("NOT_ENOUGH_TIME", result["error"]["message"])
@@ -481,7 +492,7 @@ class RemainingPreviewTests(unittest.TestCase):
 
     def test_not_enough_time_and_proposed_exam_bounds(self):
         result = self.assert_rejected(self.sources(("study-7", 120), exam_date="2026/11/21/00/00",
-                                                   weekly_availability=_every_day(30), availability_overrides={}),
+                                                   weekly_availability=batch_tests._every_day(30), availability_overrides={}),
                                       422, "INVALID_INPUT")
         self.assertIn("NOT_ENOUGH_TIME", result["error"]["message"])
         result = self.assert_rejected(self.sources(("study-7", 120), exam_date="2026/11/20/23/00"),
@@ -543,3 +554,7 @@ class RemainingPreviewTests(unittest.TestCase):
         result = self.commit(self.commit_remaining(sources, placements))
         ids = [row["schedule_id"] for row in result["schedules"]]
         self.assertEqual((ids.count("study-3"), "study-2" in ids, ids.count("study-12")), (1, False, 1))
+
+
+if __name__ == "__main__":
+    unittest.main()

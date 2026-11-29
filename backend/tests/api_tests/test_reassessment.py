@@ -209,6 +209,46 @@ class ReassessmentApiTests(unittest.TestCase):
             with self.subTest(field=field):
                 self.assert_invalid(self.payload(**{field: value}))
 
+    def test_reassessment_preserves_a_row_kept_beyond_an_earlier_exam(self):
+        exam_date = "2026/12/04/00/00"
+        status, batch = self.call("/schedules/adjust", {
+            "mode": "batch", "schedule_csv_file": self.plan,
+            "base_revision": self.store.snapshot(self.plan).revision,
+            "exam_date": exam_date, "keep_after_exam_ids": ["study-5"],
+        })
+        self.assertEqual(status, 200, batch)
+        payload = self.payload(exam_date=exam_date, keep_schedule_ids=["study-3", "study-5"])
+        before_preview = self.files()
+        status, preview = self.call("/schedules/adjust", payload)
+        self.assertEqual(status, 200, preview)
+        self.assertIn(ROWS[-1], preview["schedules"])
+        self.assertFalse(any(row["schedule_id"] == "study-4" for row in preview["schedules"]))
+        self.assertEqual(self.files(), before_preview)
+
+        status, committed = self.call("/schedules/adjust", payload | {
+            "commit": True, "previewed_schedules": preview["schedules"],
+        })
+        self.assertEqual(status, 200, committed)
+        self.assertEqual(committed["schedules"], preview["schedules"])
+        self.assertEqual(committed["revision"], self.store.snapshot(self.plan).revision)
+        self.assertEqual(self.store.snapshot(self.plan).exam_date, datetime(2026, 12, 4))
+
+    def test_old_reassessment_context_is_rejected_after_a_batch_edit(self):
+        status, batch = self.call("/schedules/adjust", {
+            "mode": "batch", "schedule_csv_file": self.plan,
+            "base_revision": self.store.snapshot(self.plan).revision,
+            "exam_date": "2026/12/11/00/00",
+        })
+        self.assertEqual(status, 200, batch)
+        self.assertEqual(batch["schedules"], ROWS)
+        before = self.files()
+
+        status, result = self.call("/schedules/adjust", self.payload())
+        self.assertEqual((status, result["error"]["code"]), (422, "INVALID_INPUT"))
+        self.assertEqual(result["error"]["message"],
+                         "preparation_start, exam_date and study times must match the selected plan's stored context")
+        self.assertEqual(self.files(), before)
+
     def test_valid_quiz_for_a_different_certification_cannot_revise_plan(self):
         different_plan = self.store.create(self.csv, datetime(2026, 12, 10),
                                            preparation_start=datetime(2026, 12, 1), availability=self.context,

@@ -20,6 +20,7 @@ import api_service
 from api_server import DEFAULT_API_CONFIG, make_handler
 from assessment_service import _onboarding_selection
 from license_planner.agent import PlanningAgent
+from study_plan_store import StudyPlanStore
 from test_support.device_tokens import bearer, owner_store
 from test_support.question_banks import custom_question_variant
 
@@ -203,6 +204,28 @@ class PlanGenerationHttpTests(unittest.TestCase):
                 external = {f"external-{row['schedule_id']}" for row in recorded["request"]["busy_schedules"]}
                 self.assertEqual({row["schedule_id"] for row in body["schedules"]
                                   if row["schedule_id"].startswith("external-")}, external)
+
+    def test_generated_revision_describes_its_rows_even_if_the_plan_is_already_edited(self):
+        recorded = RECORDED["topic_errors_then_build_on_last_request"]
+        self.script(recorded)
+        original_create = StudyPlanStore.create
+        revisions = {}
+
+        def create_then_edit(store, content, *args, **kwargs):
+            identifier = original_create(store, content, *args, **kwargs)
+            snapshot = store.snapshot(identifier)
+            revisions["generated"] = snapshot.revision
+            edited = content.rstrip("\n") + " 수정\n"
+            revisions["edited"] = store.update(snapshot, edited)
+            return identifier
+
+        with patch.object(StudyPlanStore, "create", create_then_edit):
+            status, result = self.post(recorded["request"])
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result["revision"], revisions["generated"])
+        self.assertNotEqual(revisions["generated"], revisions["edited"])
+        self.assertEqual(owner_store(self.plan_root).snapshot(result["schedule_csv_file"]).revision,
+                         revisions["edited"])
 
     def test_shared_profile_context_is_captured_and_survives_later_profile_edits(self):
         from license_planner.user_availability import load_personal_availability, save_personal_availability
