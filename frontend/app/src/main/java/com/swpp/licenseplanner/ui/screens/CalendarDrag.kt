@@ -44,7 +44,8 @@ internal class CalendarMoveState {
     /** -1 or 1 while the pointer is in the previous or next side zone. */
     var edge by mutableIntStateOf(0)
         private set
-    var sheetExpanded by mutableStateOf(true)
+    /** Follows the agenda's collapsed or expanded state when a drag starts; see HomeScreen. */
+    var sheetExpanded by mutableStateOf(false)
     /** The confirmed move whose outcome the sheet follows; null before confirmation. */
     var submission by mutableStateOf<CalendarMoveSubmission?>(null)
         private set

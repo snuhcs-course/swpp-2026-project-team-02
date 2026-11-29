@@ -15,7 +15,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -58,63 +61,73 @@ internal fun CalendarPlanDrawer(
     var displayDate by remember { mutableStateOf(currentDate()) }
     fun close(next: () -> Unit = {}) { scope.launch { drawer.close(); next() } }
     BackHandler(drawer.isOpen) { close() }
-    ModalNavigationDrawer(drawerState = drawer, gesturesEnabled = drawer.isOpen, drawerContent = {
+    ModalNavigationDrawer(drawerState = drawer, gesturesEnabled = drawer.isOpen, scrimColor = Color(0x6617221C), drawerContent = {
+        val width = (LocalConfiguration.current.screenWidthDp * 0.86f).coerceAtMost(350f).dp
         ModalDrawerSheet(
-            modifier = if (drawer.isOpen) Modifier else Modifier.clearAndSetSemantics {},
-            drawerContainerColor = Color.White,
+            modifier = (if (drawer.isOpen) Modifier else Modifier.clearAndSetSemantics {}).width(width),
+            drawerContainerColor = Color(0xFFFAFAFB),
+            drawerShape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp),
+            windowInsets = WindowInsets(0, 0, 0, 0),
         ) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("계획 목록", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                TextButton(onClick = { close() }) { Text("닫기") }
+            var listOpen by rememberSaveable { mutableStateOf(true) }
+            Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 23.dp, end = 12.dp, top = 30.dp, bottom = 19.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("계획 목록", Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.7).sp, color = Color(0xFF202124))
+                Box(Modifier.size(40.dp).clip(CircleShape).clickable { close() }
+                    .semantics { contentDescription = "계획 목록 닫기" }, contentAlignment = Alignment.Center) {
+                    Text("×", fontSize = 28.sp, fontWeight = FontWeight.Light, color = Color(0xFF202124))
+                }
             }
-            LazyColumn(contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 30.dp)) {
                 item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.padding(bottom = 19.dp)) {
+                        DrawerSectionLabel("달력 보기")
                         CalendarView.entries.forEach { option ->
-                            FilterChip(selected = view == option, onClick = { close { onView(option) } },
-                                label = { Text(option.label) })
+                            ViewChoice(option, selected = view == option) { close { onView(option) } }
                         }
                     }
+                    HorizontalDivider(color = Color(0xFFE6E7E9))
+                    Spacer(Modifier.height(22.dp))
                 }
-                item { DrawerConflictButton(conflictCount) { close(onConflicts) } }
+                item { DrawerConflictButton(conflictCount) { close(onConflicts) }; Spacer(Modifier.height(24.dp)) }
                 item {
-                    TextButton(enabled = storage == PlanStorage.Ready, onClick = { close(onCreate) }) { Text("학습 계획 생성") }
-                }
-                val note = planCountNote(storage, plans.size, savedPlanCount)
-                if (note != null && plans.isNotEmpty()) item { Text(note) }
-                if (phoneNote != null) item { Text(phoneNote, style = MaterialTheme.typography.bodySmall) }
-                items(plans, key = { it.ordinal }) { plan ->
-                    val visible = plan.ordinal !in hidden
-                    Surface(shape = RoundedCornerShape(18.dp), color = if (visible) Color.White else Color(0xFFF5F5F5),
-                        border = BorderStroke(1.dp, Color(0xFFE8E9EB))) {
-                        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Row(Modifier.weight(1f).clickable { close { onOpen(plan.ordinal) } }
-                                .padding(end = 8.dp).semantics { contentDescription = "계획 ${plan.ordinal} 열기" },
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                                CertificateIcon()
-                                Column {
-                                    val behind = remember(plan, displayDate) {
-                                        com.swpp.licenseplanner.domain.PlanStats.of(plan, displayDate).overall.behind
-                                    }
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(CERTIFICATION_NAME, style = MaterialTheme.typography.titleSmall)
-                                        if (behind) Box(Modifier.padding(start = 6.dp).size(7.dp).clip(CircleShape)
-                                            .background(Color(0xFFD7373F)).semantics { contentDescription = "예상보다 뒤처짐" })
-                                    }
-                                    Text("계획 ${plan.ordinal}", style = MaterialTheme.typography.bodySmall)
-                                    val date = WireDateTime.parseOrNull(plan.original.examDate)?.toLocalDate()
-                                    val countdown = date?.let { examCountdown(it, displayDate) }
-                                    Text("시험일 ${wireDate(plan.original.examDate)}" + countdown?.let { " · $it" }.orEmpty(),
-                                        style = MaterialTheme.typography.bodySmall)
-                                }
-                            }
-                            Switch(checked = visible, onCheckedChange = { onToggle(plan.ordinal, it) },
-                                modifier = Modifier.semantics { contentDescription = "계획 ${plan.ordinal} 달력에 표시" })
-                        }
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { listOpen = !listOpen }
+                        .padding(vertical = 8.dp).semantics { contentDescription = if (listOpen) "학습 계획 접기" else "학습 계획 펼치기" },
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text("학습 계획", Modifier.weight(1f), fontSize = 12.sp, color = Color(0xFF888888), fontWeight = FontWeight.Medium)
+                        Text(if (listOpen) "⌃" else "⌄", fontSize = 20.sp, color = Color(0xFF78867C))
                     }
                 }
-                item { TextButton(onClick = { close(onManage) }) { Text("저장된 계획") } }
+                if (listOpen) {
+                    item {
+                        Text("달력에서 보고 싶은 학습 계획을 선택하세요.", Modifier.padding(top = 4.dp), fontSize = 12.sp,
+                            lineHeight = 21.sp, color = Color(0xFF777777))
+                        Row(Modifier.padding(top = 14.dp, bottom = 6.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                            .background(if (storage == PlanStorage.Ready) Color(0xFFEDF6F0) else Color(0xFFF1F1F3))
+                            .border(1.dp, if (storage == PlanStorage.Ready) Color(0xFFC7DECE) else Color(0xFFE5E5E8), RoundedCornerShape(12.dp))
+                            .clickable(enabled = storage == PlanStorage.Ready) { close(onCreate) }.padding(vertical = 13.dp),
+                            horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                            val tint = if (storage == PlanStorage.Ready) Color(0xFF287347) else Color(0xFFAAAAAA)
+                            Text("＋", fontSize = 18.sp, color = tint)
+                            Text("학습 계획 생성하기", Modifier.padding(start = 5.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = tint)
+                        }
+                        val note = planCountNote(storage, plans.size, savedPlanCount)
+                        if (note != null && plans.isNotEmpty()) Text(note, Modifier.padding(top = 8.dp), fontSize = 11.sp, color = Color(0xFF888888))
+                        if (phoneNote != null) Text(phoneNote, Modifier.padding(top = 8.dp), fontSize = 11.sp, lineHeight = 18.sp,
+                            color = Color(0xFF888888))
+                    }
+                    items(plans, key = { it.ordinal }) { plan ->
+                        DrawerPlanRow(plan, visible = plan.ordinal !in hidden, today = displayDate,
+                            onOpen = { close { onOpen(plan.ordinal) } }, onToggle = { onToggle(plan.ordinal, it) })
+                    }
+                    item {
+                        Text("비활성화한 계획의 학습 일정과 시험일은 숨겨집니다. 다시 활성화하면 학습 기록과 함께 돌아와요.",
+                            Modifier.padding(top = 4.dp), fontSize = 12.sp, lineHeight = 21.sp, color = Color(0xFF888888))
+                        Text("저장된 계획 관리", Modifier.padding(top = 14.dp).clip(RoundedCornerShape(8.dp)).clickable { close(onManage) }
+                            .padding(vertical = 6.dp), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF4E875F))
+                    }
+                }
             }
         }
     }) {
@@ -164,5 +177,105 @@ internal fun CertificateIcon() {
             drawLine(tint, Offset(size.width * .31f, size.height * fraction),
                 Offset(size.width * .69f, size.height * fraction), stroke)
         }
+    }
+}
+
+
+@Composable
+private fun DrawerSectionLabel(text: String) {
+    Text(text, Modifier.padding(bottom = 10.dp), fontSize = 12.sp, color = Color(0xFF888888), fontWeight = FontWeight.Medium)
+}
+
+/** The prototype's view choice: a small grid glyph, the label and a check when selected. */
+@Composable
+private fun ViewChoice(view: CalendarView, selected: Boolean, onClick: () -> Unit) {
+    val tint = if (selected) Color(0xFF267348) else Color(0xFF202124)
+    Row(Modifier.padding(vertical = 3.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp))
+        .background(if (selected) Color(0xFFE8F1EB) else Color.Transparent).clickable(onClick = onClick)
+        .padding(horizontal = 14.dp, vertical = 12.dp).semantics { contentDescription = "${view.label} 보기" + if (selected) ", 선택됨" else "" },
+        verticalAlignment = Alignment.CenterVertically) {
+        Canvas(Modifier.size(20.dp, 19.dp)) {
+            val line = tint.copy(alpha = 0.7f)
+            val stroke = 1.5.dp.toPx()
+            drawRoundRect(line, cornerRadius = CornerRadius(3.dp.toPx()), style = Stroke(stroke))
+            val step = 5.dp.toPx()
+            when (view) {
+                CalendarView.Year -> {
+                    var y = step / 1.5f
+                    while (y < size.height) {
+                        var x = step / 1.5f
+                        while (x < size.width) { drawCircle(line, 1.2.dp.toPx(), Offset(x, y)); x += step * 1.2f }
+                        y += step * 1.2f
+                    }
+                }
+                CalendarView.Month -> {
+                    var x = step; while (x < size.width) { drawLine(line, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx()); x += step + 1.dp.toPx() }
+                    var y = step; while (y < size.height) { drawLine(line, Offset(0f, y), Offset(size.width, y), 1.dp.toPx()); y += step }
+                }
+                CalendarView.Week -> {
+                    var x = step; while (x < size.width) { drawLine(line, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx()); x += step }
+                }
+                CalendarView.Day -> {
+                    var y = step; while (y < size.height) { drawLine(line, Offset(0f, y), Offset(size.width, y), 1.dp.toPx()); y += step }
+                }
+            }
+        }
+        Text(view.label, Modifier.padding(start = 17.dp).weight(1f), fontSize = 16.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, color = tint)
+        if (selected) Text("✓", fontSize = 16.sp, color = tint)
+    }
+}
+
+/** A plan card: certificate badge, name, progress against the expected line, exam date and the visibility switch. */
+@Composable
+private fun DrawerPlanRow(plan: SessionPlan, visible: Boolean, today: LocalDate, onOpen: () -> Unit, onToggle: (Boolean) -> Unit) {
+    val progress = remember(plan, today) { com.swpp.licenseplanner.domain.PlanStats.of(plan, today).overall }
+    val (fill, track) = when {
+        progress.progress < progress.expectedProgress -> Color(0xFFC94E59) to Color(0xFFF5E1E4)
+        progress.progress > progress.expectedProgress -> Color(0xFF559C6D) to Color(0xFFE4EFE7)
+        else -> Color(0xFF92979D) to Color(0xFFE9ECEF)
+    }
+    val exam = WireDateTime.parseOrNull(plan.original.examDate)?.toLocalDate()
+    Box(Modifier.padding(vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp))
+        .background(if (visible) Color.White else Color(0xFFF7F7F8)).border(1.dp, Color(0xFFE8E9EB), RoundedCornerShape(18.dp))
+        .clickable(onClick = onOpen).semantics { contentDescription = "계획 ${plan.ordinal} 열기" }) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 17.dp).then(if (visible) Modifier else Modifier.alpha(0.5f))) {
+            Row(Modifier.padding(end = 58.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(27.dp, 29.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFFE6F1E9)),
+                    contentAlignment = Alignment.Center) { CertificateIcon() }
+                Column(Modifier.padding(start = 8.dp).weight(1f)) {
+                    Text(CERTIFICATION_NAME, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF202124), maxLines = 1)
+                    Text("계획 ${plan.ordinal}", fontSize = 11.sp, color = Color(0xFF888888))
+                }
+                Text("›", fontSize = 19.sp, color = Color(0xFF999999))
+            }
+            Canvas(Modifier.padding(top = 20.dp, bottom = 17.dp).fillMaxWidth().height(20.dp)) {
+                val bar = 7.dp.toPx()
+                val top = (size.height - bar) / 2
+                drawRoundRect(track, Offset(0f, top), Size(size.width, bar), CornerRadius(bar / 2))
+                val filled = size.width * progress.progress.coerceIn(0, 100) / 100f
+                if (filled > 0f) drawRoundRect(fill, Offset(0f, top), Size(filled, bar), CornerRadius(bar / 2))
+                val x = (size.width * progress.expectedProgress.coerceIn(0, 100) / 100f).coerceIn(1.dp.toPx(), size.width - 1.dp.toPx())
+                drawRect(Color.White, Offset(x - 2.dp.toPx(), 0f), Size(4.dp.toPx(), size.height))
+                drawRect(Color(0xFF516D94), Offset(x - 1.dp.toPx(), 0f), Size(2.dp.toPx(), size.height))
+                drawRoundRect(Color(0xFF516D94), Offset(x - 4.dp.toPx(), 0f), Size(8.dp.toPx(), 4.dp.toPx()), CornerRadius(2.dp.toPx()))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("시험일 " + (exam?.let { "%d.%02d.%02d".format(it.year, it.monthValue, it.dayOfMonth) } ?: "-"),
+                    fontSize = 11.sp, color = Color(0xFF777777))
+                val countdown = exam?.let { examCountdown(it, today) }
+                if (countdown != null) Text(countdown, Modifier.padding(start = 4.dp).clip(RoundedCornerShape(6.dp))
+                    .background(Color(0xFFDEECE2)).padding(horizontal = 5.dp, vertical = 2.dp),
+                    fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF427651))
+            }
+        }
+        if (progress.behind) Box(Modifier.align(Alignment.TopEnd).padding(top = 9.dp, end = 10.dp).size(11.dp).clip(CircleShape)
+            .background(Color.White).padding(2.dp).clip(CircleShape).background(Color(0xFFD94653))
+            .semantics { contentDescription = "예상 학습 진행률보다 뒤처짐" })
+        Switch(checked = visible, onCheckedChange = onToggle,
+            modifier = Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 14.dp)
+                .semantics { contentDescription = "계획 ${plan.ordinal} 달력에 표시" },
+            colors = SwitchDefaults.colors(checkedTrackColor = Color(0xFF2B8A57), checkedThumbColor = Color.White,
+                uncheckedTrackColor = Color(0xFFD0D2D6), uncheckedThumbColor = Color.White, uncheckedBorderColor = Color.Transparent))
     }
 }

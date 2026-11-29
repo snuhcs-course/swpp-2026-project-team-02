@@ -163,6 +163,10 @@ internal fun HomeScreen(
     }
     var createMenuOpen by remember { mutableStateOf(false) }
     val move = rememberCalendarMoveState()
+    // A drag keeps the bottom panel as it was: collapsed stays collapsed, expanded stays expanded.
+    LaunchedEffect(calendar.agendaExpanded, move.draft == null) {
+        if (move.draft == null) move.sheetExpanded = calendar.agendaExpanded
+    }
     val density = LocalDensity.current
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
