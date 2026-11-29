@@ -49,7 +49,7 @@ class HomeCalendarTest {
             ScheduleRow("external-1", "2026/11/25/12/00", "2026/11/25/13/00", "약속"),
         )
         val first = SessionPlan(1, request, true, StudyPlanResponse(rows), null,
-            checkIns = mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Done, 60)))
+            checkIns = mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Done, 100)))
         val second = SessionPlan(2, request, true, StudyPlanResponse(rows.take(1)), null)
         val entries = calendarEntries(listOf(first, second))
         assertEquals(listOf(1, 2), entries.map { it.planOrdinal })
@@ -60,7 +60,7 @@ class HomeCalendarTest {
         val date = LocalDate.of(2026, 11, 25)
         val rows = (1..4).map { id -> ScheduleRow("study-$id", "2026/11/25/18/00", "2026/11/25/19/00", "함수 $id") }
         val plan = SessionPlan(1, request, true, StudyPlanResponse(rows), null, checkIns = mapOf(
-            "study-1" to StudyCheckIn(StudyCheckInStatus.Done, 60),
+            "study-1" to StudyCheckIn(StudyCheckInStatus.Done, 100),
             "study-2" to StudyCheckIn(StudyCheckInStatus.Partly, 30),
             "study-3" to StudyCheckIn(StudyCheckInStatus.Missed, 0),
         ))

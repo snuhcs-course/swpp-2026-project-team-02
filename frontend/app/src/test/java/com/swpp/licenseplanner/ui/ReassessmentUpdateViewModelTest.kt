@@ -33,7 +33,7 @@ class ReassessmentUpdateViewModelTest {
      */
     private fun livePlan(rows: List<ScheduleRow> = listOf(row(1, 12), row(2, 16), row(3, 24), row(4, 25), row(5, 26)), demo: Boolean = false) =
         SessionPlan.register(1, RemainingStudyFixtures.original, StudyPlanResponse(rows, scheduleCsvFile = if (demo) null else "plans/a.csv"), demo)
-            .copy(checkIns = mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Done, 60), "study-2" to StudyCheckIn(StudyCheckInStatus.Partly, 20)),
+            .copy(checkIns = mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Done, 100), "study-2" to StudyCheckIn(StudyCheckInStatus.Partly, 20)),
                 keptConflicts = mapOf("study-15" to setOf("a".repeat(64)), "study-3" to setOf("b".repeat(64))))
 
     private val a = livePlan()

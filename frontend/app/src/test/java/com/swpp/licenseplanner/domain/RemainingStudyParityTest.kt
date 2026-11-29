@@ -37,12 +37,19 @@ class RemainingStudyParityTest {
                 weekly,
                 availabilityOverrides = overrides,
             )
-            val reports = case.getValue("check_ins").jsonObject.mapValues { (_, value) ->
+            // The shared cases state each report as minutes; the app keeps a percent, so each partly report gets the percent that leaves the same remaining minutes.
+            val reports = case.getValue("check_ins").jsonObject.mapValues { (id, value) ->
                 val report = value.jsonObject
-                StudyCheckIn(
-                    StudyCheckInStatus.valueOf(report.getValue("status").jsonPrimitive.content),
-                    report.getValue("actual_minutes").jsonPrimitive.int,
-                )
+                val status = StudyCheckInStatus.valueOf(report.getValue("status").jsonPrimitive.content)
+                val scheduled = rows.first { it.scheduleId == id }.let {
+                    java.time.Duration.between(WireDateTime.parseOrNull(it.startDate), WireDateTime.parseOrNull(it.endDate)).toMinutes().toInt()
+                }
+                val left = (scheduled - report.getValue("actual_minutes").jsonPrimitive.int).coerceAtLeast(1)
+                StudyCheckIn(status, when (status) {
+                    StudyCheckInStatus.Done -> 100
+                    StudyCheckInStatus.Missed -> 0
+                    StudyCheckInStatus.Partly -> (1..99).first { (scheduled * (100 - it) + 99) / 100 == left }
+                })
             }
             val plan = SessionPlan.register(1, request, StudyPlanResponse(rows), true).copy(checkIns = reports)
             val work = RemainingStudy.calculate(plan)

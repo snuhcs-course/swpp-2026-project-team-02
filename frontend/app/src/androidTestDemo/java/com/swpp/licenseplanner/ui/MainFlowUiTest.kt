@@ -2,6 +2,7 @@ package com.swpp.licenseplanner.ui
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -176,10 +177,10 @@ class MainFlowUiTest {
         compose.onNode(sheetEntry).performClick()
         click("공부 기록하기")
         click("일부 했어요")
-        minutesField().performTextReplacement("30")
+        progressField().performTextReplacement("30")
         click("기록 저장하기")
         click("나중에")
-        waitForText("일부 했어요 · 실제 30분")
+        waitForText("일부 · 30%")
         clickDescription("뒤로")
         assertCalendarHome()
         compose.onNodeWithTag("calendar-period-title").assertTextEquals("2026년 11월")
@@ -193,7 +194,7 @@ class MainFlowUiTest {
         clickDescription("뒤로")
         show("27일 금요일")
         openDrawerPlan(1)
-        show("일부 했어요 · 실제 30분", lazy = true)
+        show("일부 · 30%", lazy = true)
         assertEquals(StudyCheckIn(StudyCheckInStatus.Partly, 30), host.snapshot().plans.single().checkInFor("study-1"))
         val results = events.filter { it.name == TaskTelemetry.RESULT }
         for (task in listOf(TrackedTask.StudyCheckIn, TrackedTask.PlanReopen)) {
@@ -201,6 +202,63 @@ class MainFlowUiTest {
                 it.params[TaskTelemetry.TASK] == task.label && it.params[TaskTelemetry.RESULT_KEY] == TaskResult.Success.label
             })
         }
+    }
+
+    @Test fun fortyPercentReportedFromTheCalendarSessionDetailShowsInThePlanView() = withApp { host ->
+        host.deviceDate = LocalDate.of(2026, 11, 27)
+        val rows = listOf(ScheduleRow("study-1", "2026/11/27/19/00", "2026/11/27/20/00", "함수 복습"))
+        seedSinglePlan(host, rows, openPlan = false)
+        clickDescription("선택 날짜 일정 펼치기")
+        val scheduled = "계획 1, 함수 복습, 2026년 11월 27일 19:00–20:00"
+        compose.onNode(hasContentDescription("$scheduled, 기록 없음") and hasAnyAncestor(hasTestTag("calendar-day-sheet"))).performClick()
+        click("공부 기록하기")
+        compose.onAllNodes(isSelected()).assertCountEquals(0)
+        setProgress(40)
+        compose.onNodeWithText("일부 했어요").assertIsSelected()
+        progressField().assertTextEquals("40")
+        assertTrue(host.snapshot().plans.single().checkIns.isEmpty())
+        click("기록 저장하기")
+        click("나중에")
+        waitForText("일부 · 40%")
+        assertEquals(StudyCheckIn(StudyCheckInStatus.Partly, 40), host.snapshot().plans.single().checkInFor("study-1"))
+        clickDescription("뒤로")
+        assertCalendarHome()
+
+        openDrawerPlan(1)
+        show("일부 · 40%", lazy = true)
+        openReport(PlanGrouping.sessions(rows).single(), edit = true)
+        compose.onNodeWithText("일부 했어요").assertIsSelected()
+        progressField().assertTextEquals("40")
+        click("취소")
+        awaitPlanView()
+        assertEquals(1, host.snapshot().plans.single().checkIns.size)
+    }
+
+    @Test fun fortyPercentReportedFromThePlanViewShowsInTheCalendarSessionDetail() = withApp { host ->
+        host.deviceDate = LocalDate.of(2026, 11, 27)
+        val rows = listOf(ScheduleRow("study-1", "2026/11/27/19/00", "2026/11/27/20/00", "함수 복습"))
+        seedSinglePlan(host, rows, openPlan = false)
+        openDrawerPlan(1)
+        openReport(PlanGrouping.sessions(rows).single(), edit = false)
+        compose.onAllNodes(isSelected()).assertCountEquals(0)
+        setProgress(40)
+        compose.onNodeWithText("일부 했어요").assertIsSelected()
+        progressField().assertTextEquals("40")
+        click("기록 저장하기")
+        click("나중에")
+        show("일부 · 40%", lazy = true)
+        assertEquals(StudyCheckIn(StudyCheckInStatus.Partly, 40), host.snapshot().plans.single().checkInFor("study-1"))
+
+        host.recreate()
+        clickDescription("선택 날짜 일정 펼치기")
+        val scheduled = "계획 1, 함수 복습, 2026년 11월 27일 19:00–20:00"
+        compose.onNode(hasContentDescription("$scheduled, 일부 했어요") and hasAnyAncestor(hasTestTag("calendar-day-sheet"))).performClick()
+        show("일부 · 40%")
+        click("기록 수정하기")
+        compose.onNodeWithText("일부 했어요").assertIsSelected()
+        progressField().assertTextEquals("40")
+        click("취소")
+        assertEquals(1, host.snapshot().plans.single().checkIns.size)
     }
 
     @Test fun calendarFollowUpReturnsToTheReportedSessionWithTheReplacementTime() = withApp { host ->
@@ -217,7 +275,7 @@ class MainFlowUiTest {
         click("이번 한 번만 이 시간에 공부하기")
         waitForText("1개 일정 · 이 기기에 저장했어요")
         click("일정 보기")
-        waitForText("못 했어요 · 실제 0분")
+        waitForText("못 했어요 · 0%")
         show("추가한 이어서 공부할 시간")
         show("11월 17일 (화) 10:00–11:30")
         clickDescription("뒤로")
@@ -239,7 +297,7 @@ class MainFlowUiTest {
         click("공부 기록하기")
         click("못 했어요")
         click("기록 저장하기")
-        waitForText("못 했어요 · 실제 0분")
+        waitForText("못 했어요 · 0%")
         compose.onNodeWithText("빈 시간에 이어서 공부하기").assertDoesNotExist()
         clickDescription("뒤로")
 
@@ -247,7 +305,7 @@ class MainFlowUiTest {
         click("공부 기록하기")
         click("다 했어요")
         click("기록 저장하기")
-        waitForText("다 했어요 · 실제 60분")
+        waitForText("다 했어요 · 100%")
         compose.onNodeWithText("빈 시간에 이어서 공부하기").assertDoesNotExist()
     }
 
@@ -600,7 +658,7 @@ class MainFlowUiTest {
         generatePlan(host)
         val original = host.snapshot().plans.single()
         val row = original.current.schedules.first { it.scheduleId.startsWith("study-") }
-        val report = StudyCheckIn(StudyCheckInStatus.Done, 20)
+        val report = StudyCheckIn(StudyCheckInStatus.Done, 100)
         val a = original.copy(checkIns = mapOf(row.scheduleId to report))
         val start = WireDateTime.parseOrNull(row.startDate)!!
         val bRow = row.copy(startDate = WireDateTime.format(start.plusHours(2)), endDate = WireDateTime.format(start.plusHours(3)))
@@ -713,7 +771,7 @@ class MainFlowUiTest {
         val duration = Duration.between(WireDateTime.parseOrNull(row.startDate), WireDateTime.parseOrNull(row.endDate))
         val proposed = row.copy(startDate = WireDateTime.format(start), endDate = WireDateTime.format(start.plus(duration)))
         val external = proposed.copy(scheduleId = "external-991", topic = "")
-        val report = StudyCheckIn(StudyCheckInStatus.Done, 20)
+        val report = StudyCheckIn(StudyCheckInStatus.Done, 100)
         val a = original.copy(current = original.current.copy(schedules = original.current.schedules + external), checkIns = mapOf(row.scheduleId to report))
         val b = original.copy(ordinal = 2)
         val draft = CreationDraft(host.viewModel.form.value, CreationStep.QUESTIONS, 2)
@@ -725,7 +783,6 @@ class MainFlowUiTest {
         compose.runOnIdle {
             assertTrue(host.viewModel.startCheckIn(2, row.scheduleId))
             host.viewModel.chooseCheckInStatus(StudyCheckInStatus.Done)
-            host.viewModel.setCheckInMinutes("35")
             assertTrue(host.viewModel.saveCheckIn())
         }
         host.awaitSaved()
@@ -949,7 +1006,7 @@ class MainFlowUiTest {
         addEmptyWindowInLastWeek(host)
         val initial = host.snapshot().plans.single()
         val id = initial.current.schedules.first { it.scheduleId.startsWith("study-") }.scheduleId
-        val report = StudyCheckIn(StudyCheckInStatus.Done, 20)
+        val report = StudyCheckIn(StudyCheckInStatus.Done, 100)
         val draft = CreationDraft(host.viewModel.form.value.copy(level = CurrentLevel.ADVANCED), CreationStep.QUESTIONS, 2)
         val seeded = com.swpp.licenseplanner.data.PlanSnapshot(listOf(initial.copy(checkIns = mapOf(id to report)), initial.copy(ordinal = 2)), creationDraft = draft)
         host.seedSnapshot(seeded)
@@ -2111,14 +2168,14 @@ class MainFlowUiTest {
         show(topic)
         host.capture("long-generated-editor")
         click("일부 했어요")
-        minutesField().performScrollTo().performClick().performTextReplacement("0")
-        compose.waitUntil("Minutes keyboard is visible", 5_000) {
+        progressField().performScrollTo().performClick().performTextReplacement("101")
+        compose.waitUntil("Progress keyboard is visible", 5_000) {
             ViewCompat.getRootWindowInsets(compose.activity.window.decorView)
                 ?.isVisible(WindowInsetsCompat.Type.ime()) == true
         }
         host.capture("long-minutes-ime")
         click("기록 저장하기")
-        show("실제로 공부한 시간을 1분 이상의 정수(분)로 적어 주세요.")
+        show(PERCENT_ERROR)
         host.capture("long-error-ime")
         scrollTo(hasText("취소") and hasClickAction())
         host.capture("long-actions-ime")
@@ -2132,11 +2189,10 @@ class MainFlowUiTest {
         show(topic)
         host.capture("long-reopened-editor")
         click("다 했어요")
-        minutesField().performTextReplacement("20")
         click("기록 저장하기")
         returnTo(ADJUSTMENT_TITLE, host)
-        show("다 했어요 · 실제 20분")
-        assertEquals(StudyCheckIn(StudyCheckInStatus.Done, 20), reportOf(host, target))
+        show("다 했어요 · 100%")
+        assertEquals(StudyCheckIn(StudyCheckInStatus.Done, 100), reportOf(host, target))
         host.capture("long-reopened-row")
         clickSession(target)
         click("선택한 일정 조정하기")
@@ -2150,24 +2206,24 @@ class MainFlowUiTest {
     }
 
     @Test
-    fun reportMinutesAndActionsRemainReachableWithTheKeyboardOpen() = withApp { host ->
+    fun reportProgressAndActionsRemainReachableWithTheKeyboardOpen() = withApp { host ->
         generatePlan(host)
         val target = PlanGrouping.sessions(host.snapshot().plans.single().current.schedules).first { !it.isExternal }
         openReport(target, edit = false)
         click("일부 했어요")
-        minutesField().performScrollTo().performClick()
-        compose.waitUntil("The minutes keyboard opens", 5_000) {
+        progressField().performScrollTo().performClick()
+        compose.waitUntil("The progress keyboard opens", 5_000) {
             ViewCompat.getRootWindowInsets(compose.activity.window.decorView)
                 ?.isVisible(WindowInsetsCompat.Type.ime()) == true
         }
-        minutesField().assertIsDisplayed().assertIsFocused()
-        val field = minutesField().getUnclippedBoundsInRoot()
+        progressField().assertIsDisplayed().assertIsFocused()
+        val field = progressField().getUnclippedBoundsInRoot()
         val viewport = compose.onNode(hasScrollAction()).getUnclippedBoundsInRoot()
-        assertTrue("The whole minutes field fits above the keyboard", field.top >= viewport.top && field.bottom <= viewport.bottom)
-        minutesField().performTextReplacement("0")
+        assertTrue("The whole progress field fits above the keyboard", field.top >= viewport.top && field.bottom <= viewport.bottom)
+        progressField().performTextReplacement("101")
         host.capture("report-minutes-keyboard")
         click("기록 저장하기")
-        show("실제로 공부한 시간을 1분 이상의 정수(분)로 적어 주세요.")
+        show(PERCENT_ERROR)
         assertTrue("Validation stays reachable with the keyboard open",
             ViewCompat.getRootWindowInsets(compose.activity.window.decorView)
                 ?.isVisible(WindowInsetsCompat.Type.ime()) == true)
@@ -2182,9 +2238,9 @@ class MainFlowUiTest {
 
         openReport(target, edit = false)
         click("일부 했어요")
-        minutesField().performScrollTo().performClick().performTextReplacement("45")
+        progressField().performScrollTo().performClick().performTextReplacement("45")
         click("기록 저장하기")
-        if (target.durationMinutes > 45) click("나중에")
+        click("나중에")
         returnTo("내 계획", host)
         assertEquals(StudyCheckIn(StudyCheckInStatus.Partly, 45), reportOf(host, target))
         assertEquals(1, host.planningCalls.get())
@@ -2192,7 +2248,7 @@ class MainFlowUiTest {
     }
 
     @Test
-    fun reportsGeneratedSessionWithEditableMinutesOvertimeValidationAndCancel() = withApp { host ->
+    fun reportsGeneratedSessionWithProgressFieldValidationAndCancel() = withApp { host ->
         generatePlan(host)
         val plan = host.snapshot().plans.single()
         val weeks = PlanGrouping.weeks(plan.current.schedules)
@@ -2204,45 +2260,45 @@ class MainFlowUiTest {
         show(target.topic)
         show(time(target))
         compose.onAllNodes(isSelected()).assertCountEquals(0)
-        minutesField().assertIsNotEnabled()
+        progressField().assertIsEnabled().assertTextEquals("0")
         click("기록 저장하기")
         show("다 했어요, 일부 했어요, 못 했어요 중 하나를 골라 주세요.")
         assertTrue(host.snapshot().plans.single().checkIns.isEmpty())
 
         click("다 했어요")
         compose.onNodeWithText("다 했어요").assertIsSelected()
-        minutesField().assertIsEnabled().assertTextEquals(target.durationMinutes.toString())
-        minutesField().performTextReplacement("20")
+        progressField().assertIsEnabled().assertTextEquals("100")
         click("기록 저장하기")
         returnTo("내 계획", host)
         showWeek(weeks[1].monday, 1, weeks.size)
-        show("다 했어요 · 실제 20분", lazy = true)
-        assertEquals(StudyCheckIn(StudyCheckInStatus.Done, 20), reportOf(host, target))
+        show("다 했어요 · 100%", lazy = true)
+        assertEquals(StudyCheckIn(StudyCheckInStatus.Done, 100), reportOf(host, target))
 
         openReport(target, edit = true)
         compose.onNodeWithText("다 했어요").assertIsSelected()
-        minutesField().assertTextEquals("20")
+        progressField().assertTextEquals("100")
         click("일부 했어요")
-        minutesField().performTextReplacement("abc")
+        progressField().assertTextEquals("50")
+        progressField().performTextReplacement("abc")
         click("기록 수정하기")
-        show("실제로 공부한 시간을 1분 이상의 정수(분)로 적어 주세요.")
-        assertEquals(StudyCheckIn(StudyCheckInStatus.Done, 20), reportOf(host, target))
-        val overtime = (target.durationMinutes + 15).toInt()
-        minutesField().performTextReplacement(overtime.toString())
+        show(PERCENT_ERROR)
+        assertEquals(StudyCheckIn(StudyCheckInStatus.Done, 100), reportOf(host, target))
+        progressField().performTextReplacement("45")
         click("기록 수정하기")
+        click("나중에")
         returnTo("내 계획", host)
         showWeek(weeks[1].monday, 1, weeks.size)
-        show("일부 했어요 · 실제 ${overtime}분", lazy = true)
-        assertEquals(StudyCheckIn(StudyCheckInStatus.Partly, overtime), reportOf(host, target))
+        show("일부 · 45%", lazy = true)
+        assertEquals(StudyCheckIn(StudyCheckInStatus.Partly, 45), reportOf(host, target))
 
         val committed = host.snapshot()
         openReport(target, edit = true)
         click("못 했어요")
-        minutesField().assertIsNotEnabled()
+        progressField().assertTextEquals("0")
         click("취소")
         returnTo("내 계획", host)
         showWeek(weeks[1].monday, 1, weeks.size)
-        show("일부 했어요 · 실제 ${overtime}분", lazy = true)
+        show("일부 · 45%", lazy = true)
         assertEquals(committed, host.snapshot())
         assertEquals(plan.current, host.snapshot().plans.single().current)
         assertEquals("Reporting sends no planning request", 1, host.planningCalls.get())
@@ -2253,7 +2309,7 @@ class MainFlowUiTest {
     @Test
     fun reportErrorsAppearBesideTheirInputAndKeepTheSavedReportUntilCorrected() = withApp { host ->
         val statusError = "다 했어요, 일부 했어요, 못 했어요 중 하나를 골라 주세요."
-        val minutesError = "실제로 공부한 시간을 1분 이상의 정수(분)로 적어 주세요."
+        val minutesError = PERCENT_ERROR
         generatePlan(host)
         val target = PlanGrouping.sessions(host.snapshot().plans.single().current.schedules).first { !it.isExternal }
         openReport(target, edit = false)
@@ -2270,34 +2326,34 @@ class MainFlowUiTest {
 
         click("다 했어요")
         compose.onNodeWithText(statusError).assertDoesNotExist()
-        minutesField().performTextReplacement("")
+        progressField().performTextReplacement("")
         click("기록 저장하기")
-        assertMinutesErrorBelowField(minutesError)
+        assertPercentErrorBelowField(minutesError)
         assertTrue(host.snapshot().plans.single().checkIns.isEmpty())
         host.capture("report-empty-minutes-error")
-        minutesField().performTextReplacement("20")
+        progressField().performTextReplacement("20")
         compose.onNodeWithText(minutesError).assertDoesNotExist()
-        minutesField().assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Error))
+        progressField().assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Error))
         click("기록 저장하기")
+        click("나중에")
         returnTo("내 계획", host)
-        assertEquals(StudyCheckIn(StudyCheckInStatus.Done, 20), reportOf(host, target))
+        assertEquals(StudyCheckIn(StudyCheckInStatus.Partly, 20), reportOf(host, target))
 
         openReport(target, edit = true)
-        click("일부 했어요")
-        minutesField().performTextReplacement("0")
+        progressField().performTextReplacement("101")
         click("기록 수정하기")
-        assertMinutesErrorBelowField(minutesError)
+        assertPercentErrorBelowField(minutesError)
         compose.onNodeWithText(statusError).assertDoesNotExist()
-        assertEquals(StudyCheckIn(StudyCheckInStatus.Done, 20), reportOf(host, target))
-        host.capture("report-zero-minutes-error")
-        minutesField().performTextReplacement("")
+        assertEquals(StudyCheckIn(StudyCheckInStatus.Partly, 20), reportOf(host, target))
+        host.capture("report-out-of-range-error")
+        progressField().performTextReplacement("")
         click("기록 수정하기")
-        assertMinutesErrorBelowField(minutesError)
-        assertEquals(StudyCheckIn(StudyCheckInStatus.Done, 20), reportOf(host, target))
+        assertPercentErrorBelowField(minutesError)
+        assertEquals(StudyCheckIn(StudyCheckInStatus.Partly, 20), reportOf(host, target))
 
         click("못 했어요")
         compose.onNodeWithText(minutesError).assertDoesNotExist()
-        minutesField().assertIsNotEnabled().assertTextEquals("0")
+        progressField().assertTextEquals("0")
         click("기록 수정하기")
         click("나중에")
         returnTo("내 계획", host)
@@ -2305,13 +2361,12 @@ class MainFlowUiTest {
         assertEquals(0, host.adjustmentCalls.get())
     }
 
-    private fun assertMinutesErrorBelowField(message: String) {
+    private fun assertPercentErrorBelowField(message: String) {
         show(message)
-        minutesField().assert(SemanticsMatcher.expectValue(SemanticsProperties.Error, message))
-        val field = minutesField().getUnclippedBoundsInRoot()
+        progressField().assert(SemanticsMatcher.expectValue(SemanticsProperties.Error, message))
+        val field = progressField().getUnclippedBoundsInRoot()
         val error = compose.onNodeWithText(message).getUnclippedBoundsInRoot()
-        assertTrue("The minutes error sits directly below the field", error.top >= field.bottom)
-        compose.onNodeWithText("계획한 시간과 달라도 괜찮아요. 더 오래 했다면 그대로 적어 주세요.").assertDoesNotExist()
+        assertTrue("The progress error sits directly below the field", error.top >= field.bottom)
     }
 
     @Test
@@ -2332,8 +2387,7 @@ class MainFlowUiTest {
         openReport(reported, edit = false)
         compose.onAllNodes(isSelected()).assertCountEquals(0)
         click("못 했어요")
-        minutesField().assertIsNotEnabled().assertTextEquals("0")
-        show("못 했어요는 0분으로 기록돼요.")
+        progressField().assertTextEquals("0")
         click("기록 저장하기")
         click("나중에")
         returnTo("내 계획", host)
@@ -2341,7 +2395,7 @@ class MainFlowUiTest {
         compose.onNodeWithText(sessionLabel(selected)).assertIsSelected()
         compose.onNodeWithText(sessionLabel(reported)).assertIsNotSelected()
         compose.onNodeWithText("선택한 일정 조정하기").assertIsEnabled()
-        show("못 했어요 · 실제 0분")
+        show("못 했어요 · 0%")
         val saved = host.snapshot().plans.single()
         assertEquals(mapOf(reported.scheduleId to StudyCheckIn(StudyCheckInStatus.Missed, 0)), saved.checkIns)
         assertEquals(plan.current, saved.current)
@@ -2349,7 +2403,7 @@ class MainFlowUiTest {
 
         host.recreate()
         openSavedPlanAdjustment()
-        show("못 했어요 · 실제 0분")
+        show("못 했어요 · 0%")
         compose.onNodeWithContentDescription(reportAction(reported, edit = true)).assertIsEnabled()
         compose.onAllNodes(isSelected()).assertCountEquals(0)
         assertEquals(saved, host.snapshot().plans.single())
@@ -2413,26 +2467,25 @@ class MainFlowUiTest {
         val target = PlanGrouping.sessions(before.current.schedules).first { !it.isExternal }
         openReport(target, edit = false)
         click("다 했어요")
-        minutesField().performTextReplacement("20")
         click("기록 저장하기")
         returnTo(ADJUSTMENT_TITLE, host)
-        val done = StudyCheckIn(StudyCheckInStatus.Done, 20)
+        val done = StudyCheckIn(StudyCheckInStatus.Done, 100)
         assertEquals(done, reportOf(host, target))
 
         host.failSaves.set(true)
         openReport(target, edit = true)
         click("일부 했어요")
-        minutesField().performTextReplacement("45")
+        progressField().performTextReplacement("45")
         click("기록 수정하기")
         waitForText("공부 기록을 저장하지 못했어요")
-        show("저장된 기록: 다 했어요 · 실제 20분")
+        show("저장된 기록: 다 했어요 · 100%")
         compose.onNodeWithText("일부 했어요").assertIsSelected().assertIsNotEnabled()
         compose.onNodeWithText("다시 저장하기").assertIsEnabled()
         assertEquals(done, reportOf(host, target))
         host.capture("report-save-failed")
         click("계획으로 돌아가기")
         waitForText(ADJUSTMENT_TITLE)
-        show("일부 했어요 · 실제 45분")
+        show("일부 · 45%")
         show("저장 안 됨")
         show("기기에 계획을 저장하지 못했어요")
         compose.onNodeWithContentDescription(reportAction(target, edit = true)).assertIsNotEnabled()
@@ -2457,7 +2510,7 @@ class MainFlowUiTest {
         assertEquals(mapOf(target.scheduleId to partly), after.checkIns)
         assertEquals(1, host.adjustmentCalls.get())
         revealMovedSession()
-        show("일부 했어요 · 실제 45분")
+        show("일부 · 45%")
 
         host.recreate()
         openSavedPlanAdjustment()
@@ -2465,7 +2518,7 @@ class MainFlowUiTest {
         val destination = weeks.indexOfFirst { week -> week.days.any { day -> day.sessions.any { it.scheduleId == target.scheduleId } } }
         for (index in 0 until destination) clickDescription("다음 주")
         showWeek(weeks[destination].monday, destination, weeks.size)
-        show("일부 했어요 · 실제 45분")
+        show("일부 · 45%")
         compose.onNodeWithContentDescription(reportAction(moved, edit = true)).assertIsEnabled()
         assertEquals(after, host.snapshot().plans.single())
         assertEquals("Reopening never replays the adjustment", 1, host.adjustmentCalls.get())
@@ -2541,8 +2594,8 @@ class MainFlowUiTest {
     private fun seedRemainingPlans(host: DemoUiHost, zero: Boolean = false, noFit: Boolean = false): com.swpp.licenseplanner.data.PlanSnapshot {
         val original = seededRequest(noFit)
         val rows = seededRows()
-        val reports = if (zero) rows.associate { it.scheduleId to StudyCheckIn(StudyCheckInStatus.Done, 20) } else mapOf(
-            "study-1" to StudyCheckIn(StudyCheckInStatus.Done, 20), "study-2" to StudyCheckIn(StudyCheckInStatus.Partly, 20),
+        val reports = if (zero) rows.associate { it.scheduleId to StudyCheckIn(StudyCheckInStatus.Done, 100) } else mapOf(
+            "study-1" to StudyCheckIn(StudyCheckInStatus.Done, 100), "study-2" to StudyCheckIn(StudyCheckInStatus.Partly, 34),
             "study-3" to StudyCheckIn(StudyCheckInStatus.Missed, 0))
         val a = com.swpp.licenseplanner.domain.SessionPlan.register(1, original,
             com.swpp.licenseplanner.data.model.StudyPlanResponse(rows), true).copy(checkIns = reports,
@@ -2745,7 +2798,7 @@ class MainFlowUiTest {
         val reads = host.calendarReads.get()
         clickPlanAction("남은 공부 다시 계획하기")
         show("남은 시간 160분")
-        show("예정 60분 · 실제 20분 · 남은 시간 40분")
+        show("예정 60분 · 진행률 34% · 남은 시간 40분")
         host.capture("remaining-review")
         click("취소")
         assertEquals(original, host.snapshot()); assertEquals(0, host.remainingCalls.get())
@@ -2985,7 +3038,7 @@ class MainFlowUiTest {
         ) + (4..6).map { id -> ScheduleRow("study-$id", "2026/11/${20 + id}/18/00", "2026/11/${20 + id}/20/00", "공부 주제 $id") }
         val plan = com.swpp.licenseplanner.domain.SessionPlan.register(1, seededRequest(),
             com.swpp.licenseplanner.data.model.StudyPlanResponse(rows), true)
-            .copy(checkIns = mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Done, 60)))
+            .copy(checkIns = mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Done, 100)))
         val snapshot = com.swpp.licenseplanner.data.PlanSnapshot(listOf(plan))
         host.seedSnapshot(snapshot); host.recreate()
         openPlanView(1)
@@ -3493,7 +3546,14 @@ class MainFlowUiTest {
         compose.onNodeWithText("공부는 어땠나요?").assertDoesNotExist()
     }
 
-    private fun minutesField() = compose.onNode(hasTestTag("actual-minutes"))
+    private fun progressField() = compose.onNode(hasTestTag("progress-field"))
+
+    /** Moves the report bar to [percent] through its accessibility action, as a screen reader would. */
+    private fun setProgress(percent: Int) {
+        compose.onNode(hasTestTag("progress-bar")).performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(percent.toFloat()) }
+        compose.waitForIdle()
+    }
 
     private fun reportOf(host: DemoUiHost, session: PlanSession): StudyCheckIn? =
         host.snapshot().plans.single().checkIns[session.scheduleId]
@@ -3570,7 +3630,7 @@ class MainFlowUiTest {
     }
 
     private fun click(text: String, substring: Boolean = false, lazy: Boolean = false) {
-        if (compose.onAllNodes(hasTestTag("actual-minutes") and isFocused() and isEnabled()).fetchSemanticsNodes().isNotEmpty()) {
+        if (compose.onAllNodes(hasTestTag("progress-field") and isFocused() and isEnabled()).fetchSemanticsNodes().isNotEmpty()) {
             compose.waitUntil("The report keyboard finishes opening before the next tap", 5_000) {
                 ViewCompat.getRootWindowInsets(compose.activity.window.decorView)
                     ?.isVisible(WindowInsetsCompat.Type.ime()) == true
@@ -3604,6 +3664,7 @@ class MainFlowUiTest {
         private val EXAM = LocalDate.of(2027, 1, 11)
         private const val PLAN_LIST_HEADING = "어떤 계획을 볼까요?"
         private const val ADJUSTMENT_TITLE = "일정 조정"
+        private const val PERCENT_ERROR = "진행률을 0에서 100 사이의 정수(%)로 적어 주세요."
         private const val EDIT_INPUTS = "입력 바꿔 새 계획 만들기"
         private const val TOPIC_TOTALS = "topic-totals"
         private const val SELECTION_INSTRUCTION = "조정할 공부 일정을 하나 골라 주세요. 고른 일정을 다시 누르면 선택이 풀려요. 기존 일정은 고를 수 없어요."

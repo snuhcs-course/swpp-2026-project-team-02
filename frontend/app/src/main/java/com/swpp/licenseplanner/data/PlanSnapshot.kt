@@ -67,7 +67,12 @@ object PlanStorageScope {
 }
 
 /**
- * JSON form of a [PlanSnapshot]. Version 6 stores the next plan number across deletions.
+ * JSON form of a [PlanSnapshot]. Version 7 stores each study report as a status and a percent;
+ * a partly report that an older version saved as actual minutes for a row that is no longer shown
+ * is kept as its minutes, and becomes a percent report when its row is shown again. Versions 3 to 6
+ * hold minutes reports, which load as percent reports (done 100, missed 0, partly by the row's
+ * scheduled duration) without rewriting the file.
+ * Version 6 stores the next plan number across deletions.
  * Version 5 introduced timing-only kept conflict digests.
  * Version 4 added an optional `creation_draft`
  * next to the entries; each entry carries its study reports (`check_ins`), and creation requests
@@ -80,14 +85,16 @@ object PlanStorageScope {
  * for readiness to generate.
  */
 internal object PlanSnapshotCodec {
-    const val VERSION = 6
+    const val PERCENT_VERSION = 7
+    const val VERSION = PERCENT_VERSION
+    const val NEXT_ORDINAL_VERSION = 6
     const val KEPT_CONFLICTS_VERSION = 5
     const val DRAFT_VERSION = 4
     const val CHECK_IN_VERSION = 3
     const val NO_CHECK_IN_VERSION = 2
     const val LEGACY_VERSION = 1
     private val SUPPORTED_VERSIONS = setOf(LEGACY_VERSION, NO_CHECK_IN_VERSION, CHECK_IN_VERSION, DRAFT_VERSION,
-        KEPT_CONFLICTS_VERSION, VERSION)
+        KEPT_CONFLICTS_VERSION, NEXT_ORDINAL_VERSION, PERCENT_VERSION)
 
     // Unlike the API JSON, unknown keys are rejected: this file is only ever written by this codec.
     private val json = Json {
@@ -110,7 +117,8 @@ internal object PlanSnapshotCodec {
                     scheduleCsvFile = plan.scheduleCsvFile,
                     recovery = StoredRecovery.of(plan.recovery),
                     recoveryScheduleId = plan.recoveryScheduleId,
-                    checkIns = plan.checkIns.mapValues { (_, checkIn) -> StoredCheckIn.of(checkIn) },
+                    checkIns = plan.legacyReportMinutes.mapValues { (_, minutes) -> StoredCheckIn.legacy(minutes) } +
+                        plan.checkIns.mapValues { (_, checkIn) -> StoredCheckIn.of(checkIn) },
                     keptConflicts = plan.keptConflicts.mapValues { (_, digests) -> digests.sorted() },
                 )
             },
@@ -143,9 +151,12 @@ internal object PlanSnapshotCodec {
         }
         val plans = envelope.entries.map { entry ->
             val recovery = if (entry.ordinal == envelope.inFlightAdjustmentOrdinal) PlanRecovery.ReloadRequired else entry.recovery.domain
-            val checkIns = entry.checkIns.orEmpty().mapValues { (_, stored) -> stored.domain }
+            val stored = entry.checkIns.orEmpty()
             val plan = SessionPlan(entry.ordinal, entry.original, entry.isDemo, entry.current, entry.scheduleCsvFile, recovery,
-                checkIns = checkIns, keptConflicts = entry.keptConflicts.orEmpty().mapValues { it.value.toSet() })
+                checkIns = stored.mapNotNull { (id, report) -> report.report?.let { id to it } }.toMap(),
+                keptConflicts = entry.keptConflicts.orEmpty().mapValues { it.value.toSet() },
+                legacyReportMinutes = stored.mapNotNull { (id, report) -> report.minutesOnly?.let { id to it } }.toMap(),
+            ).withRestoredLegacyReports()
             plan.copy(recoveryScheduleId = entry.recoveryScheduleId?.takeIf { recovery == PlanRecovery.ReloadRequired && plan.isStudy(it) })
         }
         val nextOrdinal = envelope.nextOrdinal ?: ((plans.maxOfOrNull { it.ordinal } ?: 0) + 1)
@@ -155,7 +166,7 @@ internal object PlanSnapshotCodec {
     private fun Envelope.isValid(): Boolean {
         val ordinals = entries.map { it.ordinal }
         if (ordinals.any { it <= 0 } || ordinals.toSet().size != ordinals.size) return false
-        if (nextOrdinal != null && (version < VERSION || nextOrdinal <= (ordinals.maxOrNull() ?: 0))) return false
+        if (nextOrdinal != null && (version < NEXT_ORDINAL_VERSION || nextOrdinal <= (ordinals.maxOrNull() ?: 0))) return false
         val demo = scope == PlanStorageScope.DEMO
         if (entries.any { it.isDemo != demo || !it.isValid(version) }) return false
         val unresolved = inFlightAdjustmentOrdinal ?: return true
@@ -176,7 +187,9 @@ internal object PlanSnapshotCodec {
         val checkInsOk = if (version in setOf(LEGACY_VERSION, NO_CHECK_IN_VERSION)) {
             checkIns == null
         } else {
-            checkIns != null && checkIns.all { (id, stored) -> SessionPlan.isStudyId(id) && stored.domain.isValid }
+            checkIns != null && checkIns.all { (id, stored) ->
+                SessionPlan.isStudyId(id) && stored.isValid(version, rowShown = current.schedules.any { it.scheduleId == id })
+            }
         }
         val keepsOk = if (version >= KEPT_CONFLICTS_VERSION) {
             keptConflicts != null && keptConflicts.all { (id, digests) ->
@@ -221,15 +234,43 @@ internal object PlanSnapshotCodec {
         @SerialName("kept_conflicts") val keptConflicts: Map<String, List<String>>? = null,
     )
 
+    /**
+     * A report as saved: versions 3 to 6 hold `actual_minutes`, version 7 holds `percent`, and a
+     * version 7 file may also keep a partly report of a row that is not shown as its minutes.
+     */
     @Serializable
     private data class StoredCheckIn(
         val status: StoredCheckInStatus,
-        @SerialName("actual_minutes") val actualMinutes: Int,
+        val percent: Int? = null,
+        @SerialName("actual_minutes") val actualMinutes: Int? = null,
     ) {
-        val domain: StudyCheckIn get() = StudyCheckIn(status.domain, actualMinutes)
+        /** The percent report of a valid entry; null for a partly report that still holds only minutes. */
+        val report: StudyCheckIn? get() = percent?.let { StudyCheckIn(status.domain, it) } ?: when (status) {
+            StoredCheckInStatus.Done -> StudyCheckIn(StudyCheckInStatus.Done, 100)
+            StoredCheckInStatus.Missed -> StudyCheckIn(StudyCheckInStatus.Missed, 0)
+            StoredCheckInStatus.Partly -> null
+        }
+
+        /** The minutes of a partly report that is not a percent yet, converted once its row is shown. */
+        val minutesOnly: Int? get() = actualMinutes.takeIf { status == StoredCheckInStatus.Partly && percent == null }
+
+        /** Whether this entry is well formed for a file of [version]; [rowShown] tells whether its row is a current row. */
+        fun isValid(version: Int, rowShown: Boolean): Boolean {
+            if (version < PERCENT_VERSION) {
+                if (percent != null || actualMinutes == null) return false
+                return when (status) {
+                    StoredCheckInStatus.Done, StoredCheckInStatus.Partly -> actualMinutes > 0
+                    StoredCheckInStatus.Missed -> actualMinutes == 0
+                }
+            }
+            if (percent != null) return actualMinutes == null && StudyCheckIn.isValid(status.domain, percent)
+            return status == StoredCheckInStatus.Partly && actualMinutes != null && actualMinutes > 0 && !rowShown
+        }
 
         companion object {
-            fun of(checkIn: StudyCheckIn) = StoredCheckIn(StoredCheckInStatus.of(checkIn.status), checkIn.actualMinutes)
+            fun of(checkIn: StudyCheckIn) = StoredCheckIn(StoredCheckInStatus.of(checkIn.status), percent = checkIn.percent)
+
+            fun legacy(minutes: Int) = StoredCheckIn(StoredCheckInStatus.Partly, actualMinutes = minutes)
         }
     }
 

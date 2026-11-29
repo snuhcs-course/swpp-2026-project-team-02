@@ -31,6 +31,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -60,7 +61,7 @@ class CreationDraftCodecTest {
     /** Plan 1 has reports; plan 2 shares its row IDs and awaits a reload. */
     private val plans = listOf(
         SessionPlan(1, request, false, StudyPlanResponse(rows, "csv", null, "a.csv"), "a.csv",
-            checkIns = mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Done, 50))),
+            checkIns = mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Done, 100))),
         SessionPlan(2, request, false, StudyPlanResponse(rows, "csv", null, "b.csv"), "b.csv",
             checkIns = mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Missed, 0))),
     )
@@ -108,7 +109,7 @@ class CreationDraftCodecTest {
         store.load()
         assertTrue(store.save(snapshot))
         val saved = Json.parseToJsonElement(bytes.committed!!.decodeToString()).jsonObject
-        assertEquals(JsonPrimitive(6), saved["version"])
+        assertEquals(JsonPrimitive(7), saved["version"])
         assertTrue("creation_draft" in saved)
 
         val restored = (BytesPlanStore(bytes, live, StandardTestDispatcher(testScheduler)).load() as PlanStoreLoad.Loaded).snapshot
@@ -163,7 +164,14 @@ class CreationDraftCodecTest {
         val snapshot = PlanSnapshot(plans, creationDraft = draft)
         val root = Json.parseToJsonElement(encoded(snapshot)).jsonObject
         val legacy = JsonObject(root - "next_plan_ordinal").with("version", JsonPrimitive(4)).with("entries",
-            JsonArray(root.getValue("entries").jsonArray.map { JsonObject(it.jsonObject - "kept_conflicts") })).toString()
+            JsonArray(root.getValue("entries").jsonArray.map { entry ->
+                // Version 4 saved reports as minutes: 20 for done, 0 for missed.
+                val reports = entry.jsonObject.getValue("check_ins").jsonObject.mapValues { (_, report) ->
+                    val status = report.jsonObject.getValue("status").jsonPrimitive.content
+                    JsonObject(mapOf("status" to JsonPrimitive(status), "actual_minutes" to JsonPrimitive(if (status == "done") 20 else 0)))
+                }
+                JsonObject(entry.jsonObject - "kept_conflicts" + ("check_ins" to JsonObject(reports)))
+            })).toString()
         assertEquals(PlanStoreLoad.Loaded(snapshot), decode(legacy))
         val kept = snapshot.copy(plans = plans.map { it.copy(keptConflicts = mapOf("study-1" to setOf("a".repeat(64)))) })
         assertEquals(PlanStoreLoad.Loaded(kept), roundTrip(kept))

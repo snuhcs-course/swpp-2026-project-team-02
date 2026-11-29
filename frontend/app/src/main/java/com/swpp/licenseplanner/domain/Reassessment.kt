@@ -93,7 +93,7 @@ object Reassessment {
     /** The first study ID above every current study row and every retained report or conflict key. */
     fun firstNewStudyId(plan: SessionPlan): String {
         val keys = plan.current.schedules.map { it.scheduleId }.filter(SessionPlan::isStudyId) +
-            plan.checkIns.keys + plan.keptConflicts.keys
+            plan.checkIns.keys + plan.legacyReportMinutes.keys + plan.keptConflicts.keys
         val highest = keys.mapNotNull { studyId.matchEntire(it)?.groupValues?.get(1)?.toLongOrNull() }.maxOrNull() ?: 0L
         return "study-${Math.incrementExact(highest)}"
     }

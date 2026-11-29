@@ -2,6 +2,7 @@ package com.swpp.licenseplanner.domain
 
 import com.swpp.licenseplanner.data.model.StudyPlanRequest
 import com.swpp.licenseplanner.data.model.StudyPlanResponse
+import java.time.Duration
 
 /** Whether a session plan's shown rows may be sent for adjustment. */
 enum class PlanRecovery {
@@ -23,6 +24,9 @@ enum class PlanRecovery {
  * [checkIns] holds this plan's study reports by study-row ID; IDs repeat across plans, so a report
  * belongs only to its own plan. A report whose row is no longer shown is kept but never treated as
  * a current session's report.
+ * [legacyReportMinutes] holds partly reports saved as actual minutes by an older version whose row
+ * is not shown. They are never shown or counted, keep their IDs reserved, and become percent
+ * reports when their row is shown again ([withRestoredLegacyReports]).
  */
 data class SessionPlan(
     val ordinal: Int,
@@ -35,6 +39,7 @@ data class SessionPlan(
     val checkIns: Map<String, StudyCheckIn> = emptyMap(),
     /** Timing-only digests for exact acknowledged conflicts, scoped to this plan and study row. */
     val keptConflicts: Map<String, Set<String>> = emptyMap(),
+    val legacyReportMinutes: Map<String, Int> = emptyMap(),
 ) {
     val studyCount: Int get() = current.schedules.count { !it.scheduleId.startsWith(EXTERNAL_PREFIX) }
 
@@ -56,7 +61,28 @@ data class SessionPlan(
      */
     fun withCheckIn(scheduleId: String, checkIn: StudyCheckIn): SessionPlan? {
         if (!isStudy(scheduleId) || !checkIn.isValid) return null
-        return copy(checkIns = checkIns + (scheduleId to checkIn))
+        return copy(checkIns = checkIns + (scheduleId to checkIn), legacyReportMinutes = legacyReportMinutes - scheduleId)
+    }
+
+    /** The scheduled minutes of study row [scheduleId], or null when it is not a current row with a readable span. */
+    fun scheduledMinutes(scheduleId: String): Long? {
+        val row = current.schedules.firstOrNull { it.scheduleId == scheduleId } ?: return null
+        val start = WireDateTime.parseOrNull(row.startDate) ?: return null
+        val end = WireDateTime.parseOrNull(row.endDate) ?: return null
+        return Duration.between(start, end).toMinutes().takeIf { it > 0 }
+    }
+
+    /**
+     * This plan with every legacy minutes report whose row is now a current study row turned into a
+     * percent report by that row's scheduled duration. Reports of other rows, and legacy reports of
+     * rows that are still absent, are unchanged; this plan itself is returned when nothing restores.
+     */
+    fun withRestoredLegacyReports(): SessionPlan {
+        val restored = legacyReportMinutes.mapNotNull { (id, minutes) ->
+            if (!isStudy(id)) null else scheduledMinutes(id)?.let { id to StudyCheckIn.partlyFromMinutes(minutes, it) }
+        }.toMap()
+        if (restored.isEmpty()) return this
+        return copy(checkIns = checkIns + restored, legacyReportMinutes = legacyReportMinutes - restored.keys)
     }
 
     companion object {

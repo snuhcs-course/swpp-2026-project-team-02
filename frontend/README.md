@@ -99,10 +99,10 @@ implemented.
   returned study rows through the existing plan screen.
 - **Remaining study re-plan.** The [backend batch endpoint](../backend/FRONTEND_INTEGRATION_GUIDE.md#remaining-work-re-planning)
   is implemented on this branch. The Android flow is available for new and
-  reopened plans. Its review shows scheduled, actual and remaining minutes
-  before confirmation. Done rows contribute zero. Missed and unreported rows
-  contribute their scheduled duration. A partly completed 60-minute row with
-  20 minutes reported contributes 40 minutes. A reported positive remainder
+  reopened plans. Its review shows scheduled minutes, progress and remaining
+  minutes before confirmation. Done rows contribute zero. Missed and unreported
+  rows contribute their scheduled duration. A partly completed 60-minute row
+  reported at 40% contributes 36 minutes. A reported positive remainder
   gets a fresh row ID, with its prior report kept locally under the original
   ID. Placement uses the plan's saved calendar intervals and preserves all
   existing phone events. The UI distinguishes local save retry from
@@ -716,9 +716,9 @@ created before this storage existed, cannot be recovered from the server,
 whose list lacks the original creation inputs. Form input that was not
 explicitly saved as a draft, navigation and the moved-session tag are not saved.
 
-**Snapshot versions.** Saving writes snapshot version 6, which retains the next
+**Snapshot versions.** Saving writes snapshot version 7, which retains the next
 plan number even when the newest plan is deleted. Version 5 added plan-scoped
-timing-only conflict digests. Each entry keeps that plan's study-session reports (status and actual minutes) by study-row ID;
+timing-only conflict digests. Each entry keeps that plan's study-session reports (status and progress percent) by study-row ID;
 identical IDs in two plans never share a report, and a report whose row is no
 longer in the plan is kept but not shown as a current session's. Next to the
 entries, version 4 has an optional slot for one unfinished plan creation: the
@@ -764,10 +764,22 @@ outcome write fails, the result stays unsaved in memory and local retry writes t
 same plan plus draft removal without another generation. Ending the process before
 that succeeds restores the earlier saved draft, not the unsaved result or request.
 
-Versions 1 through 5 still load. Versions 1 and 2 load without reports, v3
-retains reports, v4 also retains drafts, and v5 retains conflict decisions.
-Older snapshots use the highest saved plan number plus one. The next save
-writes version 6. To downgrade after a version 6 save, use a compatible backup.
+Versions 1 through 6 still load. Versions 1 and 2 load without reports, v3
+retains reports, v4 also retains drafts, v5 retains conflict decisions, and v6
+retains the next plan number. Older snapshots without that number use the
+highest saved plan number plus one; plan numbers, the saved draft and kept
+conflict decisions of a version 6 file load unchanged. The next save writes
+version 7. Version 3 to 6 reports saved actual minutes, so they convert when
+loaded: 다 했어요 becomes 100% and 못 했어요 0%, and 일부 했어요 becomes its
+actual minutes ÷ the row's scheduled minutes as a percent, rounded to the
+nearest whole percent and kept between 1% and 99%. For example, 20 minutes on
+a 60-minute row shows 33%, and 75 minutes shows 99%. These percents are
+estimates of the earlier effort as progress. A 일부 했어요 report whose row is
+no longer in the plan keeps its minutes, is neither shown nor counted, and
+converts the same way if a validated reload or adjustment restores that row.
+Loading does not rewrite the file. Downgrading is not supported: an older build
+cannot open plans saved as version 7, and using one requires clearing the
+app's data, which deletes its saved plans and draft.
 
 To delete a plan, scroll to 「계획 삭제」 in its plan view and confirm. Live
 mode removes the server copy before saving the removal on this device. Demo
@@ -1613,16 +1625,21 @@ once its week is shown again (for example after changing weeks or reopening the
 plan). A session that already has a report keeps it and stays editable, even
 after an adjustment or move places it on a later date.
 
-The editor shows the plan, topic, scheduled time and planned duration, then the
-status (다 했어요 / 일부 했어요 / 못 했어요; none is preselected for a new report) and
-the actual minutes as a separate field. 다 했어요 suggests the planned minutes;
-both 다 했어요 and 일부 했어요 accept any positive whole number of minutes, including
-more than planned; 못 했어요 disables the field and saves 0. Invalid entries show
-an error and keep the saved report. 기록 저장하기 / 기록 수정하기 saves explicitly
+The editor shows the plan, topic, scheduled time and planned duration, then a
+진행률 bar with a typed percent field beside it (whole numbers 0 to 100), then
+the status (다 했어요 / 일부 했어요 / 못 했어요). A new report opens at 0% with no
+status selected. 다 했어요 sets 100% and 못 했어요 sets 0%; 일부 했어요 keeps a
+value from 1% to 99% and sets 50% from 0% or 100%. Any bar or field input
+selects the status for its value, even when the value does not change: 100% is
+다 했어요, 0% is 못 했어요 and anything between is 일부 했어요. So tapping the bar
+at 0%, typing 0, or a TalkBack decrease at 0% records 못 했어요, while only
+focusing the field selects nothing. The app does not ask for actual minutes.
+Invalid entries (blank, above 100, negative, decimal or text) show an error
+beside the field, a missing status shows an error beside the status choices,
+and either keeps the saved report. 기록 저장하기 / 기록 수정하기 saves explicitly
 and returns to the plan or session detail unless the saved report offers a follow-up. 취소 or back
-writes nothing before saving. Rows show the saved status
-and actual minutes (for example 다 했어요 · 실제 20분) apart from the scheduled
-duration.
+writes nothing before saving. Rows show the saved status and percent (for
+example 일부 · 40%) apart from the scheduled duration.
 
 If the save fails, the editor says 공부 기록을 저장하지 못했어요 and offers
 다시 저장하기; after closing it, the row shows the edit with 저장 안 됨 and the plan
@@ -1656,8 +1673,8 @@ uses the save and reload behavior below. Calendar export stays separate.
 The plan view of a generated or reopened plan offers **남은 공부 다시 계획하기**
 (일정 조정 does not) independently
 of single-session movement and reporting. Its scrollable review identifies the
-selected plan, each current study row's status and planned/actual/remaining
-minutes, and the total. Cancel writes nothing. A zero total shows
+selected plan, each current study row's status and planned minutes, progress and
+remaining minutes, and the total. Cancel writes nothing. A zero total shows
 다시 배치할 남은 공부가 없어요 with no request or save. Explicit confirmation
 (**남은 공부 다시 배치하기**) submits exactly one batch. The result lists the
 accepted session count/minutes and complete dated times; 계획 보기 returns to
@@ -1715,7 +1732,7 @@ and requires a fresh review. Lost/malformed responses, conflicts and server/stor
 failures require explicit selected-plan reload, with no mutation replay after
 restart. Accepted rows show saving, saved, or unsaved accurately; **다시 저장하기**
 retries only that captured local snapshot and settles only its matching result.
-Existing v1–v5 collections still load without rewriting; explicit saves use v5.
+Existing v1–v6 collections still load without rewriting; explicit saves use v7.
 Replaced partly/missed source reports remain stored under their old IDs and leave
 the current schedule. The fresh remainder starts unreported. Calendar copies need
 the existing separate export flow and are never synchronized by this action.
@@ -1723,10 +1740,14 @@ the existing separate export flow and are never synchronized by this action.
 ## Remaining study calculation
 
 Remaining work uses each current study row's scheduled whole minutes: done → 0,
-missed or unreported → the full duration, partly → max(planned − actual, 0).
-A done/20, partly/20, missed/0 and unreported set of four 60-minute rows contributes
-0 + 40 + 60 + 60 = 160 minutes. Partial effort at or above the planned time
-contributes zero without changing the report. Overdue, in-progress and future
+missed or unreported → the full duration, partly → planned × (100 − percent) ÷ 100
+rounded up to whole minutes. A done (100%), partly 25%, missed (0%) and unreported
+set of four 60-minute rows contributes 0 + 45 + 60 + 60 = 165 minutes, and a
+45-minute row at 33% contributes 31. A partly report never leaves zero: at 99% a
+60-minute row leaves 1 minute and a 120-minute row leaves 2. This includes older
+reports that were converted from actual minutes at or above the planned time,
+which used to leave nothing and now leave that remainder. The remainder is
+placed only under the existing short-remainder rules. Overdue, in-progress and future
 unreported rows all contribute their full duration; external rows and reports for
 absent rows contribute nothing.
 
@@ -1734,7 +1755,7 @@ Unreported rows retain their IDs. Positive reported remainders receive fresh IDs
 above current study rows and all historical report and calendar acknowledgment
 keys. Reports and acknowledgment maps stay under their original IDs; new rows
 start unreported. Re-planning an unreported remainder uses its current duration,
-so previous actual minutes are not subtracted again. Unsupported durations or
+so previous progress is not subtracted again. Unsupported durations or
 exhausted numeric IDs are refused visibly.
 
 The local demo batch places complete sessions in source start/end/numeric-ID

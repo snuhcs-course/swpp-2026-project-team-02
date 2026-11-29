@@ -30,7 +30,7 @@ class ReassessmentViewModelTest {
     /** Plan 1: one past reported row and three unreported rows after [now]. */
     private val a = SessionPlan.register(1, RemainingStudyFixtures.original.copy(assessmentResults = firstDiagnostic),
         StudyPlanResponse(listOf(row(1, 12), row(2, 17), row(3, 18), row(4, 19)), scheduleCsvFile = "plans/a.csv"), false)
-        .copy(checkIns = mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Done, 60)))
+        .copy(checkIns = mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Done, 100)))
     private val b = a.copy(ordinal = 2, scheduleCsvFile = "plans/b.csv", current = a.current.copy(scheduleCsvFile = "plans/b.csv"))
 
     private val topics = listOf(

@@ -43,7 +43,7 @@ class CalendarConflictsViewModelTest {
     private val request = (RequestMapper.map(TestFixtures.completeState(start = day, exam = day.plusWeeks(6))) as MappingResult.Ready).request
     private val rows = listOf(ScheduleRow("study-1", "2031/03/03/18/00", "2031/03/03/19/00", "원래 토픽"))
     private fun plan(ordinal: Int) = SessionPlan.register(ordinal, request, StudyPlanResponse(rows, scheduleCsvFile = "old-$ordinal"), false)
-        .copy(checkIns = mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Done, 20)))
+        .copy(checkIns = mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Done, 100)))
     private val draft = CreationDraft(TestFixtures.completeState(start = day, exam = day.plusWeeks(6)).copy(level = CurrentLevel.ADVANCED), CreationStep.QUESTIONS, 2)
     private val source = PlanSnapshot(listOf(plan(1), plan(2)), creationDraft = draft)
 
@@ -492,7 +492,7 @@ class CalendarConflictsViewModelTest {
         assertEquals(MoveSave.Saved, (feedback.state as AdjustmentState.Success).save)
         assertTrue(vm.startCheckIn(2, "study-1"))
         vm.chooseCheckInStatus(StudyCheckInStatus.Partly)
-        vm.setCheckInMinutes("12")
+        vm.setCheckInPercentText("12")
         assertTrue(vm.saveCheckIn())
         advanceUntilIdle()
         val report = vm.checkIn.value

@@ -83,7 +83,7 @@ fun RemainingStudyScreen(
                             }
                             Text("${contribution.source.topic} · $status", style = MaterialTheme.typography.titleSmall, color = Ink)
                             Note(remainingDatedTime(contribution.source.startDate, contribution.source.endDate))
-                            Note("예정 ${contribution.plannedMinutes}분 · 실제 ${contribution.report?.actualMinutes?.let { "${it}분" } ?: "기록 없음"} · 남은 시간 ${contribution.remainingMinutes}분")
+                            Note("예정 ${contribution.plannedMinutes}분 · 진행률 ${contribution.report?.let { "${it.percent}%" } ?: "기록 없음"} · 남은 시간 ${contribution.remainingMinutes}분")
                         }
                     }
                     Note("저장된 캘린더 시간을 사용해요. 현재 캘린더를 다시 읽거나 일정을 추가하지 않아요.")

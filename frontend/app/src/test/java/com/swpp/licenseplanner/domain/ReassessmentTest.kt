@@ -55,11 +55,26 @@ class ReassessmentTest {
     @Test fun keptRowsAreReportedFutureRowsAndNewIdsAvoidRetainedKeys() {
         val plan = SessionPlan.register(1, RemainingStudyFixtures.original, StudyPlanResponse(rows), true).copy(
             checkIns = mapOf("study-2" to StudyCheckIn(StudyCheckInStatus.Partly, 20),
-                "study-1" to StudyCheckIn(StudyCheckInStatus.Done, 60),
-                "study-15" to StudyCheckIn(StudyCheckInStatus.Done, 30)))
+                "study-1" to StudyCheckIn(StudyCheckInStatus.Done, 100),
+                "study-15" to StudyCheckIn(StudyCheckInStatus.Done, 100)))
         assertEquals(setOf("study-2"), Reassessment.keepIds(plan, replanFrom))
         assertEquals("study-16", Reassessment.firstNewStudyId(plan))
         assertEquals("study-5", Reassessment.firstNewStudyId(plan.copy(checkIns = emptyMap())))
+    }
+
+    @Test fun newIdsAvoidReportsKeptAsMinutesForAbsentRows() {
+        val plan = SessionPlan.register(1, RemainingStudyFixtures.original, StudyPlanResponse(rows), true)
+            .copy(legacyReportMinutes = mapOf("study-30" to 20))
+        assertEquals("study-31", Reassessment.firstNewStudyId(plan))
+        assertEquals("study-5", Reassessment.firstNewStudyId(plan.copy(legacyReportMinutes = emptyMap())))
+
+        // A reload that shows the original row again converts its report; a fresh row does not inherit it.
+        val fresh = ScheduleRow("study-31", "2026/12/07/18/00", "2026/12/07/18/40", "새 일정")
+        assertNull(plan.copy(current = StudyPlanResponse(rows + fresh)).withRestoredLegacyReports().checkInFor("study-31"))
+        val restoredRow = ScheduleRow("study-30", "2026/12/08/18/00", "2026/12/08/18/40", "복원")
+        val restored = plan.copy(current = StudyPlanResponse(rows + restoredRow)).withRestoredLegacyReports()
+        assertEquals(StudyCheckIn(StudyCheckInStatus.Partly, 50), restored.checkInFor("study-30"))
+        assertTrue(restored.legacyReportMinutes.isEmpty())
     }
 
     @Test fun startedRevisableRowExpiresThePreview() {

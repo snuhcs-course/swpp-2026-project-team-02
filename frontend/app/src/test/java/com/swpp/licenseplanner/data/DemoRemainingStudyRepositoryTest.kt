@@ -43,7 +43,7 @@ class DemoRemainingStudyRepositoryTest {
 
     @Test fun protectedOverlapsRemainButPlacedRowsAvoidThemAndMayTouchTheirEnd() {
         val source = fixture.plan().copy(current = StudyPlanResponse(listOf(fixture.row(1), fixture.row(2),
-            fixture.row(5).copy(scheduleId = "external-1"))), checkIns = mapOf("study-2" to StudyCheckIn(StudyCheckInStatus.Done, 1)))
+            fixture.row(5).copy(scheduleId = "external-1"))), checkIns = mapOf("study-2" to StudyCheckIn(StudyCheckInStatus.Done, 100)))
         val result = (replan(source) as AdjustmentOutcome.Success).response
         assertEquals("2026/11/16/19/00", result.schedules.single { it.scheduleId == "study-1" }.startDate)
         assertEquals(source.current.schedules.drop(1).toSet(), result.schedules.filter { it.scheduleId != "study-1" }.toSet())

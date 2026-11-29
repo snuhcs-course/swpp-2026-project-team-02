@@ -270,8 +270,8 @@ data class ManualDraft(val newStart: LocalDateTime? = null, val confirmOutsideAv
 enum class CheckInInputError {
     /** No status has been chosen yet. */
     StatusRequired,
-    /** Done or partly needs a positive whole number of minutes that fits an [Int]. */
-    InvalidMinutes,
+    /** The typed progress is not a whole percent from 0 to 100. */
+    InvalidPercent,
 }
 
 /** Where the explicit save of an edited report stands. */
@@ -287,28 +287,26 @@ enum class CheckInSave {
 
 /**
  * The report editor for one study row of one plan, captured when it opened. [committed] is the
- * saved report it started from (null: unreported) and [status] is null until the learner chooses
- * one. [plannedMinutes] is the scheduled duration, only a suggestion for done. [minutesEdited]
- * records that the minutes are the learner's own (or a saved report's), so choosing a status no
- * longer replaces them.
+ * saved report it started from (null: unreported). [percent] is the last valid progress shown on
+ * the bar and [percentText] what the field holds, which may be invalid until saving. [status] is
+ * null until the learner gives any input; every input selects the status of its resulting percent.
  */
 data class CheckInEditor(
     val planOrdinal: Int,
     val scheduleId: String,
-    val plannedMinutes: Int,
     val committed: StudyCheckIn?,
     val status: StudyCheckInStatus?,
-    val minutesText: String,
-    val minutesEdited: Boolean,
+    val percent: Int,
+    val percentText: String,
     val error: CheckInInputError? = null,
     val save: CheckInSave = CheckInSave.Editing,
     val followUp: RemainingContribution? = null,
 ) {
-    /** Minutes can be typed only for done or partly, before saving. */
-    val minutesEnabled: Boolean get() = save == CheckInSave.Editing && status != null && status != StudyCheckInStatus.Missed
-
     /** The report the current input would save, or null when it cannot be saved. */
-    val candidate: StudyCheckIn? get() = status?.let { StudyCheckIn.fromInput(it, minutesText) }
+    val candidate: StudyCheckIn? get() {
+        val typed = StudyCheckIn.parsePercent(percentText) ?: return null
+        return status?.let { StudyCheckIn(it, typed) }?.takeIf { it.isValid }
+    }
 }
 
 /**
@@ -2106,39 +2104,54 @@ class PlanFormViewModel(
         if (generating || busy || !storageReady || _checkIn.value?.save == CheckInSave.Saving) return false
         if (!canReport(ordinal, scheduleId)) return false
         val plan = plan(ordinal) ?: return false
-        val planned = PlanGrouping.sessions(plan.current.schedules)
-            .firstOrNull { it.scheduleId == scheduleId }?.durationMinutes ?: return false
+        if (PlanGrouping.sessions(plan.current.schedules).none { it.scheduleId == scheduleId }) return false
         val committed = plan.checkInFor(scheduleId)
-        val minutes = committed?.actualMinutes?.takeIf { committed.status != StudyCheckInStatus.Missed }
+        val percent = committed?.percent ?: 0
         _checkIn.value = CheckInEditor(
             planOrdinal = ordinal,
             scheduleId = scheduleId,
-            plannedMinutes = planned.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
             committed = committed,
             status = committed?.status,
-            minutesText = minutes?.toString().orEmpty(),
-            minutesEdited = minutes != null,
+            percent = percent,
+            percentText = percent.toString(),
         )
         return true
     }
 
     /**
-     * Chooses the status being edited. Done suggests the scheduled minutes and partly asks for
-     * them, unless the learner already entered minutes; missed keeps them aside and saves zero.
+     * Chooses the status being edited: done is 100, missed is 0, and partly keeps a shown 1 to 99
+     * or becomes 50.
      */
     fun chooseCheckInStatus(status: StudyCheckInStatus) = _checkIn.update { editor ->
         if (editor == null || editor.save != CheckInSave.Editing) return@update editor
-        val minutes = when {
-            editor.minutesEdited || status == StudyCheckInStatus.Missed -> editor.minutesText
-            status == StudyCheckInStatus.Done -> editor.plannedMinutes.takeIf { it > 0 }?.toString().orEmpty()
-            else -> ""
-        }
-        editor.copy(status = status, minutesText = minutes, error = null)
+        val percent = StudyCheckIn.onStatus(status, editor.percent)
+        editor.copy(status = status, percent = percent, percentText = percent.toString(), error = null)
     }
 
-    /** Replaces the typed actual minutes for done or partly; the text is validated only on save. */
-    fun setCheckInMinutes(text: String) = _checkIn.update { editor ->
-        if (editor == null || !editor.minutesEnabled) editor else editor.copy(minutesText = text, minutesEdited = true, error = null)
+    /**
+     * Applies a bar value from 0 to 100. It selects the status of that value even when the value is
+     * unchanged, so input at 0 records missed.
+     */
+    fun setCheckInPercent(percent: Int) = _checkIn.update { editor ->
+        if (editor == null || editor.save != CheckInSave.Editing) return@update editor
+        val value = percent.coerceIn(0, 100)
+        editor.copy(status = StudyCheckIn.statusFor(value), percent = value, percentText = value.toString(), error = null)
+    }
+
+    /** Selects the status of the percent the editor already shows, for a bar tap that moves nothing. */
+    fun confirmCheckInPercent() {
+        _checkIn.value?.let { setCheckInPercent(it.percent) }
+    }
+
+    /**
+     * Replaces the typed percent. A valid whole percent moves the bar and selects its status; any
+     * other text keeps the earlier percent and status and is reported only when saving.
+     */
+    fun setCheckInPercentText(text: String) = _checkIn.update { editor ->
+        if (editor == null || editor.save != CheckInSave.Editing) return@update editor
+        val value = StudyCheckIn.parsePercent(text)
+        if (value == null) editor.copy(percentText = text, error = null)
+        else editor.copy(status = StudyCheckIn.statusFor(value), percent = value, percentText = text, error = null)
     }
 
     /**
@@ -2156,7 +2169,7 @@ class PlanFormViewModel(
             return false
         }
         val report = editor.candidate ?: run {
-            _checkIn.value = editor.copy(error = CheckInInputError.InvalidMinutes)
+            _checkIn.value = editor.copy(error = CheckInInputError.InvalidPercent)
             return false
         }
         val updated = plan(editor.planOrdinal)?.withCheckIn(editor.scheduleId, report) ?: return false
@@ -2400,9 +2413,12 @@ class PlanFormViewModel(
         _planDeletion.value = PlanDeletion(ordinal, PlanDeletionStatus.Deleted)
     }
 
-    /** Changes only the entry [ordinal]; every other plan stays as it is. */
+    /**
+     * Changes only the entry [ordinal]; every other plan stays as it is. A legacy minutes report whose
+     * row the change shows again becomes a percent report in the same update.
+     */
     private fun updatePlan(ordinal: Int, transform: (SessionPlan) -> SessionPlan) =
-        _plans.update { plans -> plans.map { if (it.ordinal == ordinal) transform(it) else it } }
+        _plans.update { plans -> plans.map { if (it.ordinal == ordinal) transform(it).withRestoredLegacyReports() else it } }
 
     /**
      * A live request is sent only after a snapshot that treats it as unresolved has been saved,

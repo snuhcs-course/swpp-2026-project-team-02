@@ -1,5 +1,6 @@
 package com.swpp.licenseplanner.data
 
+import com.swpp.licenseplanner.TestFixtures
 import com.swpp.licenseplanner.data.model.AssessmentResult
 import com.swpp.licenseplanner.data.model.AssessmentResults
 import com.swpp.licenseplanner.data.model.AvailabilitySnapshot
@@ -8,6 +9,7 @@ import com.swpp.licenseplanner.data.model.StudyPlanRequest
 import com.swpp.licenseplanner.data.model.StudyPlanResponse
 import com.swpp.licenseplanner.data.model.TimeWindow
 import com.swpp.licenseplanner.domain.CERTIFICATION_ID
+import com.swpp.licenseplanner.domain.CreationStep
 import com.swpp.licenseplanner.domain.PlanRecovery
 import com.swpp.licenseplanner.domain.SessionPlan
 import com.swpp.licenseplanner.domain.StudyCheckIn
@@ -21,8 +23,10 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -149,7 +153,7 @@ class PlanSnapshotTest {
 
     @Test fun keptDigestsRoundTripWithReportsRecoveryAndHistoricalStudyIds() {
         val kept = planA.copy(keptConflicts = mapOf("study-1" to setOf("a".repeat(64)), "historical" to setOf("b".repeat(64))),
-            checkIns = mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Done, 20)))
+            checkIns = mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Done, 100)))
         val snapshot = live.copy(plans = listOf(kept, planB))
         assertEquals(PlanStoreLoad.Loaded(snapshot), decode(encoded(snapshot)))
         for (value in listOf(JsonNull, JsonObject(mapOf("study-1" to JsonArray(emptyList()))),
@@ -267,7 +271,7 @@ class PlanSnapshotTest {
         for ((case, corrupted) in malformed) {
             assertEquals(case, PlanStoreLoad.Failed(PlanLoadFailure.Malformed), decode(corrupted))
         }
-        for (version in listOf(0, 7)) {
+        for (version in listOf(0, 8)) {
             assertEquals("version $version", PlanStoreLoad.Failed(PlanLoadFailure.Unsupported), decode(edit(text) { it.with("version", JsonPrimitive(version)) }))
         }
     }
@@ -286,7 +290,7 @@ class PlanSnapshotTest {
             Triple("unreadable", text.encodeToByteArray(), PlanLoadFailure.Unreadable),
             Triple("malformed", "{\"version\":1,".encodeToByteArray(), PlanLoadFailure.Malformed),
             Triple("invalid utf-8", byteArrayOf(0x7b, 0xff.toByte(), 0x7d), PlanLoadFailure.Malformed),
-            Triple("future version", edit(text) { it.with("version", JsonPrimitive(7)) }.encodeToByteArray(), PlanLoadFailure.Unsupported),
+            Triple("future version", edit(text) { it.with("version", JsonPrimitive(8)) }.encodeToByteArray(), PlanLoadFailure.Unsupported),
             Triple("other scope", encoded(scope = PlanStorageScope.of(false, "http://other/api/v1")).encodeToByteArray(), PlanLoadFailure.Invalid),
         )
         for ((case, saved, reason) in cases) {
@@ -324,10 +328,19 @@ class PlanSnapshotTest {
 
     // --- Version 1 compatibility and retained availability context ---
 
+    /** The reports as minutes of a 60-minute row, the way versions 3 to 6 stored them. */
+    private fun minutesReports(reports: JsonElement): JsonElement = JsonObject(reports.jsonObject.mapValues { (_, report) ->
+        val percent = report.jsonObject["percent"]?.jsonPrimitive?.intOrNull ?: return@mapValues report
+        val minutes = if (report.jsonObject.getValue("status").jsonPrimitive.content == "done") 20 else percent * 60 / 100
+        JsonObject(report.jsonObject - "percent" + ("actual_minutes" to JsonPrimitive(minutes)))
+    })
+
     /** The same collection as an earlier build wrote it: version 3, without a creation draft. */
     private fun versionThree(text: String = encoded()): String = edit(text) { root ->
         JsonObject(root - "creation_draft" - "next_plan_ordinal").with("version", JsonPrimitive(3)).with("entries",
-            JsonArray(root.getValue("entries").jsonArray.map { JsonObject(it.jsonObject - "kept_conflicts") }))
+            JsonArray(root.getValue("entries").jsonArray.map { entry ->
+                JsonObject(entry.jsonObject - "kept_conflicts").with("check_ins", minutesReports(entry.jsonObject.getValue("check_ins")))
+            }))
     }
 
     /** The same collection as an earlier build wrote it: version 2, without study reports. */
@@ -370,7 +383,7 @@ class PlanSnapshotTest {
         "d.csv",
     )
 
-    @Test fun versionOneCollectionLoadsWithoutRewriteAndTheNextSaveIsVersionSix() = runTest {
+    @Test fun versionOneCollectionLoadsWithoutRewriteAndTheNextSaveIsVersionSeven() = runTest {
         val legacy = versionOne().encodeToByteArray()
         val bytes = MemoryPlanBytes(legacy.copyOf())
         val first = store(bytes)
@@ -381,11 +394,11 @@ class PlanSnapshotTest {
         val updated = PlanSnapshot(live.plans + contextPlan)
         assertTrue(first.save(updated))
         val saved = Json.parseToJsonElement(bytes.committed!!.decodeToString()).jsonObject
-        assertEquals(JsonPrimitive(6), saved["version"])
+        assertEquals(JsonPrimitive(7), saved["version"])
         assertEquals(PlanStoreLoad.Loaded(updated), store(bytes).load())
     }
 
-    @Test fun versionTwoCollectionLoadsUnreportedWithoutRewriteAndTheNextSaveIsVersionSix() = runTest {
+    @Test fun versionTwoCollectionLoadsUnreportedWithoutRewriteAndTheNextSaveIsVersionSeven() = runTest {
         val legacy = versionTwo(encoded(PlanSnapshot(live.plans + contextPlan))).encodeToByteArray()
         val bytes = MemoryPlanBytes(legacy.copyOf())
         val first = store(bytes)
@@ -398,15 +411,15 @@ class PlanSnapshotTest {
         assertArrayEquals(legacy, bytes.committed)
 
         val reported = PlanSnapshot(loaded.snapshot.plans.map { plan ->
-            if (plan.ordinal == 2) plan.withCheckIn("study-1", StudyCheckIn(StudyCheckInStatus.Done, 20))!! else plan
+            if (plan.ordinal == 2) plan.withCheckIn("study-1", StudyCheckIn(StudyCheckInStatus.Done, 100))!! else plan
         })
         assertTrue(first.save(reported))
         val saved = Json.parseToJsonElement(bytes.committed!!.decodeToString()).jsonObject
-        assertEquals(JsonPrimitive(6), saved["version"])
+        assertEquals(JsonPrimitive(7), saved["version"])
         assertEquals(PlanStoreLoad.Loaded(reported), store(bytes).load())
     }
 
-    @Test fun versionThreeCollectionLoadsWithReportsAndNoDraftWithoutRewriteAndTheNextSaveIsVersionSix() = runTest {
+    @Test fun versionThreeCollectionLoadsWithReportsAndNoDraftWithoutRewriteAndTheNextSaveIsVersionSeven() = runTest {
         val reportedPlans = PlanSnapshot(live.plans.map { plan ->
             if (plan.ordinal == 2) plan.withCheckIn("study-1", StudyCheckIn(StudyCheckInStatus.Partly, 45))!! else plan
         }, inFlightAdjustmentOrdinal = 2)
@@ -423,9 +436,107 @@ class PlanSnapshotTest {
 
         assertTrue(first.save(loaded))
         val saved = Json.parseToJsonElement(bytes.committed!!.decodeToString()).jsonObject
-        assertEquals(JsonPrimitive(6), saved["version"])
+        assertEquals(JsonPrimitive(7), saved["version"])
         assertFalse("creation_draft" in saved)
         assertEquals(PlanStoreLoad.Loaded(loaded), store(bytes).load())
+    }
+
+    // --- Version 6 minutes reports ---
+
+    private val versionSixFixture get() = TestFixtures.versionSixPlanStore()
+
+    private val sixReports = mapOf(
+        "study-1" to StudyCheckIn(StudyCheckInStatus.Done, 100),
+        "study-2" to StudyCheckIn(StudyCheckInStatus.Partly, 33),
+        "study-3" to StudyCheckIn(StudyCheckInStatus.Partly, 99),
+        "study-4" to StudyCheckIn(StudyCheckInStatus.Missed, 0),
+    )
+
+    @Test fun versionSixStoreConvertsReportsKeepsEverythingElseAndLeavesItsBytesUntilTheNextSave() = runTest {
+        val legacy = versionSixFixture.encodeToByteArray()
+        val bytes = MemoryPlanBytes(legacy.copyOf())
+        val first = store(bytes)
+        val loaded = (first.load() as PlanStoreLoad.Loaded).snapshot
+        assertEquals(0, bytes.writes)
+        assertArrayEquals(legacy, bytes.committed)
+
+        assertEquals(listOf(1, 3, 4), loaded.plans.map { it.ordinal })
+        assertEquals(9, loaded.nextOrdinal)
+        assertEquals(CreationStep.QUESTIONS, loaded.creationDraft!!.step)
+        assertEquals(1, loaded.creationDraft!!.questionIndex)
+        val (one, three) = loaded.plans
+        assertEquals(sixReports, one.checkIns)
+        assertEquals(sixReports, sixReports.keys.associateWith { one.checkInFor(it) })
+        assertEquals(mapOf("study-5" to 20), one.legacyReportMinutes)
+        assertNull(one.checkInFor("study-5"))
+        assertEquals(mapOf("study-2" to setOf("a".repeat(64))), one.keptConflicts)
+        assertEquals(mapOf("study-1" to setOf("b".repeat(64), "c".repeat(64))), three.keptConflicts)
+        assertEquals(mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Missed, 0)), three.checkIns)
+
+        assertTrue(first.save(loaded))
+        val saved = Json.parseToJsonElement(bytes.committed!!.decodeToString()).jsonObject
+        assertEquals(JsonPrimitive(7), saved["version"])
+        assertEquals(JsonPrimitive(9), saved["next_plan_ordinal"])
+        val reports = saved.getValue("entries").jsonArray[0].jsonObject.getValue("check_ins").jsonObject
+        assertEquals(Json.parseToJsonElement("""{"status":"partly","percent":33}"""), reports["study-2"])
+        assertEquals(Json.parseToJsonElement("""{"status":"partly","actual_minutes":20}"""), reports["study-5"])
+        assertEquals(PlanStoreLoad.Loaded(loaded), store(bytes).load())
+    }
+
+    @Test fun versionSixKeepsItsNextOrdinalAcrossADeletion() {
+        val loaded = (decode(versionSixFixture) as PlanStoreLoad.Loaded).snapshot
+        assertEquals(9, loaded.nextOrdinal)
+        val withoutNewest = loaded.copy(plans = loaded.plans.dropLast(1))
+        assertEquals(9, withoutNewest.nextOrdinal)
+        assertEquals(PlanStoreLoad.Loaded(withoutNewest), decode(encoded(withoutNewest)))
+    }
+
+    @Test fun versionSixRejectsPercentsAndMalformedMinutes() {
+        val invalid = mapOf(
+            "percent" to """{"study-1":{"status":"done","percent":100}}""",
+            "done with zero minutes" to """{"study-1":{"status":"done","actual_minutes":0}}""",
+            "missed with minutes" to """{"study-4":{"status":"missed","actual_minutes":30}}""",
+            "missing minutes" to """{"study-1":{"status":"done"}}""",
+        )
+        for ((case, raw) in invalid) {
+            assertEquals(case, PlanStoreLoad.Failed(PlanLoadFailure.Invalid),
+                decode(editEntry(versionSixFixture, 0) { it.with("check_ins", Json.parseToJsonElement(raw)) }))
+        }
+    }
+
+    @Test fun reportOfAnAbsentRowConvertsWhenItsRowIsShownAgain() {
+        val reloaded = (decode(encoded((decode(versionSixFixture) as PlanStoreLoad.Loaded).snapshot)) as PlanStoreLoad.Loaded).snapshot
+        val one = reloaded.plans[0]
+        assertEquals(mapOf("study-5" to 20), one.legacyReportMinutes)
+        assertNull(one.checkInFor("study-5"))
+
+        val restoredRow = ScheduleRow("study-5", "2026/11/02/18/00", "2026/11/02/18/40", "복원")
+        val back = one.copy(current = one.current.copy(schedules = one.current.schedules + restoredRow)).withRestoredLegacyReports()
+        assertEquals(StudyCheckIn(StudyCheckInStatus.Partly, 50), back.checkInFor("study-5"))
+        assertTrue(back.legacyReportMinutes.isEmpty())
+        assertEquals(sixReports, back.checkIns - "study-5")
+        assertEquals(one, one.withRestoredLegacyReports())
+
+        val saved = (decode(encoded(PlanSnapshot(listOf(back)))) as PlanStoreLoad.Loaded).snapshot.plans.single()
+        assertEquals(back, saved)
+    }
+
+    @Test fun anotherRowWithAnotherIdNeverInheritsALegacyReport() {
+        val one = (decode(versionSixFixture) as PlanStoreLoad.Loaded).snapshot.plans[0]
+        val fresh = ScheduleRow("study-6", "2026/11/02/18/00", "2026/11/02/18/40", "새 일정")
+        val shown = one.copy(current = one.current.copy(schedules = one.current.schedules + fresh)).withRestoredLegacyReports()
+        assertNull(shown.checkInFor("study-6"))
+        assertEquals(mapOf("study-5" to 20), shown.legacyReportMinutes)
+    }
+
+    @Test fun versionSevenAcceptsALegacyMinutesEntryOnlyForAnAbsentRow() {
+        val text = encoded((decode(versionSixFixture) as PlanStoreLoad.Loaded).snapshot)
+        assertTrue(decode(text) is PlanStoreLoad.Loaded)
+        val shown = editEntry(text, 0) { entry ->
+            val reports = entry.getValue("check_ins").jsonObject
+            entry.with("check_ins", JsonObject(reports - "study-5" + ("study-4" to Json.parseToJsonElement("""{"status":"partly","actual_minutes":20}"""))))
+        }
+        assertEquals(PlanStoreLoad.Failed(PlanLoadFailure.Invalid), decode(shown))
     }
 
     @Test fun legacyVersionsCarryingReportsAreInvalid() {
@@ -443,8 +554,8 @@ class PlanSnapshotTest {
     /** A and B share study IDs; A awaits a reload and keeps a report for a row it no longer shows. */
     private val reported = PlanSnapshot(
         listOf(
-            planA.copy(checkIns = mapOf("study-1" to report(StudyCheckInStatus.Partly, 45), "study-9" to report(StudyCheckInStatus.Done, 20))),
-            planB.copy(checkIns = mapOf("study-1" to report(StudyCheckInStatus.Missed, 0), "study-2" to report(StudyCheckInStatus.Done, Int.MAX_VALUE))),
+            planA.copy(checkIns = mapOf("study-1" to report(StudyCheckInStatus.Partly, 45), "study-9" to report(StudyCheckInStatus.Done, 100))),
+            planB.copy(checkIns = mapOf("study-1" to report(StudyCheckInStatus.Missed, 0), "study-2" to report(StudyCheckInStatus.Done, 100))),
             planC,
             planD,
         ),
@@ -459,13 +570,13 @@ class PlanSnapshotTest {
         assertEquals("study-2", a.recoveryScheduleId)
         assertEquals(report(StudyCheckInStatus.Partly, 45), a.checkInFor("study-1"))
         assertEquals(report(StudyCheckInStatus.Missed, 0), b.checkInFor("study-1"))
-        assertEquals(report(StudyCheckInStatus.Done, 20), a.checkIns["study-9"])
+        assertEquals(report(StudyCheckInStatus.Done, 100), a.checkIns["study-9"])
         assertNull(a.checkInFor("study-9"))
         assertEquals(rowsA, a.current.schedules)
 
         val entries = Json.parseToJsonElement(text).jsonObject.getValue("entries").jsonArray
         assertEquals(
-            Json.parseToJsonElement("""{"study-1":{"status":"missed","actual_minutes":0},"study-2":{"status":"done","actual_minutes":2147483647}}"""),
+            Json.parseToJsonElement("""{"study-1":{"status":"missed","percent":0},"study-2":{"status":"done","percent":100}}"""),
             entries[1].jsonObject["check_ins"],
         )
         assertEquals(JsonObject(emptyMap()), entries[2].jsonObject["check_ins"])
@@ -482,11 +593,18 @@ class PlanSnapshotTest {
         val text = encoded(reported)
         fun withReports(raw: String) = editEntry(text, 1) { it.with("check_ins", Json.parseToJsonElement(raw)) }
         val invalid = mapOf(
-            "external key" to withReports("""{"external-1":{"status":"done","actual_minutes":20}}"""),
-            "blank key" to withReports("""{" ":{"status":"done","actual_minutes":20}}"""),
-            "done with zero" to withReports("""{"study-1":{"status":"done","actual_minutes":0}}"""),
-            "partly negative" to withReports("""{"study-1":{"status":"partly","actual_minutes":-5}}"""),
-            "missed with minutes" to withReports("""{"study-1":{"status":"missed","actual_minutes":30}}"""),
+            "external key" to withReports("""{"external-1":{"status":"done","percent":100}}"""),
+            "blank key" to withReports("""{" ":{"status":"done","percent":100}}"""),
+            "done below 100" to withReports("""{"study-1":{"status":"done","percent":99}}"""),
+            "partly zero" to withReports("""{"study-1":{"status":"partly","percent":0}}"""),
+            "partly 100" to withReports("""{"study-1":{"status":"partly","percent":100}}"""),
+            "partly negative" to withReports("""{"study-1":{"status":"partly","percent":-5}}"""),
+            "missed with percent" to withReports("""{"study-1":{"status":"missed","percent":30}}"""),
+            "missing percent" to withReports("""{"study-1":{"status":"done"}}"""),
+            "done with minutes only" to withReports("""{"study-1":{"status":"done","actual_minutes":20}}"""),
+            "percent with minutes" to withReports("""{"study-1":{"status":"partly","percent":40,"actual_minutes":20}}"""),
+            "minutes for a shown row" to withReports("""{"study-1":{"status":"partly","actual_minutes":20}}"""),
+            "minutes of zero" to withReports("""{"study-9":{"status":"partly","actual_minutes":0}}"""),
             "missing reports" to editEntry(text, 1) { JsonObject(it - "check_ins") },
             "null reports" to editEntry(text, 1) { it.with("check_ins", JsonNull) },
         )
@@ -494,11 +612,10 @@ class PlanSnapshotTest {
             assertEquals(case, PlanStoreLoad.Failed(PlanLoadFailure.Invalid), decode(corrupted))
         }
         val malformed = mapOf(
-            "unknown status" to withReports("""{"study-1":{"status":"skipped","actual_minutes":0}}"""),
-            "fractional minutes" to withReports("""{"study-1":{"status":"partly","actual_minutes":1.5}}"""),
-            "overflowing minutes" to withReports("""{"study-1":{"status":"done","actual_minutes":2147483648}}"""),
-            "missing minutes" to withReports("""{"study-1":{"status":"done"}}"""),
-            "unknown report field" to withReports("""{"study-1":{"status":"done","actual_minutes":20,"mastery":1}}"""),
+            "unknown status" to withReports("""{"study-1":{"status":"skipped","percent":0}}"""),
+            "fractional percent" to withReports("""{"study-1":{"status":"partly","percent":1.5}}"""),
+            "overflowing percent" to withReports("""{"study-1":{"status":"done","percent":2147483648}}"""),
+            "unknown report field" to withReports("""{"study-1":{"status":"done","percent":100,"mastery":1}}"""),
             "report list" to editEntry(text, 1) { it.with("check_ins", JsonArray(emptyList())) },
         )
         for ((case, corrupted) in malformed) {

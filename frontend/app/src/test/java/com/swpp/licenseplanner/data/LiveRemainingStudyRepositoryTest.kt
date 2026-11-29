@@ -41,6 +41,8 @@ class LiveRemainingStudyRepositoryTest {
         val dto = ApiJson.decodeFromJsonElement(RemainingStudyRequest.serializer(), sent)
         assertEquals("remaining", dto.mode)
         assertEquals(input.work.instructions, dto.remainingSessions)
+        // Partly at 34% of 60 minutes leaves 40, missed and unreported rows leave the whole 60.
+        assertEquals(listOf(40, 60, 60), dto.remainingSessions.map { it.remainingMinutes })
         assertEquals(listOf("study-51", "study-52", "study-4"), dto.remainingSessions.map { it.replacementScheduleId })
         assertEquals(source.current.schedules, dto.schedules)
         assertEquals(source.original.preparationStart, dto.preparationStart)

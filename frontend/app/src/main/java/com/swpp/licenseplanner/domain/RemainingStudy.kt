@@ -33,7 +33,7 @@ object RemainingStudy {
             "공부 일정 번호를 처리할 수 없어요."
         }
         var next = (current.map { suffix(it.scheduleId) } +
-            (plan.checkIns.keys + plan.keptConflicts.keys).mapNotNull {
+            (plan.checkIns.keys + plan.legacyReportMinutes.keys + plan.keptConflicts.keys).mapNotNull {
                 if (studyId.matches(it)) suffix(it) else null
             }).maxOrNull() ?: 0L
         val sorted = current.filter { onlyScheduleId == null || it.scheduleId == onlyScheduleId }
@@ -49,7 +49,7 @@ object RemainingStudy {
             require(report == null || report.isValid) { "공부 기록을 읽을 수 없어요." }
             val remaining = when (report?.status) {
                 StudyCheckInStatus.Done -> 0
-                StudyCheckInStatus.Partly -> (planned - report.actualMinutes).coerceAtLeast(0)
+                StudyCheckInStatus.Partly -> ((planned.toLong() * (100 - report.percent) + 99) / 100).toInt()
                 StudyCheckInStatus.Missed, null -> planned
             }
             total = Math.addExact(total, remaining.toLong())

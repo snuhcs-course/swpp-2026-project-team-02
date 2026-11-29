@@ -343,7 +343,7 @@ class PlanAdjustmentViewModelTest {
         generateAB(vm)
 
         vm.select(1, "study-1")
-        report(vm, 1, "study-2", StudyCheckInStatus.Done, "30") // a report from the flow keeps the choice
+        report(vm, 1, "study-2", StudyCheckInStatus.Done) // a report from the flow keeps the choice
         assertEquals(AdjustmentSelection(1, "study-1"), vm.adjustment.value)
         vm.leaveAdjustment()
         assertEquals(AdjustmentSelection(1), vm.adjustment.value)
@@ -1586,10 +1586,10 @@ class PlanAdjustmentViewModelTest {
 
     // --- Study reports ---
 
-    private fun TestScope.report(vm: PlanFormViewModel, ordinal: Int, scheduleId: String, status: StudyCheckInStatus, minutes: String? = null) {
+    private fun TestScope.report(vm: PlanFormViewModel, ordinal: Int, scheduleId: String, status: StudyCheckInStatus, percent: String? = null) {
         assertTrue(vm.startCheckIn(ordinal, scheduleId))
         vm.chooseCheckInStatus(status)
-        minutes?.let(vm::setCheckInMinutes)
+        percent?.let(vm::setCheckInPercentText)
         assertTrue(vm.saveCheckIn())
         advanceUntilIdle()
         vm.closeCheckIn()
@@ -1605,14 +1605,14 @@ class PlanAdjustmentViewModelTest {
         generateAB(vm)
         report(vm, 1, "study-1", StudyCheckInStatus.Partly, "45")
         report(vm, 1, "study-2", StudyCheckInStatus.Missed)
-        report(vm, 2, "study-1", StudyCheckInStatus.Done, "20")
+        report(vm, 2, "study-1", StudyCheckInStatus.Done)
         assertTrue(adjustment.inputs.isEmpty()) // reporting requested no adjustment
         val reportsA = mapOf(
             "study-1" to StudyCheckIn(StudyCheckInStatus.Partly, 45),
             "study-2" to StudyCheckIn(StudyCheckInStatus.Missed, 0),
         )
         val b = vm.plan(2)
-        assertEquals(mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Done, 20)), b.checkIns)
+        assertEquals(mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Done, 100)), b.checkIns)
 
         vm.select(1, "study-1")
         assertTrue(vm.submitAdjustment())
@@ -1650,14 +1650,14 @@ class PlanAdjustmentViewModelTest {
         val vm = viewModel(FakePlanning(PlanOutcome.Success(planA, false), PlanOutcome.Success(planB, false)), adjustment)
         generateAB(vm)
         report(vm, 1, "study-1", StudyCheckInStatus.Partly, "45")
-        report(vm, 2, "study-1", StudyCheckInStatus.Done, "20")
+        report(vm, 2, "study-1", StudyCheckInStatus.Done)
         vm.setLevel(CurrentLevel.BEGINNER)
         assertTrue(vm.saveDraftAndExit())
         advanceUntilIdle()
         vm.draftDecisionHandled()
         val draft = vm.committedDraft.value!!
         val reportA = mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Partly, 45))
-        val reportB = mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Done, 20))
+        val reportB = mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Done, 100))
 
         fun assertSavedWithDraft() {
             assertEquals(draft, vm.committedDraft.value)
@@ -1762,7 +1762,7 @@ class PlanAdjustmentViewModelTest {
         assertEquals(shown, vm.adjustment.value)
 
         // A report on the same plan is a separate change and leaves the shown move alone.
-        report(vm, 1, "study-1", StudyCheckInStatus.Done, "60")
+        report(vm, 1, "study-1", StudyCheckInStatus.Done)
         assertEquals(shown, vm.adjustment.value)
 
         // Choosing another session clears it without sending anything.
@@ -1786,7 +1786,7 @@ class PlanAdjustmentViewModelTest {
         assertTrue(vm.selectPlan(1))
         assertEquals(AdjustmentSelection(1), vm.adjustment.value)
         assertEquals(movedTwice, vm.plan(1).current.schedules)
-        assertEquals(mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Done, 60)), vm.plan(1).checkIns)
+        assertEquals(mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Done, 100)), vm.plan(1).checkIns)
         assertEquals(3, adjustment.inputs.size)
     }
 }

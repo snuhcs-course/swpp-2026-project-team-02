@@ -287,9 +287,67 @@ class PlanPersistenceViewModelTest {
         assertTrue(vm.generateAfterCalendarCheck())
         advanceUntilIdle()
         val saved = ApiJson.parseToJsonElement(disk.committed!!.decodeToString()).jsonObject
-        assertEquals(JsonPrimitive(6), saved["version"])
+        assertEquals(JsonPrimitive(7), saved["version"])
         assertEquals(plans.plans + vm.plan(3), restoredNow())
         assertEquals(mapOf("monday" to listOf(TimeWindow("18:00", "20:00"))), restoredNow()[0].original.weeklyAvailability)
+    }
+
+    /** The checked-in version 6 store, rescoped to this test's API target. */
+    private fun versionSixBytes(change: (String) -> String = { it }) =
+        change(TestFixtures.versionSixPlanStore().replace("live http://10.0.2.2:8765/api/v1/", liveScope)).encodeToByteArray()
+
+    private fun diskSnapshot() = (PlanSnapshotCodec.decode(disk.committed!!.decodeToString(), liveScope) as PlanStoreLoad.Loaded).snapshot
+
+    @Test fun versionSixStoreShowsPercentsKeepsOrdinalsAndTheNextPlanIsNumberNine() = runTest(dispatcher) {
+        val legacy = versionSixBytes()
+        disk.committed = legacy.copyOf()
+
+        val (vm, store) = open(FakePlanning(PlanOutcome.Success(planB, false)))
+        assertEquals(PlanStorage.Ready, vm.storage.value)
+        assertEquals(0, store.saves)
+        assertArrayEquals(legacy, disk.committed)
+        assertEquals(listOf(1, 3, 4), vm.plans.value.map { it.ordinal })
+        val shown = listOf("study-1", "study-2", "study-3", "study-4", "study-5").map { vm.plan(1).checkInFor(it) }
+        assertEquals(
+            listOf(StudyCheckIn(StudyCheckInStatus.Done, 100), StudyCheckIn(StudyCheckInStatus.Partly, 33),
+                StudyCheckIn(StudyCheckInStatus.Partly, 99), StudyCheckIn(StudyCheckInStatus.Missed, 0), null),
+            shown,
+        )
+        assertEquals(setOf("study-2"), vm.plan(1).keptConflicts.keys)
+
+        assertTrue(vm.generateAfterCalendarCheck())
+        advanceUntilIdle()
+        assertEquals(listOf(1, 3, 4, 9), vm.plans.value.map { it.ordinal })
+        val saved = ApiJson.parseToJsonElement(disk.committed!!.decodeToString()).jsonObject
+        assertEquals(JsonPrimitive(7), saved["version"])
+        assertEquals(JsonPrimitive(10), saved["next_plan_ordinal"])
+        assertEquals(setOf("study-2"), diskSnapshot().plans[0].keptConflicts.keys)
+        assertEquals(mapOf("study-5" to 20), diskSnapshot().plans[0].legacyReportMinutes)
+    }
+
+    @Test fun absentRowReportStaysHiddenUntilAValidatedReloadRestoresItsRow() = runTest(dispatcher) {
+        disk.committed = versionSixBytes { it.replaceFirst("\"recovery\":\"ready\"", "\"recovery\":\"reload_required\"") }
+
+        // An ordinary save writes the new version and keeps the minutes of the absent row as they are.
+        val (first, _) = open()
+        assertTrue(first.startCheckIn(1, "study-1"))
+        first.chooseCheckInStatus(StudyCheckInStatus.Done)
+        assertTrue(first.saveCheckIn())
+        advanceUntilIdle()
+        assertEquals(JsonPrimitive(7), ApiJson.parseToJsonElement(disk.committed!!.decodeToString()).jsonObject["version"])
+        assertEquals(mapOf("study-5" to 20), diskSnapshot().plans[0].legacyReportMinutes)
+
+        // After a restart a reload that shows the row again, as 40 minutes, turns the report into a percent.
+        val adjustment = FakeAdjustment()
+        val (second, _) = open(adjustment = adjustment)
+        assertNull(second.plan(1).checkInFor("study-5"))
+        adjustment.reloads += ReloadOutcome.Loaded(second.plan(1).current.schedules + ScheduleRow("study-5", "2026/11/02/18/00", "2026/11/02/18/40", "복원"))
+        assertTrue(second.selectPlan(1))
+        assertTrue(second.reloadPlan())
+        advanceUntilIdle()
+        assertEquals(StudyCheckIn(StudyCheckInStatus.Partly, 50), second.plan(1).checkInFor("study-5"))
+        assertEquals(StudyCheckIn(StudyCheckInStatus.Partly, 50), diskSnapshot().plans[0].checkIns["study-5"])
+        assertTrue(diskSnapshot().plans[0].legacyReportMinutes.isEmpty())
     }
 
     @Test fun liveDeletionKeepsBothPlansUntilTheServerAndLocalSaveSucceed() = runTest(dispatcher) {
@@ -1055,10 +1113,10 @@ class PlanPersistenceViewModelTest {
 
     // --- Study reports ---
 
-    private fun TestScope.report(vm: PlanFormViewModel, ordinal: Int, scheduleId: String, status: StudyCheckInStatus, minutes: String? = null): Boolean {
+    private fun TestScope.report(vm: PlanFormViewModel, ordinal: Int, scheduleId: String, status: StudyCheckInStatus, percent: String? = null): Boolean {
         assertTrue(vm.startCheckIn(ordinal, scheduleId))
         vm.chooseCheckInStatus(status)
-        minutes?.let(vm::setCheckInMinutes)
+        percent?.let(vm::setCheckInPercentText)
         assertTrue(vm.saveCheckIn())
         advanceUntilIdle()
         return vm.checkIn.value?.save == CheckInSave.Saved
@@ -1073,10 +1131,10 @@ class PlanPersistenceViewModelTest {
         vm.closeCheckIn()
         val committed = disk.committed
         val missed = StudyCheckIn(StudyCheckInStatus.Missed, 0)
-        val done = StudyCheckIn(StudyCheckInStatus.Done, 20)
+        val done = StudyCheckIn(StudyCheckInStatus.Done, 100)
 
         disk.failWrites = true
-        assertFalse(report(vm, 2, "study-1", StudyCheckInStatus.Done, "20"))
+        assertFalse(report(vm, 2, "study-1", StudyCheckInStatus.Done))
         assertEquals(CheckInSave.Unsaved, vm.checkIn.value!!.save)
         assertEquals(PlanStorage.SaveFailure, vm.storage.value)
         assertEquals(done, vm.plan(2).checkInFor("study-1")) // the edit stays shown
@@ -1125,7 +1183,7 @@ class PlanPersistenceViewModelTest {
         val committed = disk.committed
 
         val (second, store) = open { saveGates[1] = CompletableDeferred() }
-        assertFalse(report(second, 1, "study-1", StudyCheckInStatus.Done, "40"))
+        assertFalse(report(second, 1, "study-1", StudyCheckInStatus.Done))
         assertEquals(CheckInSave.Saving, second.checkIn.value!!.save)
         assertEquals(1, store.saves)
         assertArrayEquals(committed, disk.committed)
@@ -1142,10 +1200,10 @@ class PlanPersistenceViewModelTest {
         val (first, _) = open(FakePlanning(PlanOutcome.Success(planA, false), PlanOutcome.Success(planB, false)), adjustment)
         generateAB(first)
         assertTrue(report(first, 1, "study-1", StudyCheckInStatus.Partly, "45"))
-        assertTrue(report(first, 1, "study-2", StudyCheckInStatus.Done, "60"))
+        assertTrue(report(first, 1, "study-2", StudyCheckInStatus.Done))
         first.closeCheckIn()
         val partly = StudyCheckIn(StudyCheckInStatus.Partly, 45)
-        val done = StudyCheckIn(StudyCheckInStatus.Done, 60)
+        val done = StudyCheckIn(StudyCheckInStatus.Done, 100)
 
         // An explicit move keeps study-1's report with its new time.
         first.select(1, "study-1")
@@ -1430,11 +1488,11 @@ class PlanPersistenceViewModelTest {
 
         // Reports on the same row ID of both plans.
         assertTrue(report(vm, 1, "study-1", StudyCheckInStatus.Partly, "30"))
-        assertTrue(report(vm, 2, "study-1", StudyCheckInStatus.Done, "20"))
+        assertTrue(report(vm, 2, "study-1", StudyCheckInStatus.Done))
         vm.closeCheckIn()
         assertSavedWithDraft()
         val reportA = mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Partly, 30))
-        val reportB = mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Done, 20))
+        val reportB = mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Done, 100))
         assertEquals(reportA to reportB, vm.plan(1).checkIns to vm.plan(2).checkIns)
 
         // A live failure leaves A behind a reload gate.

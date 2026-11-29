@@ -117,11 +117,11 @@ class RemainingStudyViewModelTest {
     private suspend fun restored(opened: Opened): PlanSnapshot =
         (opened.store.load() as PlanStoreLoad.Loaded).snapshot
 
-    private fun TestScope.saveFollowUpReport(opened: Opened, status: StudyCheckInStatus, minutes: String? = null) {
+    private fun TestScope.saveFollowUpReport(opened: Opened, status: StudyCheckInStatus, percent: String? = null) {
         val vm = opened.vm
         assertTrue(vm.startCheckIn(1, "study-4"))
         vm.chooseCheckInStatus(status)
-        minutes?.let(vm::setCheckInMinutes)
+        percent?.let(vm::setCheckInPercentText)
         assertTrue(vm.saveCheckIn())
         advanceUntilIdle()
         assertEquals(CheckInSave.Saved, vm.checkIn.value?.save)
@@ -163,11 +163,10 @@ class RemainingStudyViewModelTest {
 
     @Test fun partlyOffersOnlyPositiveRemaindersAndDoneOffersNone() = runTest(dispatcher) {
         val o = open()
-        for ((status, minutes) in listOf(StudyCheckInStatus.Partly to "40", StudyCheckInStatus.Partly to "60",
-                StudyCheckInStatus.Partly to "75", StudyCheckInStatus.Done to "40")) {
-            saveFollowUpReport(o, status, minutes)
-            assertEquals(20.takeIf { status == StudyCheckInStatus.Partly && minutes == "40" },
-                o.vm.checkIn.value?.followUp?.remainingMinutes)
+        for ((status, percent, remaining) in listOf(Triple(StudyCheckInStatus.Partly, "40", 36), Triple(StudyCheckInStatus.Partly, "99", 1),
+                Triple(StudyCheckInStatus.Done, null, null))) {
+            saveFollowUpReport(o, status, percent)
+            assertEquals(remaining, o.vm.checkIn.value?.followUp?.remainingMinutes)
             o.vm.closeCheckIn()
         }
         assertEquals(0, o.calendar.reads)
@@ -245,7 +244,7 @@ class RemainingStudyViewModelTest {
                 fixture.row(5, "2026/11/18/18/00", "2026/11/18/18/30")))
         }
         val o = open(PlanSnapshot(listOf(original)))
-        saveFollowUpReport(o, StudyCheckInStatus.Partly, "40")
+        saveFollowUpReport(o, StudyCheckInStatus.Partly, "67")
         val search = searchFollowUp(o)
         assertTrue(search.input.source.isDemo)
         val suggestion = search.suggestions.single()
@@ -284,7 +283,7 @@ class RemainingStudyViewModelTest {
     @Test fun denialUnreadableCalendarAndNoSuitableTimeKeepTheReportAndPlan() = runTest(dispatcher) {
         for (phase in listOf(FreeTimePhase.PermissionDenied, FreeTimePhase.Unavailable, FreeTimePhase.NoTime)) {
             val o = open()
-            saveFollowUpReport(o, StudyCheckInStatus.Partly, "40")
+            saveFollowUpReport(o, StudyCheckInStatus.Partly, "67")
             val saved = restored(o)
             if (phase == FreeTimePhase.Unavailable) o.calendar.outcome = CalendarReadOutcome.Unavailable
             val search = searchFollowUp(o, granted = phase != FreeTimePhase.PermissionDenied)
@@ -307,7 +306,7 @@ class RemainingStudyViewModelTest {
         o.vm.onRemainingFreeTimePermission(true, search.id)
         runCurrent()
         assertTrue(o.vm.closeRemainingStudy())
-        saveFollowUpReport(o, StudyCheckInStatus.Partly, "40")
+        saveFollowUpReport(o, StudyCheckInStatus.Partly, "67")
         assertTrue(o.vm.startCheckInFollowUp())
         o.calendar.gate!!.complete(Unit); advanceUntilIdle()
         val current = o.vm.remainingStudy.value as RemainingStudyState.CalendarSearch
@@ -344,7 +343,7 @@ class RemainingStudyViewModelTest {
         assertEquals(0, o.store.count)
         assertEquals(0, o.batch.inputs.size)
         assertEquals(0, o.calendar.reads)
-        val done = a.copy(checkIns = a.current.schedules.associate { it.scheduleId to StudyCheckIn(StudyCheckInStatus.Done, 1) })
+        val done = a.copy(checkIns = a.current.schedules.associate { it.scheduleId to StudyCheckIn(StudyCheckInStatus.Done, 100) })
         val empty = open(PlanSnapshot(listOf(done)))
         assertTrue(empty.vm.startRemainingStudy(1))
         assertFalse(empty.vm.confirmRemainingStudy())
@@ -410,12 +409,12 @@ class RemainingStudyViewModelTest {
 
     @Test fun closedUnsavedReportOnBBlocksAUntilLocalSaveAndFreshReview() = runTest(dispatcher) {
         val o = open(); val vm = o.vm
-        assertTrue(vm.startCheckIn(2, "study-1")); vm.chooseCheckInStatus(StudyCheckInStatus.Partly); vm.setCheckInMinutes("12")
+        assertTrue(vm.startCheckIn(2, "study-1")); vm.chooseCheckInStatus(StudyCheckInStatus.Partly); vm.setCheckInPercentText("12")
         o.store.fail += 1; assertTrue(vm.saveCheckIn()); advanceUntilIdle(); vm.closeCheckIn()
         assertFalse(vm.startRemainingStudy(1)); assertEquals(0, o.batch.inputs.size)
         vm.retrySave(); advanceUntilIdle(); assertTrue(vm.startRemainingStudy(1))
         assertTrue(vm.confirmRemainingStudy()); advanceUntilIdle()
-        assertEquals(12, restored(o).plans[1].checkInFor("study-1")!!.actualMinutes)
+        assertEquals(12, restored(o).plans[1].checkInFor("study-1")!!.percent)
     }
 
     @Test fun savedUnrelatedReportFeedbackDoesNotSettleWithRemainingOutcomeRetry() = runTest(dispatcher) {
@@ -529,6 +528,22 @@ class RemainingStudyViewModelTest {
         assertEquals(1, pending.other.reloads)
     }
 
+    /** What versions 3 to 6 saved for [report]: minutes of its row, of which the app derives a percent again. */
+    private fun savedMinutes(plan: SessionPlan, id: String, report: StudyCheckIn): Long = when (report.status) {
+        StudyCheckInStatus.Done -> 20L
+        StudyCheckInStatus.Missed -> 0L
+        StudyCheckInStatus.Partly -> report.percent * (plan.scheduledMinutes(id) ?: 100L) / 100
+    }
+
+    private fun minutesReports(plan: SessionPlan) = JsonObject(plan.checkIns.mapValues { (id, report) ->
+        JsonObject(mapOf("status" to JsonPrimitive(report.status.name.lowercase()), "actual_minutes" to JsonPrimitive(savedMinutes(plan, id, report))))
+    })
+
+    private fun convertedReports(plan: SessionPlan) = plan.checkIns.mapValues { (id, report) ->
+        if (report.status != StudyCheckInStatus.Partly) report
+        else StudyCheckIn.partlyFromMinutes(savedMinutes(plan, id, report).toInt(), plan.scheduledMinutes(id) ?: 100L)
+    }
+
     @Test fun everySupportedVersionLoadsWithoutWritingThenExplicitlySavesTheWholeCollection() = runTest(dispatcher) {
         for (version in 1..PlanSnapshotCodec.VERSION) {
             val original = a.original.copy(weeklyAvailability = a.original.weeklyAvailability.mapValues { listOf(TimeWindow("18:00", "22:00")) })
@@ -539,9 +554,11 @@ class RemainingStudyViewModelTest {
             val root = ApiJson.parseToJsonElement(PlanSnapshotCodec.encode(snapshot, scope)).jsonObject.toMutableMap()
             root["version"] = JsonPrimitive(version)
             if (version < 6) root.remove("next_plan_ordinal")
-            root["entries"] = JsonArray(root.getValue("entries").jsonArray.map { element ->
+            root["entries"] = JsonArray(root.getValue("entries").jsonArray.mapIndexed { index, element ->
                 JsonObject(element.jsonObject.toMutableMap().apply {
                     if (version < 3) remove("check_ins")
+                    // Versions 3 to 6 saved the reports as minutes.
+                    if (version in 3 until PlanSnapshotCodec.PERCENT_VERSION) put("check_ins", minutesReports(plans[index]))
                     if (version < 5) remove("kept_conflicts")
                 })
             })
@@ -551,7 +568,7 @@ class RemainingStudyViewModelTest {
             assertTrue(o.vm.startRemainingStudy(1)); assertTrue(o.vm.confirmRemainingStudy()); advanceUntilIdle()
             assertEquals(PlanSnapshotCodec.VERSION, ApiJson.parseToJsonElement(o.store.disk.committed!!.decodeToString()).jsonObject.getValue("version").jsonPrimitive.int)
             assertEquals(plans[1], restored(o).plans[1]); assertEquals(snapshot.creationDraft, restored(o).creationDraft)
-            assertEquals(plans[0].checkIns, restored(o).plans[0].checkIns); assertEquals(plans[0].keptConflicts, restored(o).plans[0].keptConflicts)
+            assertEquals(if (version < PlanSnapshotCodec.PERCENT_VERSION) convertedReports(plans[0]) else plans[0].checkIns, restored(o).plans[0].checkIns); assertEquals(plans[0].keptConflicts, restored(o).plans[0].keptConflicts)
         }
     }
 }
