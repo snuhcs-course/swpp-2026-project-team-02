@@ -256,7 +256,11 @@ fun StudyCheckInScreen(
                 "고른 기록은 화면에 그대로 있지만 아직 저장되지 않았어요. 다시 저장해도 서버에 요청을 보내지 않아요.",
             )
             CheckInSave.Saved -> Note("기록을 저장했어요.")
-            CheckInSave.Editing -> Note("기록은 이 기기에만 저장돼요. 계획 일정은 바뀌지 않아요.")
+            CheckInSave.Editing -> Note(if (plan.isDemo) {
+                "기록은 이 기기에만 저장돼요. 계획 일정은 바뀌지 않아요."
+            } else {
+                "저장할 때는 이 기기에 기록해요. 재진단 후 AI 미리 보기에 동의하면 학습 기록을 서버에 보내요."
+            })
         }
         if (keyboardVisible) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp), content = actions)

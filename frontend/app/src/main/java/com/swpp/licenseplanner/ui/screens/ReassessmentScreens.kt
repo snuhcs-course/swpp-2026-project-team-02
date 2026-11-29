@@ -7,10 +7,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.swpp.licenseplanner.data.ApiError
@@ -62,6 +68,8 @@ internal const val REASSESSMENT_SERVER_UPDATE = "이 서버는 아직 다시 진
 /** What a reassessment never changes, shown with every preview. */
 internal const val REASSESSMENT_UNCHANGED_NOTE = "공부 시간은 그대로이고 주제만 바뀌어요. 지난 공부와 이미 기록한 공부, " +
     "캘린더에 내보낸 일정은 바뀌지 않아요."
+internal const val REASSESSMENT_REDUCED_NOTE = "기존 배정 시간대 안에서 공부 시간을 줄여 여유 시간을 남겨요. " +
+    "지난 공부와 이미 기록한 공부, 캘린더에 내보낸 일정은 바뀌지 않아요."
 
 internal const val REASSESSMENT_CALENDAR_NOTE = "이전에 캘린더로 내보낸 일정은 예전 주제 그대로예요. 캘린더 내보내기는 " +
     "계획 화면에서 따로 할 수 있어요."
@@ -129,11 +137,15 @@ fun ReassessmentScreen(
     onShowPlan: () -> Unit = onClose,
 ) {
     val locked = state.holdsCommit
+    var showDataNotice by rememberSaveable { mutableStateOf(false) }
+    val requestPreview: () -> Unit = {
+        if (state.source.isDemo) onApply() else showDataNotice = true
+    }
     BackHandler(enabled = locked) {}
     BackHandler(enabled = !locked, onBack = onClose)
     when (state) {
         is ReassessmentState.Quiz -> ReassessmentQuiz(state, onAnswer, onShowQuestion, onFinishQuiz, onClose)
-        is ReassessmentState.Results -> ReassessmentResults(state, onApply, onClose)
+        is ReassessmentState.Results -> ReassessmentResults(state, requestPreview, onClose)
         is ReassessmentState.Preview -> if (state.preview.hasChanges) {
             ReassessmentPreviewScreen(state, storage, onConfirm, onClose)
         } else ReassessmentShell(state, "남은 공부에 반영해 보기", onClose) {
@@ -155,7 +167,7 @@ fun ReassessmentScreen(
             AlertCard(title, body)
             state.error?.let { ErrorDetails(it) }
             if (state.canPreviewAgain) {
-                PrimaryButton("다시 미리 보기", onApply, enabled = storage == PlanStorage.Ready)
+                PrimaryButton("다시 미리 보기", requestPreview, enabled = storage == PlanStorage.Ready)
                 SecondaryButton("계획으로 돌아가기", onClose)
             } else PrimaryButton("계획으로 돌아가기", onClose)
         }
@@ -183,6 +195,26 @@ fun ReassessmentScreen(
                 else -> Unit
             }
         }
+    }
+    if (showDataNotice) {
+        AlertDialog(
+            onDismissRequest = { showDataNotice = false },
+            title = { Text("AI로 변경 내용을 미리 볼까요?") },
+            text = {
+                Text("남은 공부를 다시 나누기 위해 진단 응답과 학습 기록을 서버에 보내요. " +
+                    "서버는 주제별 점수와 학습량, 변경할 공부 구간의 길이와 주제를 OpenRouter 모델에 보내요. " +
+                    "미리 보기만으로는 계획이 저장되거나 바뀌지 않아요.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDataNotice = false
+                    onApply()
+                }) { Text("동의하고 미리 보기") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDataNotice = false }) { Text("취소") }
+            },
+        )
     }
 }
 
@@ -285,6 +317,7 @@ private fun ReassessmentPreviewScreen(
 ) {
     val preview = state.preview
     val pieces = changedPieces(preview)
+    val removed = preview.sessions.filter { it.pieces.isEmpty() }
     AppScreen(
         title = "남은 공부에 반영해 보기",
         onNav = onClose,
@@ -296,15 +329,31 @@ private fun ReassessmentPreviewScreen(
         Heading("계획 ${state.source.ordinal} · $CERTIFICATION_NAME")
         if (state.source.isDemo) Note("로컬 시연 계산 · 서버나 AI를 사용하지 않아요.")
         Text("바꿀 수 있는 남은 공부 ${preview.totalMinutes}분", style = MaterialTheme.typography.titleMedium, color = Ink)
+        preview.rationale?.takeIf { it.isNotBlank() }?.let { reason ->
+            OutlinedCard {
+                Text("학습 기록과 새 진단을 반영한 제안", style = MaterialTheme.typography.titleSmall, color = Ink)
+                Note(reason)
+            }
+        }
         ReassessmentTopicMinutes(preview)
-        Text("바뀌는 일정 ${pieces.size}개", style = MaterialTheme.typography.titleSmall, color = Ink)
+        preview.timeAdjustment?.let { adjustment ->
+            val group = if (adjustment.scoreGroup == "all_high") "고득점" else "저득점"
+            Note("모든 토픽이 ${group}이고, 총시간을 유지하면 이번 제안을 배정할 수 없어 남는 시간을 비웠어요.")
+        }
+        Text("바뀌는 일정 ${pieces.size + removed.size}개", style = MaterialTheme.typography.titleSmall, color = Ink)
         for ((before, piece) in pieces) {
             MutedBox {
                 Text(reassessmentSessionTime(piece), style = MaterialTheme.typography.titleSmall, color = Ink)
                 Note("$before → ${piece.topic}")
             }
         }
-        Note(REASSESSMENT_UNCHANGED_NOTE)
+        for (session in removed) {
+            MutedBox {
+                Text(reassessmentSessionTime(session.original), style = MaterialTheme.typography.titleSmall, color = Ink)
+                Note("${session.original.topic} → 여유 시간")
+            }
+        }
+        Note(if (preview.timeAdjustment == null) REASSESSMENT_UNCHANGED_NOTE else REASSESSMENT_REDUCED_NOTE)
     }
 }
 
@@ -335,11 +384,13 @@ private fun ReassessmentDone(
 ) {
     val pieces = changedPieces(state.preview)
     val saving = state.save == MoveSave.Saving
+    val changedText = if (state.preview.timeAdjustment == null) reassessmentChangedText(pieces.size)
+        else "남은 공부 시간을 ${state.preview.totalMinutes}분으로 줄였어요"
     ReassessmentShell(state, "다시 진단하기", if (saving) null else onClose) {
         if (state.save == MoveSave.Unsaved) {
-            AlertCard(reassessmentChangedText(pieces.size), remainingSaveText(state.save))
+            AlertCard(changedText, remainingSaveText(state.save))
         } else MutedBox {
-            Text(reassessmentChangedText(pieces.size), style = MaterialTheme.typography.titleSmall, color = Ink)
+            Text(changedText, style = MaterialTheme.typography.titleSmall, color = Ink)
             Note(remainingSaveText(state.save))
         }
         for ((_, piece) in pieces) {
