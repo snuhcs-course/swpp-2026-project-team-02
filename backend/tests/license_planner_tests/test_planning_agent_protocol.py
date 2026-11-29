@@ -13,7 +13,8 @@ import openrouter_client
 from api_service import build_plan_request
 from license_planner.agent import AGENT_MAX_STEPS, PlanningAgent
 from license_planner.settings import load_model as planner_load_model
-from license_planner.tools import PlannerTools
+from license_planner.plan_quality import reserve_buffer_days
+from license_planner.tools import PlannerTools, usable_date_minutes
 from openrouter_client import InferenceConfigurationError, InferenceError
 
 CHARTS = "차트와 분석"
@@ -343,8 +344,14 @@ class PlanningSummaryAndModelInputTests(unittest.TestCase):
                 days[day] = days.get(day, 0) + int((block.end_datetime - block.start_datetime).total_seconds() // 60)
                 self.assertFalse(any(block.start_datetime < end and start < block.end_datetime
                                      for start, end in intervals))
-            # 27 Monday/Wednesday windows of 180 minutes each lose their 30 busy minutes.
-            self.assertEqual((len(days), set(days.values())), (27, {150}))
+            # 27 Monday/Wednesday windows of 180 minutes each lose their 30 busy minutes; P9 then
+            # leaves buffer dates empty and the end of the last date free.
+            usable = [{"date": day, "minutes": minutes}
+                      for day, minutes in sorted(usable_date_minutes(tools.request).items())]
+            self.assertEqual((len(usable), {row["minutes"] for row in usable}), (27, {150}))
+            expected = {datetime.strptime(row["date"], "%Y/%m/%d").date(): row["minutes"]
+                        for row in reserve_buffer_days(usable, len(tools.topic_statistics))}
+            self.assertEqual(days, expected)
 
     def test_request_without_date_capacities_still_omits_calendar_occurrences(self):
         busy = busy_calendar([(0, 30)])

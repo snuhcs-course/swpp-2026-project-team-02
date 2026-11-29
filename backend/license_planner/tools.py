@@ -10,6 +10,7 @@ from .scheduler import (
     summarize_topic_results, usable_minutes_by_date,
 )
 from .settings import DATETIME_FORMAT
+from .plan_quality import MIN_DATES_FOR_BUFFER, add_final_review, reserve_buffer_days, split_long_blocks
 from .topic_budget import POLICY_VERSION, PLACEMENT_POLICY_VERSION, rebalance_topic_minutes, validate_topic_budget
 
 
@@ -198,15 +199,26 @@ class PlannerTools:
         try:
             cert = get_certification(self.request.certification_id)
             if self.topic_statistics:
-                # 진단 요청의 날짜별 학습량은 모델이 아니라 입력한 가용 시간 전체입니다.
+                # 진단 요청의 날짜별 학습량은 모델이 아니라 입력한 가용 시간에서 정합니다.
                 workload = [{"date": day, "minutes": minutes}
                             for day, minutes in sorted((usable_date_minutes(self.request) or {}).items())]
                 if not workload:
                     # 날짜·가능 시간 누락은 일정 배치기의 기존 오류 문구로 보고합니다.
                     generate_schedule(self.request, cert, self.topic_statistics, [])
+                # P9: on plans long enough to spare time, keep buffer slots for missed sessions,
+                # rotate the final window for review and split long blocks (plan_quality.py).
+                quality = len(workload) >= MIN_DATES_FOR_BUFFER
+                if quality:
+                    workload = reserve_buffer_days(workload, len(self.topic_statistics))
                 normalized_plan, topic_budget = rebalance_topic_minutes(self.topic_statistics, workload)
+                if quality:
+                    weakest_first = [s.topic for s in sorted(self.topic_statistics,
+                                                             key=lambda s: (s.score_percent, s.topic.casefold()))]
+                    normalized_plan = add_final_review(normalized_plan, weakest_first, self.topic_statistics)
                 schedule = generate_schedule(self.request, cert, self.topic_statistics, normalized_plan,
                                              preserve_topic_order=True)
+                if quality:
+                    schedule = split_long_blocks(schedule)
                 total = sum(row["minutes"] for row in workload)
                 return self._accept_schedule(schedule, normalized_plan, topic_budget, total)
             if daily_minutes is not None:
