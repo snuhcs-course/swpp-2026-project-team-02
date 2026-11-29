@@ -218,6 +218,10 @@ class StudyPlanStore:
 
     @staticmethod
     def _fsync_directory(directory: Path) -> None:
+        # Windows cannot open a directory with os.open. Staged files are still
+        # synced and atomically replaced. Linux also syncs the directory entries.
+        if os.name == "nt":
+            return
         descriptor = os.open(directory, os.O_RDONLY)
         try:
             os.fsync(descriptor)

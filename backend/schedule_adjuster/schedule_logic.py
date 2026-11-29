@@ -170,7 +170,8 @@ def _find_available_start(candidate_start: datetime, duration: timedelta,
 
 def move_study_entry(schedule: tuple[ScheduleEntry, ...], schedule_id: str,
                      availability: AvailabilityContext | WeeklyAvailability | None = None,
-                     exam_date: datetime | None = None) -> tuple[ScheduleEntry, ...]:
+                     exam_date: datetime | None = None, *,
+                     not_before: datetime | None = None) -> tuple[ScheduleEntry, ...]:
     """입력 값: 전체 일정 튜플, 실패한 공부 일정 ID, 선택적 주간 가능 시간
     출력 값: 해당 공부 일정이 이동된 새 일정 튜플
     기능: 주제 순서, 사용자 가능 시간, 다른 일정 충돌을 고려해 기존 기간 길이로 이동합니다.
@@ -190,6 +191,8 @@ def move_study_entry(schedule: tuple[ScheduleEntry, ...], schedule_id: str,
                   and entry.topic.casefold() == target.topic.casefold()]
     candidate_start = max(target.end_datetime,
                           max((entry.end_datetime for entry in same_topic), default=target.end_datetime))
+    if not_before is not None:
+        candidate_start = max(candidate_start, not_before)
     # The failed target's own session is past, so only sessions after it are protected.
     protected_from = max(candidate_start, session_containing(schedule, target)[1])
 

@@ -478,7 +478,7 @@ these additional fields:
 | `schedule_csv_file` | When present, update this existing plan; when absent, preserve the legacy non-persistent mode |
 | `weekly_availability` | Optional request context under the selection rules above; otherwise the plan's retained context, then the shared profile when enabled. An explicit null or a context with no window is invalid |
 | `availability_overrides` | Optional; replaces the inherited override map for this request only. Null is invalid |
-| `mode` | Omitted or `"automatic"` selects the agent-based move. `"manual"` and `"remaining"` use the legacy contracts below. `"batch"` and `"remaining_preview"` use the [revisioned contract](#revisioned-saved-plan-edits). `"reassessment"` uses the [reassessment contract](#reassessment-during-an-existing-plan). Other values return `422 INVALID_INPUT` |
+| `mode` | Omitted or `"automatic"` selects the agent-based move. `"manual"` and `"remaining"` use the legacy contracts below. `"batch"`, `"remaining_preview"` and `"automatic_preview"` use the [revisioned contract](#revisioned-saved-plan-edits). `"reassessment"` uses the [reassessment contract](#reassessment-during-an-existing-plan). Other values return `422 INVALID_INPUT` |
 | `exam_date` | Saved plan (`schedule_csv_file` present): optional. The server uses the exam timestamp stored when the plan was generated; a supplied value must equal it exactly, and explicit null or a malformed value is rejected. Without `schedule_csv_file`: a valid `YYYY/MM/DD/HH/MM` value is required when moving a `study-N` row; missing, null or malformed returns `422 INVALID_INPUT` before any model call. Never needed for `external-N` removal. |
 
 For the legacy modes, send the complete displayed schedule. Its rows must
@@ -955,6 +955,48 @@ The learner moved `study-11` to the freed 11/23 slot and keeps `study-5`, which 
 
 The commit returns the API-35 success envelope with `revision` `2e7d2c03a9507ae265ecf5b5356885a53393a2029d241394997265a1a25aefc6`, `exam_date` `2026/12/04/00/00`, the 90-minute `availability_snapshot`, and rows without `study-7`.
 
+### Preview a single automatic move
+
+Use `POST /api/v1/schedules/adjust` with the plan owner's device Bearer credential.
+
+```json
+{
+  "mode": "automatic_preview",
+  "schedule_csv_file": "license_planner/output/study_plan_20261120T100000000000+0900_12345678.csv",
+  "base_revision": "<revision from plan readback>",
+  "schedule_id": "study-3",
+  "busy_intervals": [{"start_date": "2026/11/21/20/00", "end_date": "2026/11/21/21/30"}]
+}
+```
+
+`busy_intervals` is optional. Include fresh phone-calendar and other visible plan
+intervals when they should block placement. The server searches within the plan's
+stored availability and exam deadline, keeps the study row's topic and duration,
+and applies the saved-plan move constraints. Preview makes no write or model call.
+
+The response includes the same fields as a `remaining_preview` except `placements`.
+It includes `action: "automatic_preview"`, `target_schedule_id`, and a `move`
+object such as `{"schedule_id":"study-3","new_start_date":"2026/11/22/20/00"}`.
+`revision` identifies the unchanged saved plan. On confirmation, send `mode: "batch"`
+with that value as `base_revision`, the `move` in `moves`, and current `busy_intervals`.
+Discard the preview on cancellation. If a row has already started and a move to a
+different day is needed, use the missed-study or remaining-work flow.
+
+### Connect the calendar screens
+
+- Render date detail, search, visibility, plan summaries and progress from the app's
+  saved plan rows, local study reports and phone calendar. Plan names can also be stored
+  with the local plan. A reassessment request sends the applicable reports for processing,
+  and the server keeps no report history.
+- For the eight-second undo window, hide the selected plan or study row locally and
+  retain its original state. Use the existing plan `DELETE` or `batch.deletions` after
+  the window, and preserve the pending deletion across process restarts. On cancel,
+  restore local visibility. Use the stored plan revision for a study deletion and
+  refresh the plan on conflict before asking the learner to confirm again.
+- Use `batch` for edits to a saved plan and `remaining_preview` for reallocation
+  candidates. A confirmed reassessment also returns a fresh plan revision, so later
+  edits can use that value directly.
+
 ### Recover a revisioned edit
 
 Treat `revision` as opaque. Generation and persistent mutations return the
@@ -966,7 +1008,7 @@ A stale base returns `409 PLAN_CONFLICT`. An older client can still send its
 legacy request, but a stale exam date or context returns the mode's existing
 `422 INVALID_INPUT` equality error, and stale rows return 409 first.
 
-`batch` and `remaining_preview` return 404 for a missing or foreign plan and
+The revisioned modes return 404 for a missing or foreign plan and
 422 with recreation guidance when the plan lacks full retained context. A
 placement with no capacity returns `422 INVALID_INPUT` with `NOT_ENOUGH_TIME`.
 A destination failure returns its 422 code and
@@ -1108,8 +1150,10 @@ All paths below use the existing `/api/v1` prefix.
 files. After confirmation, resend the same input with `commit: true`; it returns
 `action: "reassessed"` and atomically updates only the selected owner's CSV.
 Both responses include `schedules`, `schedule_csv`, the same `schedule_csv_file`,
-`availability_snapshot`, `agent_summary` and `preview_token`. Preview also returns
-the accepted proposal in `tool_calls`; commit returns an empty tool trace.
+`exam_date`, `preparation_start`, `availability_snapshot`, `agent_summary` and
+`preview_token`. The preview returns the current saved `revision` and the accepted
+proposal in `tool_calls`. The commit returns the saved result's `revision` and an
+empty tool trace. Use the commit revision as the base for later edits.
 
 Preview is model-generated and read-only. The server validates the proposed
 pieces and signs their rows plus the current plan, progress and diagnostic context.
@@ -1218,7 +1262,7 @@ Errors use the existing error envelope:
 | 401 | `INVALID_DEVICE_TOKEN` | Missing/invalid owner credential |
 | 404 | `PLAN_NOT_FOUND` | No selected plan owned by this device |
 | 409 | `PLAN_CONFLICT` | Client snapshot or stored metadata changed |
-| 422 | `REASSESSMENT_PREVIEW_EXPIRED` | A revisable row now starts before the current Seoul minute, or the commit's result differs from `previewed_schedules` |
+| 422 | `REASSESSMENT_PREVIEW_EXPIRED` | A revisable row started, the preview token expired or failed verification, or the confirmed rows or signed context changed |
 | 422 | `INVALID_INPUT` | Malformed/incomplete quiz, invalid IDs, missing retained context, or no revisable rows |
 | 422 | `INVALID_INPUT` with message starting `NOT_ENOUGH_TIME` | Remaining minutes cannot give every assessed topic one minute |
 | 429 | `RATE_LIMITED` | The applicable preview or adjustment quota is full |

@@ -347,15 +347,24 @@ class ReassessmentApiTests(unittest.TestCase):
         self.assertEqual(status, 200, preview)
         self.assertIn(ROWS[-1], preview["schedules"])
         self.assertFalse(any(row["schedule_id"] == "study-4" for row in preview["schedules"]))
+        self.assertEqual(preview["revision"], batch["revision"])
         self.assertEqual(self.files(), before_preview)
 
         status, committed = self.call("/schedules/adjust", payload | {
-            "commit": True, "previewed_schedules": preview["schedules"],
+            "commit": True, "previewed_schedules": preview["schedules"], "preview_token": preview["preview_token"],
         })
         self.assertEqual(status, 200, committed)
         self.assertEqual(committed["schedules"], preview["schedules"])
         self.assertEqual(committed["revision"], self.store.snapshot(self.plan).revision)
         self.assertEqual(self.store.snapshot(self.plan).exam_date, datetime(2026, 12, 4))
+        self.assertNotEqual(committed["revision"], batch["revision"])
+        next_batch = {"mode": "batch", "schedule_csv_file": self.plan, "base_revision": batch["revision"],
+                      "exam_date": "2026/12/11/00/00"}
+        self.assert_invalid(next_batch, "PLAN_CONFLICT", 409)
+        status, edited = self.call("/schedules/adjust", next_batch | {"base_revision": committed["revision"]})
+        self.assertEqual(status, 200, edited)
+        self.assertEqual(edited["schedules"], committed["schedules"])
+        self.assertEqual(edited["revision"], self.store.snapshot(self.plan).revision)
 
     def test_old_reassessment_context_is_rejected_after_a_batch_edit(self):
         status, batch = self.call("/schedules/adjust", {

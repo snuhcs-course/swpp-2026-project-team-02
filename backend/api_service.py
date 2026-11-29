@@ -48,13 +48,14 @@ MISSING_STORED_EXAM_DATE = ("This saved plan has no stored exam date. "
                             "Create a new plan before adjusting study sessions.")
 # The project's wire timestamps are Korea-local; Korea has no daylight saving time.
 KOREA_TIMEZONE = timezone(timedelta(hours=9), "Asia/Seoul")
-ADJUSTMENT_MODES = ("automatic", "manual", "remaining", "reassessment", "batch", "remaining_preview")
+ADJUSTMENT_MODES = ("automatic", "manual", "remaining", "reassessment", "batch", "remaining_preview", "automatic_preview")
 BATCH_FIELDS = {"mode", "schedule_csv_file", "base_revision", "moves", "additions", "deletions", "remaining",
                 "exam_date", "weekly_availability", "availability_overrides", "keep_after_exam_ids",
                 "busy_intervals", "preparation_start"}
 PREVIEW_FIELDS = {"mode", "schedule_csv_file", "base_revision", "sources", "replan_from", "first_new_study_id",
                   "exam_date", "weekly_availability", "availability_overrides", "busy_intervals",
                   "preparation_start"}
+AUTOMATIC_PREVIEW_FIELDS = {"mode", "schedule_csv_file", "base_revision", "schedule_id", "busy_intervals"}
 CONSENT_KEYS = {"confirm_outside_availability", "confirm_external_overlap"}
 MISSING_BATCH_CONTEXT = ("This saved plan has no stored preparation period and study times. "
                          "Create a new plan before editing its sessions.")
@@ -292,7 +293,7 @@ def _adjustment_availability(payload: dict[str, Any], snapshot: PlanSnapshot | N
 def _adjustment_mode(payload: dict[str, Any]) -> str:
     mode = payload.get("mode", "automatic")
     if mode not in ADJUSTMENT_MODES or not isinstance(mode, str):
-        raise ValueError("mode must be automatic, manual, remaining, reassessment, batch or remaining_preview")
+        raise ValueError(f"mode must be one of: {', '.join(ADJUSTMENT_MODES)}")
     return mode
 
 
@@ -500,12 +501,11 @@ def _adjust_reassessment(payload: dict[str, Any], store: StudyPlanStore) -> dict
         summary = (f"학습 기록 {len(agent_context['study_reports'])}건(보고된 실제 학습 {actual}분)과 새 진단 결과를 "
                    f"에이전트에 전달해 남은 {agent_context['total_remaining_minutes']}분의 배분을 제안받았어요. " + time_note)
     adjustment = time_adjustment(agent_context, revised)
-    return {"schedules": _csv_rows(csv_text), "schedule_csv": csv_text, **plan_fields(snapshot.identifier),
-            "availability_snapshot": context_payload(snapshot.availability, include_end=True),
+    return {**_edited_plan_fields(snapshot, snapshot.exam_date, snapshot.availability, csv_text,
+                                 revision if revision is not None else snapshot.revision),
             "action": "reassessed" if payload["commit"] else "reassessment_preview",
             "preview_token": token, "agent_summary": summary, "tool_calls": trace,
-            **({"time_adjustment": adjustment} if adjustment else {}),
-            **({"revision": revision} if revision is not None else {})}
+            **({"time_adjustment": adjustment} if adjustment else {})}
 
 
 def _reject_unknown_fields(payload: dict[str, Any], allowed: set[str], mode: str) -> None:
@@ -863,6 +863,36 @@ def _preview_remaining(payload: dict[str, Any], store: StudyPlanStore) -> dict[s
             "action": "remaining_preview", "agent_summary": summary, "tool_calls": []}
 
 
+def _preview_automatic_move(payload: dict[str, Any], store: StudyPlanStore) -> dict[str, Any]:
+    """Propose a move for one study row without saving or calling the model."""
+    _reject_unknown_fields(payload, AUTOMATIC_PREVIEW_FIELDS, "automatic_preview")
+    for field in ("schedule_csv_file", "base_revision", "schedule_id"):
+        if field not in payload:
+            raise ValueError(f"{field} is required when mode is automatic_preview")
+    snapshot = _edit_snapshot(payload, store, MISSING_BATCH_CONTEXT)
+    target_id = payload["schedule_id"]
+    if not isinstance(target_id, str) or classify_schedule_id(target_id) != "study":
+        raise ValueError("schedule_id must identify a saved study session")
+
+    busy = _busy_intervals(payload)
+    blockers = tuple(ScheduleEntry(f"external-preview-{index}", start, end)
+                     for index, (start, end) in enumerate(busy, start=1))
+    now = current_korea_minute()
+    proposed = move_study_entry(snapshot.entries + blockers, target_id, snapshot.availability, snapshot.exam_date,
+                                not_before=max(now, snapshot.preparation_start))
+    proposed = proposed[:len(snapshot.entries)]
+    target = next(row for row in proposed if row.schedule_id == target_id)
+    source = next(row for row in snapshot.entries if row.schedule_id == target_id)
+    validate_final_candidate(proposed, (CandidateChange("move", target, source, False, False),),
+                             busy=busy, availability=snapshot.availability, preparation_start=snapshot.preparation_start,
+                             exam_date=snapshot.exam_date, now=now)
+    csv_text = render_adjusted_csv(proposed)
+    return {**_edited_plan_fields(snapshot, snapshot.exam_date, snapshot.availability, csv_text, snapshot.revision),
+            "action": "automatic_preview", "target_schedule_id": target_id,
+            "move": {"schedule_id": target_id, "new_start_date": target.start_datetime.strftime(EXAM_DATE_FORMAT)},
+            "agent_summary": "이 시간으로 옮길 수 있어요. 확인하면 계획에 저장돼요.", "tool_calls": []}
+
+
 # AI-assisted with Codex, 2026-10-17; execution verification pending.
 def adjust_schedule(payload: dict[str, Any], store: StudyPlanStore, *,
                     shared_availability: bool = True) -> dict[str, Any]:
@@ -877,6 +907,8 @@ def adjust_schedule(payload: dict[str, Any], store: StudyPlanStore, *,
         return _adjust_batch(payload, store)
     if mode == "remaining_preview":
         return _preview_remaining(payload, store)
+    if mode == "automatic_preview":
+        return _preview_automatic_move(payload, store)
     if "confirm_external_overlap" in payload:
         if mode != "manual" or not isinstance(payload["confirm_external_overlap"], bool):
             raise ValueError("confirm_external_overlap must be true or false and is only valid in manual mode")
