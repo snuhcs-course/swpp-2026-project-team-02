@@ -63,14 +63,15 @@ data class BusyInterval(val start: LocalDateTime, val end: LocalDateTime)
  * change made elsewhere is never overwritten.
  */
 interface PlanEditRepository {
+    /** Places [sources] again before [examDate], or before the stored exam when it is null. */
     suspend fun previewExamChange(
-        plan: SessionPlan, examDate: String, sources: List<PlanEditSource>, replanFrom: LocalDateTime,
+        plan: SessionPlan, examDate: String?, sources: List<PlanEditSource>, replanFrom: LocalDateTime,
         busy: List<BusyInterval>,
     ): PlanEditOutcome<PlanEditPreview>
 
-    /** Saves the new exam date with [preview]'s placements, or alone when [preview] is null. */
+    /** Saves [preview]'s placements with the new [examDate] (null keeps it); a null preview changes only the date. */
     suspend fun applyExamChange(
-        plan: SessionPlan, examDate: String, preview: PlanEditPreview?, busy: List<BusyInterval>,
+        plan: SessionPlan, examDate: String?, preview: PlanEditPreview?, busy: List<BusyInterval>,
     ): PlanEditOutcome<StudyPlanResponse>
 }
 
@@ -78,10 +79,10 @@ interface PlanEditRepository {
 object UnavailablePlanEdit : PlanEditRepository {
     private val unsupported = PlanEditOutcome.Failure(ApiError.InvalidInput("데모 계획에서는 시험일을 바꿀 수 없어요."))
     override suspend fun previewExamChange(
-        plan: SessionPlan, examDate: String, sources: List<PlanEditSource>, replanFrom: LocalDateTime, busy: List<BusyInterval>,
+        plan: SessionPlan, examDate: String?, sources: List<PlanEditSource>, replanFrom: LocalDateTime, busy: List<BusyInterval>,
     ) = unsupported
 
-    override suspend fun applyExamChange(plan: SessionPlan, examDate: String, preview: PlanEditPreview?, busy: List<BusyInterval>) =
+    override suspend fun applyExamChange(plan: SessionPlan, examDate: String?, preview: PlanEditPreview?, busy: List<BusyInterval>) =
         unsupported
 }
 
@@ -112,7 +113,7 @@ private data class PreviewRequest(
     val sources: List<SourceWire>,
     @SerialName("replan_from") val replanFrom: String,
     @SerialName("first_new_study_id") val firstNewStudyId: String,
-    @SerialName("exam_date") val examDate: String,
+    @SerialName("exam_date") val examDate: String? = null,
     @SerialName("busy_intervals") val busyIntervals: List<BusyWire>,
 )
 
@@ -158,7 +159,7 @@ private data class BatchRequest(
     val mode: String = "batch",
     @SerialName("schedule_csv_file") val scheduleCsvFile: String,
     @SerialName("base_revision") val baseRevision: String,
-    @SerialName("exam_date") val examDate: String,
+    @SerialName("exam_date") val examDate: String? = null,
     val remaining: RemainingWire? = null,
     @SerialName("busy_intervals") val busyIntervals: List<BusyWire>,
     @SerialName("confirm_shortened_sessions") val confirmShortenedSessions: List<ShortenedWire>? = null,
@@ -173,15 +174,17 @@ class LivePlanEditRepository(
     private val client = client.newBuilder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
 
     override suspend fun previewExamChange(
-        plan: SessionPlan, examDate: String, sources: List<PlanEditSource>, replanFrom: LocalDateTime, busy: List<BusyInterval>,
+        plan: SessionPlan, examDate: String?, sources: List<PlanEditSource>, replanFrom: LocalDateTime, busy: List<BusyInterval>,
     ): PlanEditOutcome<PlanEditPreview> {
         val file = plan.scheduleCsvFile ?: return missingIdentity
         val revision = when (val read = revision(plan, file)) {
             is PlanEditOutcome.Failure -> return read
             is PlanEditOutcome.Success -> read.value
         }
-        val highest = plan.current.schedules.filter { it.scheduleId.startsWith("study-") }
-            .mapNotNull { it.scheduleId.removePrefix("study-").toIntOrNull() }.maxOrNull() ?: 0
+        // Reports and kept conflicts reserve the IDs of rows no longer shown, so new rows skip them too.
+        val ids = plan.current.schedules.map { it.scheduleId } + plan.checkIns.keys + plan.legacyReportMinutes.keys +
+            plan.keptConflicts.keys
+        val highest = ids.filter { it.startsWith("study-") }.mapNotNull { it.removePrefix("study-").toIntOrNull() }.maxOrNull() ?: 0
         val request = PreviewRequest(scheduleCsvFile = file, baseRevision = revision,
             sources = sources.map { SourceWire(it.scheduleId, it.minutes) }, replanFrom = WireDateTime.format(replanFrom),
             firstNewStudyId = "study-${highest + 1}", examDate = examDate, busyIntervals = busy.map(::wire))
@@ -190,20 +193,21 @@ class LivePlanEditRepository(
             is PlanEditOutcome.Failure -> return sent
             is PlanEditOutcome.Success -> sent.value
         }
-        responseProblem(response, file, examDate, "remaining_preview")?.let { return invalid(it) }
+        val expectedExam = examDate ?: plan.original.examDate
+        responseProblem(response, file, expectedExam, "remaining_preview")?.let { return invalid(it) }
         val placements = response.placements.map { item ->
             val start = WireDateTime.parseOrNull(item.startDate) ?: return invalid("placement start")
             val end = WireDateTime.parseOrNull(item.endDate) ?: return invalid("placement end")
             PlanEditPlacement(item.scheduleId, item.sourceScheduleId, start, end, item.topic.orEmpty())
         }
         if (placements.map { it.sourceScheduleId }.toSet() != sources.map { it.scheduleId }.toSet()) return invalid("placement sources")
-        return PlanEditOutcome.Success(PlanEditPreview(revision, examDate, replanFrom, sources, placements,
+        return PlanEditOutcome.Success(PlanEditPreview(revision, expectedExam, replanFrom, sources, placements,
             response.shortenedSessions.map { ShortenedSession(it.startDate, it.endDate, it.durationMinutes) },
             response.schedules, response.agentSummary))
     }
 
     override suspend fun applyExamChange(
-        plan: SessionPlan, examDate: String, preview: PlanEditPreview?, busy: List<BusyInterval>,
+        plan: SessionPlan, examDate: String?, preview: PlanEditPreview?, busy: List<BusyInterval>,
     ): PlanEditOutcome<StudyPlanResponse> {
         val file = plan.scheduleCsvFile ?: return missingIdentity
         val revision = preview?.revision ?: when (val read = revision(plan, file)) {
@@ -225,7 +229,7 @@ class LivePlanEditRepository(
             is PlanEditOutcome.Failure -> return sent
             is PlanEditOutcome.Success -> sent.value
         }
-        responseProblem(response, file, examDate, "edited_schedule")?.let { return invalid(it) }
+        responseProblem(response, file, examDate ?: plan.original.examDate, "edited_schedule")?.let { return invalid(it) }
         if (preview != null && response.schedules.toSet() != preview.rows.toSet()) return invalid("saved rows differ from the preview")
         return PlanEditOutcome.Success(StudyPlanResponse(response.schedules, response.scheduleCsv, response.agentSummary,
             response.scheduleCsvFile, response.availabilitySnapshot))

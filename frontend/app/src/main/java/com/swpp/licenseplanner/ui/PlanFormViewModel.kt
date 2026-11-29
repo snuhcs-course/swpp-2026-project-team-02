@@ -1971,7 +1971,8 @@ class PlanFormViewModel(
         val preview = _examChange.value as? ExamChangeState.Preview ?: return false
         val plan = plan(preview.ordinal) ?: return false
         if (busy || !storageReady) return false
-        saveExamChange(plan, preview.preview.examDate, preview.examDate, preview)
+        saveExamChange(plan, preview.preview.examDate.takeIf { preview.kind == PlanEditKind.ExamDate },
+            preview.examDate, preview)
         return true
     }
 
@@ -1980,28 +1981,29 @@ class PlanFormViewModel(
         _examChange.value = null
     }
 
-    private fun saveExamChange(plan: SessionPlan, wire: String, date: LocalDate, preview: ExamChangeState.Preview?) {
+    private fun saveExamChange(plan: SessionPlan, wire: String?, date: LocalDate, preview: ExamChangeState.Preview?) {
         val ordinal = plan.ordinal
-        _examChange.value = ExamChangeState.Saving(ordinal, date, preview)
+        val kind = preview?.kind ?: PlanEditKind.ExamDate
+        _examChange.value = ExamChangeState.Saving(ordinal, date, preview, kind)
         viewModelScope.launch {
             if (!commit(unresolved(ordinal, null), inFlightAdjustment = ordinal)) {
                 pendingWrite = PendingLocalWrite(committedSnapshot)
-                _examChange.value = ExamChangeState.Failed(ordinal, date, "이 기기에 저장하지 못해 요청을 보내지 않았어요.")
+                _examChange.value = ExamChangeState.Failed(ordinal, date, "이 기기에 저장하지 못해 요청을 보내지 않았어요.", kind)
                 return@launch
             }
             val now = currentMinute()
-            val exam = WireDateTime.parseOrNull(wire)!!
+            val exam = WireDateTime.parseOrNull(wire ?: plan.original.examDate)!!
             val busyTimes = if (preview == null) emptyList() else examChangeBusy(ordinal, now, exam)
             when (val outcome = planEditRepository.applyExamChange(plan, wire, preview?.preview, busyTimes)) {
                 is PlanEditOutcome.Success -> {
                     updatePlan(ordinal) {
-                        it.copy(original = it.original.copy(examDate = wire), current = outcome.value,
+                        it.copy(original = if (wire == null) it.original else it.original.copy(examDate = wire), current = outcome.value,
                             recovery = PlanRecovery.Ready, recoveryScheduleId = null)
                     }
                     if (_adjustment.value.planOrdinal == ordinal) _adjustment.value = AdjustmentSelection(planOrdinal = ordinal)
                     pendingAdjustment = null
                     acceptedManualReview = null
-                    _examChange.value = ExamChangeState.Done(ordinal, date, preview?.preview?.placements?.size ?: 0)
+                    _examChange.value = ExamChangeState.Done(ordinal, date, preview?.preview?.placements?.size ?: 0, kind)
                     write(PendingLocalWrite(PlanSnapshot(_plans.value, creationDraft = _committedDraft.value, nextOrdinal = nextOrdinal)))
                 }
                 is PlanEditOutcome.Failure -> {
@@ -2014,10 +2016,51 @@ class PlanFormViewModel(
                     }
                     updatePlan(ordinal) { it.copy(recovery = recovery, recoveryScheduleId = null) }
                     commit(_plans.value)
-                    _examChange.value = ExamChangeState.Failed(ordinal, date, examChangeMessage(error))
+                    _examChange.value = ExamChangeState.Failed(ordinal, date, examChangeMessage(error), kind)
                 }
             }
         }
+    }
+
+    /** The remaining study of [ordinal] that a replan would place again, or null when there is none. */
+    fun remainingReplanSummary(ordinal: Int): RemainingReplanSummary? {
+        val plan = plan(ordinal) ?: return null
+        val work = runCatching { RemainingStudy.calculate(plan) }.getOrNull() ?: return null
+        val pending = work.contributions.filter { it.remainingMinutes > 0 }
+        if (pending.isEmpty()) return null
+        val now = currentMinute()
+        val unreported = pending.count { contribution ->
+            contribution.report == null && (WireDateTime.parseOrNull(contribution.source.endDate)?.let { it <= now } == true)
+        }
+        return RemainingReplanSummary(pending.size, pending.sumOf { it.remainingMinutes.toLong() }, unreported)
+    }
+
+    /**
+     * Places every session's remaining study again from now on, as an unsaved preview on the
+     * calendar; done sessions stay, and a partly session keeps its report and is replaced by its rest.
+     */
+    fun startRemainingReplan(ordinal: Int): Boolean {
+        if (remainingStudyBlockReason(ordinal) != null || !storageReady ||
+            _examChange.value.let { it is ExamChangeState.Loading || it is ExamChangeState.Saving }) return false
+        val plan = plan(ordinal)?.takeIf { !it.isDemo } ?: return false
+        val exam = WireDateTime.parseOrNull(plan.original.examDate)?.toLocalDate() ?: return false
+        val work = runCatching { RemainingStudy.calculate(plan) }.getOrNull() ?: return false
+        val pending = work.contributions.filter { it.remainingMinutes > 0 }
+        if (pending.isEmpty()) return false
+        _examChange.value = ExamChangeState.Loading(ordinal, exam, PlanEditKind.Remaining)
+        viewModelScope.launch {
+            val now = currentMinute()
+            val examTime = WireDateTime.parseOrNull(plan.original.examDate)!!
+            val sources = pending.map { PlanEditSource(it.source.scheduleId, it.remainingMinutes) }
+            when (val outcome = planEditRepository.previewExamChange(plan, null, sources, now, examChangeBusy(ordinal, now, examTime))) {
+                is PlanEditOutcome.Success -> _examChange.value = if (plan(ordinal) == plan) {
+                    ExamChangeState.Preview(ordinal, exam, outcome.value, sources.map { it.scheduleId }.toSet(), PlanEditKind.Remaining)
+                } else ExamChangeState.Failed(ordinal, exam, "계획이 바뀌었어요. 다시 시도해주세요.", PlanEditKind.Remaining)
+                is PlanEditOutcome.Failure ->
+                    _examChange.value = ExamChangeState.Failed(ordinal, exam, examChangeMessage(outcome.error), PlanEditKind.Remaining)
+            }
+        }
+        return true
     }
 
     /** The phone calendar (only when access is already granted) and the other shown plans' sessions. */
@@ -2032,7 +2075,7 @@ class PlanFormViewModel(
     private fun examChangeMessage(error: ApiError): String = when (error) {
         ApiError.PlanConflict -> "다른 곳에서 계획이 바뀌었어요. 계획을 다시 불러온 뒤 시도해주세요."
         is ApiError.InvalidInput -> when {
-            error.message?.startsWith("NOT_ENOUGH_TIME") == true -> "새 시험일 전까지 남은 공부를 배치할 시간이 부족해요."
+            error.message?.startsWith("NOT_ENOUGH_TIME") == true -> "시험일 전까지 남은 공부를 배치할 시간이 부족해요."
             else -> error.message ?: error.userMessage()
         }
         else -> error.adjustmentMessage()
@@ -3109,13 +3152,25 @@ sealed interface ExamChangeImpact {
 sealed interface ExamChangeState {
     val ordinal: Int
     val examDate: LocalDate
+    val kind: PlanEditKind
 
-    data class Loading(override val ordinal: Int, override val examDate: LocalDate) : ExamChangeState
+    data class Loading(override val ordinal: Int, override val examDate: LocalDate,
+        override val kind: PlanEditKind = PlanEditKind.ExamDate) : ExamChangeState
     /** [moved] are the source rows the preview places again. */
     data class Preview(
         override val ordinal: Int, override val examDate: LocalDate, val preview: PlanEditPreview, val moved: Set<String>,
+        override val kind: PlanEditKind = PlanEditKind.ExamDate,
     ) : ExamChangeState
-    data class Saving(override val ordinal: Int, override val examDate: LocalDate, val preview: Preview?) : ExamChangeState
-    data class Failed(override val ordinal: Int, override val examDate: LocalDate, val message: String) : ExamChangeState
-    data class Done(override val ordinal: Int, override val examDate: LocalDate, val placed: Int) : ExamChangeState
+    data class Saving(override val ordinal: Int, override val examDate: LocalDate, val preview: Preview?,
+        override val kind: PlanEditKind = PlanEditKind.ExamDate) : ExamChangeState
+    data class Failed(override val ordinal: Int, override val examDate: LocalDate, val message: String,
+        override val kind: PlanEditKind = PlanEditKind.ExamDate) : ExamChangeState
+    data class Done(override val ordinal: Int, override val examDate: LocalDate, val placed: Int,
+        override val kind: PlanEditKind = PlanEditKind.ExamDate) : ExamChangeState
 }
+
+/** What a revisioned plan edit changes: the exam date, or only where the remaining study goes. */
+enum class PlanEditKind { ExamDate, Remaining }
+
+/** The remaining study a replan would place again, for the confirmation before its preview. */
+data class RemainingReplanSummary(val sources: Int, val minutes: Long, val unreportedPast: Int)

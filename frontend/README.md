@@ -31,6 +31,12 @@ saves the exam date and the placements together (`batch`). Both requests carry
 the plan's current server revision, read first from `GET /study-plans`; when the
 stored rows differ from the rows shown, nothing is sent.
 
+남은 진행도로 일정 다시 짜기 on a live plan's detail uses the same preview: it
+places every session's remaining study (unreported counts as not done, partly
+keeps only its rest, done stays) again from now until the exam, shows the
+proposal on the calendar and saves it with 적용하기. Demo plans keep the
+previous remaining-study screen.
+
 Long-press a future study session of an adjustable plan and drag it to move it.
 Month view proposes the date under the finger and keeps the time; week and day
 views move it in 15-minute steps from its own time, also across days. Resting

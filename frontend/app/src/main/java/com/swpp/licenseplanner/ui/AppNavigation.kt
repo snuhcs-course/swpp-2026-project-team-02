@@ -70,6 +70,7 @@ import com.swpp.licenseplanner.domain.PlanStudy
 import com.swpp.licenseplanner.ui.screens.PlanDetailActions
 import com.swpp.licenseplanner.ui.screens.CalendarExamPreview
 import com.swpp.licenseplanner.ui.screens.ExamDateDialog
+import com.swpp.licenseplanner.ui.screens.RemainingReplanDialog
 import com.swpp.licenseplanner.ui.screens.ExamPick
 import com.swpp.licenseplanner.ui.screens.calendarLongDate
 import com.swpp.licenseplanner.domain.WireDateTime
@@ -536,16 +537,17 @@ fun AppNavigation(
         is ExamChangeState.Done -> AlertDialog(
             onDismissRequest = ::finishExamChange,
             confirmButton = { TextButton(onClick = ::finishExamChange) { Text("확인") } },
-            title = { Text("시험일을 변경했어요") },
+            title = { Text(if (state.kind == PlanEditKind.Remaining) "남은 공부를 다시 배치했어요" else "시험일을 변경했어요") },
             text = {
-                Text("새 시험일은 ${calendarLongDate(state.examDate)}이에요." +
+                Text(if (state.kind == PlanEditKind.Remaining) "남은 공부를 일정 ${state.placed}개로 배치했어요."
+                else "새 시험일은 ${calendarLongDate(state.examDate)}이에요." +
                     if (state.placed > 0) " 학습 일정 ${state.placed}개를 새 시험일 전으로 옮겼어요." else "")
             },
         )
         is ExamChangeState.Failed -> AlertDialog(
             onDismissRequest = ::finishExamChange,
             confirmButton = { TextButton(onClick = ::finishExamChange) { Text("확인") } },
-            title = { Text("시험일을 바꾸지 못했어요") },
+            title = { Text(if (state.kind == PlanEditKind.Remaining) "남은 공부를 다시 배치하지 못했어요" else "시험일을 바꾸지 못했어요") },
             text = { Text(state.message) },
         )
         else -> Unit
@@ -624,7 +626,8 @@ fun AppNavigation(
                     CalendarExamPreview(shown.ordinal, shown.preview.rows, shown.preview.placements.map { it.scheduleId }.toSet(),
                         before, shown.examDate, shown.moved.size, shown.preview.shortened.size,
                         saving = examChange is ExamChangeState.Saving,
-                        onApply = { viewModel.applyExamChange() }, onCancel = ::finishExamChange)
+                        onApply = { viewModel.applyExamChange() }, onCancel = ::finishExamChange,
+                        remaining = shown.kind == PlanEditKind.Remaining)
                 },
             )
             val reportPrompt = evaluator?.reportPrompt?.collectAsStateWithLifecycle()?.value == true
@@ -960,11 +963,17 @@ fun AppNavigation(
                 val stats = remember(plan, today) { PlanStats.of(plan, today) }
                 val route = Routes.planDetail(plan.ordinal)
                 var examDialog by rememberSaveable { mutableStateOf(false) }
+                var replanDialog by rememberSaveable { mutableStateOf(false) }
+                val replanSummary = remember(plan, today) { viewModel.remainingReplanSummary(plan.ordinal) }
                 PlanDetailScreen(plan, stats, today, PlanDetailActions(
                     onBack = { nav.goBack(entry) },
                     onManage = { nav.go(Routes.plan(plan.ordinal)) },
-                    onRemainingStudy = { if (viewModel.startRemainingStudy(plan.ordinal)) nav.go(Routes.REMAINING_STUDY) },
-                    remainingStudyReason = viewModel.remainingStudyBlockReason(plan.ordinal),
+                    onRemainingStudy = {
+                        if (!plan.isDemo) replanDialog = true
+                        else if (viewModel.startRemainingStudy(plan.ordinal)) nav.go(Routes.REMAINING_STUDY)
+                    },
+                    remainingStudyReason = viewModel.remainingStudyBlockReason(plan.ordinal)
+                        ?: if (!plan.isDemo && replanSummary == null) "남은 공부가 없어요." else null,
                     onReassess = { if (viewModel.startReassessment(plan.ordinal)) nav.go(Routes.REASSESSMENT) },
                     reassessmentReason = viewModel.reassessmentBlockReason(plan.ordinal),
                     onExport = { viewModel.startCalendarExport(plan.ordinal) },
@@ -978,8 +987,12 @@ fun AppNavigation(
                 LaunchedEffect(examChange) {
                     if (examChange.let { it is ExamChangeState.Preview || it is ExamChangeState.Done || it is ExamChangeState.Failed }) {
                         examDialog = false
+                        replanDialog = false
                     }
                 }
+                if (replanDialog && replanSummary != null) RemainingReplanDialog(replanSummary.sources, replanSummary.minutes,
+                    replanSummary.unreportedPast, busy = examChange is ExamChangeState.Loading,
+                    onCancel = { replanDialog = false }, onConfirm = { viewModel.startRemainingReplan(plan.ordinal) })
                 if (examDialog && exam != null) ExamDateDialog(exam, today,
                     impact = { date ->
                         when (val impact = viewModel.examChangeImpact(plan.ordinal, date)) {
