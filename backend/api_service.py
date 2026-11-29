@@ -31,6 +31,8 @@ from schedule_adjuster.schedule_logic import (
     CandidateChange, ManualMoveError, classify_schedule_id, move_study_entry, place_study_entry_manually,
     remove_external_entry, validate_final_candidate,
 )
+from schedule_adjuster.study_sessions import (MIN_STUDY_SESSION_MINUTES, keeps_study_sessions,
+                                              shortened_study_sessions, study_sessions)
 from study_availability import (
     EMPTY_WEEK, AvailabilityContext, context_payload, make_context, parse_availability_payload,
     parse_overrides,
@@ -51,7 +53,7 @@ KOREA_TIMEZONE = timezone(timedelta(hours=9), "Asia/Seoul")
 ADJUSTMENT_MODES = ("automatic", "manual", "remaining", "reassessment", "batch", "remaining_preview", "automatic_preview")
 BATCH_FIELDS = {"mode", "schedule_csv_file", "base_revision", "moves", "additions", "deletions", "remaining",
                 "exam_date", "weekly_availability", "availability_overrides", "keep_after_exam_ids",
-                "busy_intervals", "preparation_start"}
+                "busy_intervals", "preparation_start", "confirm_shortened_sessions"}
 PREVIEW_FIELDS = {"mode", "schedule_csv_file", "base_revision", "sources", "replan_from", "first_new_study_id",
                   "exam_date", "weekly_availability", "availability_overrides", "busy_intervals",
                   "preparation_start"}
@@ -664,6 +666,12 @@ def _batch_summary(moves: int, additions: int, deletions: int, remaining: int, e
     return ("일정 " + text) if moves or additions or deletions else text
 
 
+def _shortened_session_fields(candidate, original, future_from):
+    return [{"start_date": start.strftime(EXAM_DATE_FORMAT), "end_date": end.strftime(EXAM_DATE_FORMAT),
+             "duration_minutes": (end - start) // timedelta(minutes=1)}
+            for start, end in shortened_study_sessions(study_sessions(candidate), original, future_from)]
+
+
 def _adjust_batch(payload: dict[str, Any], store: StudyPlanStore) -> dict[str, Any]:
     """Apply several confirmed edits to one saved plan together, or none, without any model request."""
     _reject_unknown_fields(payload, BATCH_FIELDS, "batch")
@@ -685,6 +693,8 @@ def _adjust_batch(payload: dict[str, Any], store: StudyPlanStore) -> dict[str, A
         raise ValueError("keep_after_exam_ids is only used with exam_date")
     keep = set(_string_ids(payload.get("keep_after_exam_ids", []), "keep_after_exam_ids"))
     busy = _busy_intervals(payload)
+    confirmed_short = _object_items(payload.get("confirm_shortened_sessions", []), "confirm_shortened_sessions",
+                                    {"start_date", "end_date", "duration_minutes"})
     if not (moves or additions or deletions or remaining is not None or new_exam is not None
             or new_context is not None):
         raise ValueError("a batch needs at least one move, addition, deletion, remaining block, exam_date "
@@ -803,9 +813,19 @@ def _adjust_batch(payload: dict[str, Any], store: StudyPlanStore) -> dict[str, A
                                        consents["confirm_external_overlap"]))
     candidate = tuple([entry for entry in snapshot.entries if entry.schedule_id not in changed]
                       + [change.entry for change in changes])
+    now = current_korea_minute()
     validate_final_candidate(candidate, tuple(changes), busy=busy, availability=availability,
                              preparation_start=snapshot.preparation_start, exam_date=exam_date,
-                             now=current_korea_minute(), replan_from=replan_from)
+                             now=now, replan_from=replan_from)
+    if placements:
+        if not keeps_study_sessions(candidate, {item[0] for item in placements}, snapshot.entries, None):
+            raise ValueError(f"remaining placements must preserve continuous study sessions of at least "
+                             f"{MIN_STUDY_SESSION_MINUTES} minutes")
+    if parsed_moves or placements:
+        shortened = _shortened_session_fields(candidate, snapshot.entries, now)
+        if shortened and shortened != confirmed_short:
+            raise ManualMoveError("SHORT_STUDY_SESSION_CONFIRMATION_REQUIRED",
+                                  "Confirm the future study sessions that would be shorter than 30 minutes.")
 
     csv_text = render_adjusted_csv(candidate)
     exam_changed = exam_date != snapshot.exam_date
@@ -845,10 +865,18 @@ def _preview_remaining(payload: dict[str, Any], store: StudyPlanStore) -> dict[s
         raise ValueError("replan_from must be before exam_date")
     resolved = _current_sources(snapshot, sources, "sources")
     _require_fresh(first_new, _highest_study_suffix(snapshot.entries), "first_new_study_id")
-    proposed, placements = preview_remaining_placements(
-        snapshot.entries, tuple(resolved), availability=availability, preparation_start=snapshot.preparation_start,
-        exam_date=exam_date, replan_from=replan_from, now=current_korea_minute(),
-        first_new_study_id=_study_suffix(first_new), busy_intervals=busy)
+    now = current_korea_minute()
+    placement_options = dict(availability=availability, preparation_start=snapshot.preparation_start,
+                             exam_date=exam_date, replan_from=replan_from, now=now,
+                             first_new_study_id=_study_suffix(first_new), busy_intervals=busy)
+    try:
+        proposed, placements = preview_remaining_placements(snapshot.entries, tuple(resolved), **placement_options)
+    except ValueError as error:
+        if not str(error).startswith("NOT_ENOUGH_TIME:"):
+            raise
+        proposed, placements = preview_remaining_placements(snapshot.entries, tuple(resolved),
+                                                              **placement_options, allow_shortened_sessions=True)
+    shortened = _shortened_session_fields(proposed, snapshot.entries, now)
     csv_text = render_adjusted_csv(proposed)
     total = sum(minutes for _, minutes in resolved)
     summary = (f"남은 공부 {len(resolved)}개, 총 {total}분을 일정 {len(placements)}개로 나눠 배치할 수 있어요."
@@ -860,7 +888,8 @@ def _preview_remaining(payload: dict[str, Any], store: StudyPlanStore) -> dict[s
                             "start_date": item.entry.start_datetime.strftime(fmt),
                             "end_date": item.entry.end_datetime.strftime(fmt), "topic": item.entry.topic}
                            for item in placements],
-            "action": "remaining_preview", "agent_summary": summary, "tool_calls": []}
+            "action": "remaining_preview", "shortened_sessions": shortened,
+            "agent_summary": summary, "tool_calls": []}
 
 
 def _preview_automatic_move(payload: dict[str, Any], store: StudyPlanStore) -> dict[str, Any]:
@@ -878,8 +907,14 @@ def _preview_automatic_move(payload: dict[str, Any], store: StudyPlanStore) -> d
     blockers = tuple(ScheduleEntry(f"external-preview-{index}", start, end)
                      for index, (start, end) in enumerate(busy, start=1))
     now = current_korea_minute()
-    proposed = move_study_entry(snapshot.entries + blockers, target_id, snapshot.availability, snapshot.exam_date,
-                                not_before=max(now, snapshot.preparation_start))
+    move_args = (snapshot.entries + blockers, target_id, snapshot.availability, snapshot.exam_date)
+    move_options = dict(not_before=max(now, snapshot.preparation_start), now=now)
+    try:
+        proposed = move_study_entry(*move_args, **move_options)
+    except ValueError as error:
+        if not str(error).startswith("NOT_ENOUGH_TIME:"):
+            raise
+        proposed = move_study_entry(*move_args, **move_options, allow_shortened_sessions=True)
     proposed = proposed[:len(snapshot.entries)]
     target = next(row for row in proposed if row.schedule_id == target_id)
     source = next(row for row in snapshot.entries if row.schedule_id == target_id)
@@ -890,6 +925,7 @@ def _preview_automatic_move(payload: dict[str, Any], store: StudyPlanStore) -> d
     return {**_edited_plan_fields(snapshot, snapshot.exam_date, snapshot.availability, csv_text, snapshot.revision),
             "action": "automatic_preview", "target_schedule_id": target_id,
             "move": {"schedule_id": target_id, "new_start_date": target.start_datetime.strftime(EXAM_DATE_FORMAT)},
+            "shortened_sessions": _shortened_session_fields(proposed, snapshot.entries, now),
             "agent_summary": "이 시간으로 옮길 수 있어요. 확인하면 계획에 저장돼요.", "tool_calls": []}
 
 
@@ -943,10 +979,11 @@ def adjust_schedule(payload: dict[str, Any], store: StudyPlanStore, *,
     exam_date = _adjustment_deadline(payload, snapshot) if target.schedule_type == "study" else None
     availability = _adjustment_availability(payload, snapshot, shared_availability)
     # Preflight constraints and guard agent output before any file mutation.
-    expected = (move_study_entry(entries, target_id, availability, exam_date)
+    now = current_korea_minute()
+    expected = (move_study_entry(entries, target_id, availability, exam_date, now=now)
                 if target.schedule_type == "study" else remove_external_entry(entries, target_id))
     expected_action = "rescheduled_study" if target.schedule_type == "study" else "cancelled_external"
-    request = AdjustmentRequest(target_id, entries, availability, exam_date)
+    request = AdjustmentRequest(target_id, entries, availability, exam_date, now=now)
     tools, summary = AdjustmentAgent().adjust(request)
     if (tools.outcome is None or tools.outcome.schedule_id != target_id
             or tools.outcome.action != expected_action):

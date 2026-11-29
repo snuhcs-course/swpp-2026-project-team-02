@@ -114,7 +114,7 @@ class AutomaticMoveSessionTests(unittest.TestCase):
         ])
         moved = move_study_entry(schedule, "study-1", None, EXAM)
 
-        self.assertEqual(as_rows(moved)["study-1"], ("2026/11/16/20/15", "2026/11/16/20/35"))
+        self.assertEqual(as_rows(moved)["study-1"], ("2026/11/16/19/40", "2026/11/16/20/00"))
 
     def test_manual_move_may_form_a_short_session(self):
         schedule = parse_schedule_rows([row("study-1", "2026/11/16/18/00", "2026/11/16/18/15", "A")])
@@ -127,6 +127,16 @@ class AutomaticMoveSessionTests(unittest.TestCase):
 
 
 class RemainingPlacementSessionTests(unittest.TestCase):
+    def test_short_contribution_can_end_when_existing_study_begins(self):
+        schedule = parse_schedule_rows([
+            row("study-1", "2026/11/16/13/00", "2026/11/16/13/10", "A"),
+            row("study-2", "2026/11/16/19/00", "2026/11/16/19/30", "B"),
+        ])
+        placed = place(schedule, ("study-1", 10, "study-1"), exam=datetime(2026, 11, 16, 19, 30))
+
+        self.assertEqual(as_rows(placed)["study-1"], ("2026/11/16/18/50", "2026/11/16/19/00"))
+        self.assertEqual(session_minutes(placed), [40])
+
     def test_short_contribution_may_start_where_an_earlier_placement_ends(self):
         schedule = parse_schedule_rows([
             row("study-1", "2026/11/16/13/00", "2026/11/16/14/00", "A"),
@@ -146,8 +156,8 @@ class RemainingPlacementSessionTests(unittest.TestCase):
         ])
         placed = place(schedule, ("study-1", 20, "study-1"))
 
-        # 17:30 would join study-3 but leave study-2 as a lone 15-minute session.
-        self.assertEqual(as_rows(placed)["study-1"], ("2026/11/16/18/35", "2026/11/16/18/55"))
+        # 17:30 strands study-2. The earliest valid choice restores the original 35-minute run.
+        self.assertEqual(as_rows(placed)["study-1"], ("2026/11/16/18/00", "2026/11/16/18/20"))
         self.assertEqual(session_minutes(placed), [30, 35])
 
     def test_batch_with_no_passing_candidate_is_not_enough_time(self):
@@ -176,7 +186,7 @@ class RemainingPlacementSessionTests(unittest.TestCase):
         ])
         placed = place(schedule, ("study-1", 20, "study-1"), now=datetime(2026, 11, 16, 18, 0))
 
-        self.assertEqual(as_rows(placed)["study-1"], ("2026/11/16/19/30", "2026/11/16/19/50"))
+        self.assertEqual(as_rows(placed)["study-1"], ("2026/11/16/18/40", "2026/11/16/19/00"))
         self.assertEqual(session_minutes(placed), [15, 50])
 
     def test_confirmed_destination_may_form_a_short_session(self):

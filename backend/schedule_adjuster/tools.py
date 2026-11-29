@@ -106,6 +106,7 @@ class ScheduleAdjustmentTools:
                 return "PREREQUISITE: inspect_topic_schedule for the target topic before rescheduling this study session."
             new_schedule = move_study_entry(
                 self.original_schedule, schedule_id, self.weekly_availability, self.request.exam_date,
+                now=self.request.now,
             )
             new_entry = next(entry for entry in new_schedule if entry.schedule_id == schedule_id)
         except (ValueError, StopIteration) as error:

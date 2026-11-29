@@ -38,6 +38,8 @@ class AdjustmentRequest:
     weekly_availability: AvailabilityContext | WeeklyAvailability | None = None
     # 원래 계획의 시험 시각입니다. 공부 일정은 이 시각보다 앞에서만 재배치합니다.
     exam_date: datetime | None = None
+    # 요청 시각을 아는 호출자는 아직 시작하지 않은 연속 세션도 보호합니다.
+    now: datetime | None = None
 
 
 @dataclass

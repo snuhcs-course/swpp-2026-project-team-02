@@ -32,6 +32,19 @@ def session_containing(entries: Iterable[ScheduleEntry], row: ScheduleEntry) -> 
                 if start <= row.start_datetime and row.end_datetime <= end)
 
 
+def shortened_study_sessions(runs: Iterable[tuple[datetime, datetime]], original: Iterable[ScheduleEntry],
+                             future_from: datetime) -> list[tuple[datetime, datetime]]:
+    """Find future runs that fell below 30 minutes when part of a longer run was removed."""
+    short_runs = [(start, end) for start, end in runs
+                  if start >= future_from and end - start < MIN_STUDY_SESSION]
+    if not short_runs:
+        return []
+    original_runs = study_sessions(original)
+    return [(start, end) for start, end in short_runs
+            if any(run_start <= start and end <= run_end and run_end - run_start >= MIN_STUDY_SESSION
+                   for run_start, run_end in original_runs)]
+
+
 def keeps_study_sessions(candidate: Iterable[ScheduleEntry], placed_ids: set[str],
                          original: Iterable[ScheduleEntry], future_from: datetime | None) -> bool:
     """Whether a candidate schedule keeps automatic placements in long-enough sessions.
@@ -43,19 +56,23 @@ def keeps_study_sessions(candidate: Iterable[ScheduleEntry], placed_ids: set[str
     """
     candidate = tuple(candidate)
     placed = [(entry.start_datetime, entry.end_datetime) for entry in candidate if entry.schedule_id in placed_ids]
-    original_runs = study_sessions(original)
-    for start, end in study_sessions(candidate):
+    runs = study_sessions(candidate)
+    for start, end in runs:
         if end - start >= MIN_STUDY_SESSION:
             continue
         if any(start <= placed_start and placed_end <= end for placed_start, placed_end in placed):
             return False
-        if future_from is not None and start >= future_from and any(
-                run_start <= start and end <= run_end and run_end - run_start >= MIN_STUDY_SESSION
-                for run_start, run_end in original_runs):
-            return False
-    return True
+    return future_from is None or not shortened_study_sessions(runs, original, future_from)
 
 
-def next_entry_end(after: datetime, entries: Iterable[ScheduleEntry]) -> datetime | None:
-    """The earliest row end strictly after ``after``; later free time can only start at such an end."""
-    return min((entry.end_datetime for entry in entries if entry.end_datetime > after), default=None)
+def next_placement_start(after: datetime, duration: timedelta,
+                         entries: Iterable[ScheduleEntry]) -> datetime | None:
+    """Find the next row end or a start that would finish just as study begins."""
+    candidates = []
+    end = after + duration
+    for entry in entries:
+        if entry.end_datetime > after:
+            candidates.append(entry.end_datetime)
+        if entry.schedule_type == "study" and entry.start_datetime > end:
+            candidates.append(entry.start_datetime - duration)
+    return min(candidates, default=None)

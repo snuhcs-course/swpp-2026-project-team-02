@@ -861,11 +861,23 @@ not block unrelated edits.
 
 Use `mode: "remaining_preview"` to preview a replacement of specified study
 rows. It tries each remainder whole before splitting at allowed boundaries.
-Every split piece is at least 30 minutes, and smaller remainders can qualify
-only as part of a study session of at least 30 minutes. The preview leaves both
+Every split piece is at least 30 minutes. When splitting, the preview considers
+shorter pieces in earlier windows if taking the entire window would make the
+remaining workload impossible to fit. Smaller remainders can qualify only as
+part of a continuous study session of at least 30 minutes. The preview prefers
+placements that preserve existing future sessions. If a proposed change would
+leave a previously valid future session shorter than 30 minutes, the preview
+returns it in `shortened_sessions`. Each entry contains `start_date`, `end_date`
+and `duration_minutes`. The preview leaves both
 files unchanged and has no server token, record, or time-based expiry.
 Resend the confirmed placements, source workloads, and any changed context in
 a batch at the same revision. Use a fresh busy-interval snapshot at confirmation.
+If `shortened_sessions` is nonempty, show the affected time and duration to the
+user and send the same array as the top-level `confirm_shortened_sessions` only
+after the user accepts. A batch that still has a shortened session and lacks
+matching confirmation returns `422 SHORT_STUDY_SESSION_CONFIRMATION_REQUIRED`.
+This confirmation only applies to existing sessions left short. It does not
+relax the minimum for the new placements or any time and conflict checks.
 
 ##### Preview request fields
 
@@ -972,7 +984,11 @@ Use `POST /api/v1/schedules/adjust` with the plan owner's device Bearer credenti
 `busy_intervals` is optional. Include fresh phone-calendar and other visible plan
 intervals when they should block placement. The server searches within the plan's
 stored availability and exam deadline, keeps the study row's topic and duration,
-and applies the saved-plan move constraints. Preview makes no write or model call.
+and applies the saved-plan move constraints. A short row can attach directly
+before or after existing study if the combined session reaches 30 minutes. This
+preview uses the same `shortened_sessions` warning and batch confirmation as the
+remaining-work preview.
+Preview makes no write or model call.
 
 The response includes the same fields as a `remaining_preview` except `placements`.
 It includes `action: "automatic_preview"`, `target_schedule_id`, and a `move`

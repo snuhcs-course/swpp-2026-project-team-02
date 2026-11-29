@@ -10,7 +10,7 @@ from study_availability import AvailabilityContext, as_context
 
 from .models import ScheduleEntry, WeeklyAvailability
 from .settings import EXTERNAL_ID_PREFIX, FIRST_STUDY_ID, STUDY_ID_PREFIX
-from .study_sessions import keeps_study_sessions, next_entry_end, session_containing
+from .study_sessions import keeps_study_sessions, next_placement_start, session_containing
 
 NOT_ENOUGH_TIME_MESSAGE = "NOT_ENOUGH_TIME: no available study slot remains before the exam date."
 
@@ -123,7 +123,7 @@ def _find_available_start(candidate_start: datetime, duration: timedelta,
     """입력 값: 가장 이른 시작 시각, 지속 시간, 기존 일정, 선택된 가능 시간 문맥, 선택적 시작 시각 판정 함수
     출력 값: 가능 시간 안에서 충돌하지 않고 판정을 통과한 시작 시각
     기능: 공용 해석기의 날짜별 절대 구간(자정을 넘는 구간 포함)을 순회해 첫 배치 가능 슬롯을 찾습니다.
-    판정에 실패한 빈 슬롯 다음에는 그 뒤에 끝나는 일정(공부 일정 끝 포함)의 종료 시각을 후보로 이어서 봅니다.
+    판정에 실패하면 일정 직후와 기존 공부에 바로 이어지는 직전 시각도 후보로 봅니다.
     """
     context = as_context(availability)
     windows = [window for week in (context.base, *(week for _, week in context.overrides))
@@ -157,7 +157,7 @@ def _find_available_start(candidate_start: datetime, duration: timedelta,
                     continue
                 if accept is None or accept(slot_start):
                     return slot_start
-                next_start = next_entry_end(slot_start, other_entries)
+                next_start = next_placement_start(slot_start, duration, other_entries)
                 if next_start is None:
                     break
                 slot_start = next_start
@@ -171,7 +171,9 @@ def _find_available_start(candidate_start: datetime, duration: timedelta,
 def move_study_entry(schedule: tuple[ScheduleEntry, ...], schedule_id: str,
                      availability: AvailabilityContext | WeeklyAvailability | None = None,
                      exam_date: datetime | None = None, *,
-                     not_before: datetime | None = None) -> tuple[ScheduleEntry, ...]:
+                     not_before: datetime | None = None,
+                     now: datetime | None = None,
+                     allow_shortened_sessions: bool = False) -> tuple[ScheduleEntry, ...]:
     """입력 값: 전체 일정 튜플, 실패한 공부 일정 ID, 선택적 주간 가능 시간
     출력 값: 해당 공부 일정이 이동된 새 일정 튜플
     기능: 주제 순서, 사용자 가능 시간, 다른 일정 충돌을 고려해 기존 기간 길이로 이동합니다.
@@ -193,8 +195,9 @@ def move_study_entry(schedule: tuple[ScheduleEntry, ...], schedule_id: str,
                           max((entry.end_datetime for entry in same_topic), default=target.end_datetime))
     if not_before is not None:
         candidate_start = max(candidate_start, not_before)
-    # The failed target's own session is past, so only sessions after it are protected.
-    protected_from = max(candidate_start, session_containing(schedule, target)[1])
+    protected_from = None
+    if not allow_shortened_sessions:
+        protected_from = now if now is not None else max(candidate_start, session_containing(schedule, target)[1])
 
     def keeps_sessions(start: datetime) -> bool:
         moved = ScheduleEntry(target.schedule_id, start, start + duration, target.topic)
@@ -216,7 +219,7 @@ def move_study_entry(schedule: tuple[ScheduleEntry, ...], schedule_id: str,
                 continue
             if keeps_sessions(candidate_start):
                 break
-            next_start = next_entry_end(candidate_start, other_entries)
+            next_start = next_placement_start(candidate_start, duration, other_entries)
             if next_start is None:
                 raise ValueError(NOT_ENOUGH_TIME_MESSAGE)
             candidate_start = next_start
