@@ -64,12 +64,15 @@ requests, and cleared on permission loss or a failed read. Busy-time reads
 continue to use timing data only.
 
 **Creation.** Use `+` or the drawer's 학습 계획 생성. The `+` menu adds
-이어서 만들기 for an explicitly saved draft. The existing creation flow stays in
-place until the plan-creation redesign. Select 컴퓨터활용능력 2급 →
-enter preparation start and exam dates → choose current level and answer example
-questions → set weekday study windows (and optional per-week changes; see
-[Study availability](#study-availability)) → generate a plan → browse it by week and
-day in its plan view. The drawer and 저장된 계획 open the same plan view.
+이어서 만들기 for an explicitly saved draft. The screens follow calendar-prototype's
+three stages (자격증 선택, 진단 평가, 시간·날짜 설정), with back and × in the
+toolbar: select 컴퓨터활용능력 2급 → choose current level and answer example
+questions → see the result → enter preparation start and exam dates → paint the
+weekly study time on the half-hour grid (a stroke from an empty cell paints, from
+a painted cell erases; drag the hour rail to scroll; 실행 취소 undoes the last
+stroke; 분 단위로 직접 입력하기 opens the exact window editor) with optional
+per-week changes (see [Study availability](#study-availability)) → generate a
+plan. The drawer and 저장된 계획 open the plan detail.
 Adjustment starts there:
 일정 조정하기 → 일정 조정 → mark one missed study session → see the updated
 plan, or move that session to a time you choose (시간 직접 옮기기); Back returns

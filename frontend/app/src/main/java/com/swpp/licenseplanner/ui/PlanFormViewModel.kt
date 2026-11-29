@@ -834,6 +834,24 @@ class PlanFormViewModel(
         return emptyList()
     }
 
+    /**
+     * Replaces whole window lists of [windows]' days in one form update, as the study-time grid
+     * commits a stroke. A null [week] edits the recurring base; a Monday edits that week's replacement.
+     */
+    fun setDayWindows(week: LocalDate?, windows: Map<Weekday, List<WindowSpec>>): Boolean {
+        if (!canEditWindow() || windows.isEmpty() || windows.values.flatten().any { !WindowSpec.isValidDuration(it.durationMinutes) }) return false
+        edit(CreationStep.AVAILABILITY) { state ->
+            if (week == null) {
+                state.copy(availability = state.availability + windows.mapValues { DayAvailability.of(it.value) })
+            } else {
+                val current = state.availabilityOverrides[week]?.takeIf { week in state.studyWeeks } ?: return@edit state
+                state.copy(availabilityOverrides = state.availabilityOverrides +
+                    (week to current + windows.mapValues { DayAvailability.of(it.value) }))
+            }
+        }
+        return true
+    }
+
     /** Removing the last window keeps an explicit replacement week present. */
     fun removeWindow(target: AvailabilityWindowTarget): Boolean {
         val index = target.index ?: return false

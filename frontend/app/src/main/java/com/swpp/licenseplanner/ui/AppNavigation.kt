@@ -211,7 +211,7 @@ private fun NavHostController.fromHome(route: String) = navigate(route) {
 /** Rebuild only ordinary input destinations; requests and result routes never resume. */
 private fun NavHostController.resumeCreation(step: CreationStep) {
     fromHome(Routes.CERTIFICATION)
-    val routes = listOf(Routes.CERTIFICATION, Routes.DATES, Routes.LEVEL, Routes.QUESTIONS, Routes.RESULTS, Routes.AVAILABILITY)
+    val routes = listOf(Routes.CERTIFICATION, Routes.LEVEL, Routes.QUESTIONS, Routes.RESULTS, Routes.DATES, Routes.AVAILABILITY)
     for (route in routes.drop(1).take(step.ordinal)) go(route)
 }
 
@@ -327,6 +327,14 @@ fun AppNavigation(
             draftWaiting = false
             draftPrompt = "exit"
         } else nav.goBack(entry)
+    }
+    // × leaves the whole creation flow, asking first whether to keep the draft as back does.
+    fun closeCreation(entry: NavBackStackEntry) {
+        if (!nav.canGoBack(entry)) return
+        if (viewModel.creationExitNeedsDecision()) {
+            draftWaiting = false
+            draftPrompt = "exit"
+        } else nav.goBack(entry, Routes.HOME)
     }
     LaunchedEffect(draftDecision) {
         val decision = draftDecision ?: return@LaunchedEffect
@@ -854,10 +862,11 @@ fun AppNavigation(
         // The top-bar back, like system back, returns home from the first input step.
         screen(nav, Routes.CERTIFICATION) { entry ->
             BackHandler { leaveCreation(entry) }
-            CertificationScreen(form, viewModel::selectCertification, onBack = { leaveCreation(entry) }) {
-                viewModel.reachCreationStep(CreationStep.DATES)
-                nav.go(Routes.DATES)
-            }
+            CertificationScreen(form, viewModel::selectCertification, onBack = { leaveCreation(entry) },
+                onClose = { closeCreation(entry) }, onContinue = {
+                    viewModel.reachCreationStep(CreationStep.LEVEL)
+                    nav.go(Routes.LEVEL)
+                })
         }
         screen(nav, Routes.DATES) { entry ->
             DatesScreen(
@@ -866,15 +875,16 @@ fun AppNavigation(
                 onStartChange = viewModel::setPreparationStart,
                 onExamChange = viewModel::setExamDate,
                 onBack = { nav.goBack(entry) },
-                onContinue = { viewModel.reachCreationStep(CreationStep.LEVEL); nav.go(Routes.LEVEL) },
+                onContinue = { viewModel.reachCreationStep(CreationStep.AVAILABILITY); nav.go(Routes.AVAILABILITY) },
+                onClose = { closeCreation(entry) },
             )
         }
         screen(nav, Routes.LEVEL) { entry ->
-            LevelScreen(form, viewModel::setLevel, onBack = { nav.goBack(entry) }) {
+            LevelScreen(form, viewModel::setLevel, onBack = { nav.goBack(entry) }, onClose = { closeCreation(entry) }, onContinue = {
                 viewModel.showQuestion(0)
                 viewModel.reachCreationStep(CreationStep.QUESTIONS)
                 nav.go(Routes.QUESTIONS)
-            }
+            })
         }
         screen(nav, Routes.QUESTIONS) { entry ->
             QuestionsScreen(
@@ -886,13 +896,14 @@ fun AppNavigation(
                 onAnswer = viewModel::answer,
                 onExit = { nav.goBack(entry, Routes.LEVEL) },
                 onFinished = { viewModel.reachCreationStep(CreationStep.RESULTS); nav.go(Routes.RESULTS) },
+                onClose = { closeCreation(entry) },
             )
         }
         screen(nav, Routes.RESULTS) { entry ->
-            ResultsScreen(form, onBack = { nav.goBack(entry) }) {
-                viewModel.reachCreationStep(CreationStep.AVAILABILITY)
-                nav.go(Routes.AVAILABILITY)
-            }
+            ResultsScreen(form, onBack = { nav.goBack(entry) }, onClose = { closeCreation(entry) }, onContinue = {
+                viewModel.reachCreationStep(CreationStep.DATES)
+                nav.go(Routes.DATES)
+            })
         }
         screen(nav, Routes.AVAILABILITY) { entry ->
             val generation by viewModel.generation.collectAsStateWithLifecycle()
@@ -912,12 +923,14 @@ fun AppNavigation(
                     onReplaceWeek = { viewModel.replaceWeek(it) },
                     onClearWeek = { viewModel.clearWeek(it) },
                     onResetWeek = { viewModel.resetWeek(it) },
+                    onSetDays = { week, windows -> viewModel.setDayWindows(week, windows) },
                 ),
                 onBack = { nav.goBack(entry) },
                 onGenerate = { if (viewModel.generate()) nav.go(Routes.GENERATE) },
                 onReadCalendar = { viewModel.startCalendarRead() },
                 onOpenCalendarSettings = { openAppSettings(context) },
                 inputEditSource = inputEditSource,
+                onClose = { closeCreation(entry) },
             )
         }
         // Each result destination collects the flow itself, so its first frame sees the

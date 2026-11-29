@@ -2,6 +2,15 @@ package com.swpp.licenseplanner.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.border
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -76,6 +85,7 @@ fun QuestionsScreen(
     onAnswer: (questionId: Int, choiceKey: String) -> Unit,
     onExit: () -> Unit,
     onFinished: () -> Unit,
+    onClose: (() -> Unit)? = null,
 ) {
     LaunchedEffect(Unit) { onLoad() }
     val questions = form.questions
@@ -101,32 +111,69 @@ fun QuestionsScreen(
         )
     }
 
-    AppScreen(
-        title = "예시 문항",
-        navIcon = NavIcon.Close,
-        onNav = { if (loaded && form.answers.isNotEmpty()) confirmClose = true else onExit() },
-        footer = if (loaded && question != null) {
-            {
-                if (index > 0) SecondaryButton("이전 문항", onClick = { onShowQuestion(index - 1) })
-                PrimaryButton(
-                    text = if (isLast) "결과 보기" else "다음",
-                    enabled = selected != null,
-                    onClick = { if (isLast) onFinished() else onShowQuestion(index + 1) },
-                )
-            }
-        } else null,
+    CreationFrame(
+        stage = CreationStage.Diagnosis,
+        title = "예시 문항으로 확인해요",
+        description = "예시로 만든 문항이에요. 실제 기출이나 검증된 진단이 아니에요. 모르면 ‘잘 모르겠어요’를 골라 주세요. 0점으로 계산돼요.",
+        onBack = { if (loaded && form.answers.isNotEmpty()) confirmClose = true else onExit() },
+        onClose = onClose,
+        action = if (loaded && question != null) CreationAction(
+            text = if (isLast) "결과 보기" else "다음",
+            enabled = selected != null,
+            onClick = { if (isLast) onFinished() else onShowQuestion(index + 1) },
+            note = null,
+            secondary = if (index > 0) ("이전 문항" to { onShowQuestion(index - 1) }) else null,
+        ) else null,
     ) {
         when {
             loadState is QuestionLoadState.Failure -> {
-                Heading("예시 문항을 불러오지 못했어요", loadState.error.userMessage())
+                Text("예시 문항을 불러오지 못했어요", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = CreationInk)
+                Text(loadState.error.userMessage(), Modifier.padding(top = 6.dp, bottom = 10.dp), fontSize = 12.sp, color = CreationMuted)
                 ErrorDetails(loadState.error)
                 Note("입력한 시험, 날짜, 실력은 그대로 있어요.")
+                Spacer(Modifier.height(12.dp))
                 PrimaryButton("다시 시도", onLoad)
+                Spacer(Modifier.height(8.dp))
                 SecondaryButton("이전으로", onExit)
             }
             !loaded || question == null -> LoadingBlock("예시 문항을 불러오는 중이에요")
-            else -> QuizQuestion(question, index, questions.size, LocalTopics.labelFor(question.id), selected,
-                "예시로 만든 문항이에요. 실제 기출이나 검증된 진단이 아니에요. 모르면 ‘모르겠음’을 골라 주세요. 0점으로 계산돼요.", onAnswer)
+            else -> CreationQuestion(question, index, questions.size, LocalTopics.labelFor(question.id), selected, onAnswer)
+        }
+    }
+}
+
+/** The prototype's diagnosis question: a numbered legend and radio-style answer rows, ending with 잘 모르겠어요. */
+@Composable
+private fun CreationQuestion(
+    question: Question, index: Int, count: Int, topic: String, selected: String?, onAnswer: (Int, String) -> Unit,
+) {
+    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+        CreationCertLabel("예시 단원 · $topic")
+        Spacer(Modifier.weight(1f))
+        Text("${index + 1} / $count", Modifier.padding(top = 6.dp), fontSize = 11.sp, color = CreationMuted)
+    }
+    ProgressTrack((index + 1).toFloat() / count)
+    Row(Modifier.padding(top = 22.dp, bottom = 12.dp)) {
+        Text("%02d".format(index + 1), Modifier.padding(end = 6.dp, top = 2.dp), fontSize = 12.sp, color = Color(0xFF4B8B61),
+            fontWeight = FontWeight.SemiBold)
+        Text(question.prompt, fontSize = 15.sp, lineHeight = 25.sp, fontWeight = FontWeight.SemiBold, color = CreationInk)
+    }
+    Column(Modifier.selectableGroup()) {
+        (question.answerChoices.toList() + (UNKNOWN_KEY to "잘 모르겠어요")).forEach { (key, choice) ->
+            val chosen = selected == key
+            val shape = RoundedCornerShape(9.dp)
+            Row(Modifier.padding(bottom = 7.dp).fillMaxWidth().clip(shape).background(if (chosen) Color(0xFFF0F7F2) else Color.White)
+                .border(1.dp, if (chosen) Color(0xFF78AA88) else Color(0xFFE6E6E9), shape)
+                .selectable(chosen, role = Role.RadioButton) { onAnswer(question.id, key) }
+                .padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(16.dp).clip(CircleShape).border(1.5.dp, if (chosen) CreationGreen else Color(0xFFBBBBBB), CircleShape),
+                    contentAlignment = Alignment.Center) {
+                    if (chosen) Box(Modifier.size(8.dp).clip(CircleShape).background(CreationGreen))
+                }
+                Text(choice, Modifier.padding(start = 9.dp),
+                    style = if (choice.all { it.code < 128 }) MonoStyles.answer.copy(fontSize = 13.sp)
+                        else MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp), color = CreationInk)
+            }
         }
     }
 }
@@ -178,38 +225,41 @@ internal fun QuizQuestion(
  * The AI time, practical readiness and estimate cards are intentionally omitted.
  */
 @Composable
-fun ResultsScreen(form: PlanFormState, onBack: () -> Unit, onContinue: () -> Unit) {
+fun ResultsScreen(form: PlanFormState, onBack: () -> Unit, onContinue: () -> Unit, onClose: (() -> Unit)? = null) {
     val questions = form.questions
     val correct = questions.count { Scoring.isCorrect(it, form.answers[it.id]) }
-    AppScreen(
-        title = "결과",
-        onNav = onBack,
-        footer = { PrimaryButton("공부 시간 정하기", onContinue) },
+    CreationFrame(
+        stage = CreationStage.Diagnosis,
+        title = "진단 결과예요",
+        description = "${questions.size}문항 중 ${correct}문항 정답. ‘잘 모르겠어요’는 0점이에요.",
+        onBack = onBack, onClose = onClose,
+        action = CreationAction("다음", onClick = onContinue, note = null),
     ) {
-        Heading("예시 문항 결과", "${questions.size}문항 중 ${correct}문항 정답. ‘모르겠음’은 0점이에요.")
-        OutlinedCard {
-            for (score in Scoring.topicScores(questions, form.answers)) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(score.topic, style = MaterialTheme.typography.bodyMedium, color = Ink, modifier = Modifier.weight(1f))
-                        Text("${formatPoints(score.earned)}/${formatPoints(score.possible)}", style = MonoStyles.number, color = Ink)
+        DiagnosisSummary("진단 결과 · $correct / ${questions.size}",
+            when {
+                questions.isNotEmpty() && correct == questions.size -> "실전 문제로 실력을 다져요"
+                correct == 0 -> "기초부터 차근차근 시작해요"
+                else -> "헷갈리는 개념부터 보완해요"
+            },
+            "진단에서 점수가 낮은 단원을 먼저 학습하도록 구성해요.")
+        CreationSection("단원별 점수", "단원별 예시 문항 점수예요. 공부 계획의 단원 구분은 이 결과와 다를 수 있어요.") {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                for (score in Scoring.topicScores(questions, form.answers)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(score.topic, fontSize = 12.sp, color = CreationInk, modifier = Modifier.weight(1f))
+                            Text("${formatPoints(score.earned)}/${formatPoints(score.possible)}", style = MonoStyles.number, color = CreationInk)
+                        }
+                        ProgressTrack((score.earned / score.possible).toFloat())
                     }
-                    ProgressTrack((score.earned / score.possible).toFloat())
                 }
             }
         }
-        Note("단원별 예시 문항 점수예요. 공부 계획의 단원 구분은 이 결과와 다를 수 있어요.")
         if (Scoring.allAnswered(questions, form.answers)) {
-            Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("문항별 결과", style = MaterialTheme.typography.titleSmall, color = Ink)
-                Column(
-                    Modifier.fillMaxWidth().border(1.5.dp, Outline, MaterialTheme.shapes.large)
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                ) {
-                    questions.forEachIndexed { index, question ->
-                        if (index > 0) HorizontalDivider(color = Divider)
-                        QuestionResultRow(index + 1, question.prompt, Scoring.questionResult(question, form.answers.getValue(question.id)))
-                    }
+            CreationSection("문항별 결과") {
+                questions.forEachIndexed { index, question ->
+                    if (index > 0) HorizontalDivider(color = Divider)
+                    QuestionResultRow(index + 1, question.prompt, Scoring.questionResult(question, form.answers.getValue(question.id)))
                 }
             }
         }
