@@ -270,7 +270,7 @@ class TopicBudgetPlacementTests(unittest.TestCase):
         self.assertFalse(any(row.start_datetime < busy.end_datetime and busy.start_datetime < row.end_datetime
                              for row in tools.schedule))
 
-    def test_long_preparation_period_fills_every_date_for_nine_topics(self):
+    def test_long_preparation_period_keeps_buffer_dates_for_nine_topics(self):
         request = PlanRequest(
             self_assessment=None,
             problem_results=tuple(ProblemResult(i + 1, f"topic-{i}", 10, i) for i in range(9)),
@@ -284,9 +284,10 @@ class TopicBudgetPlacementTests(unittest.TestCase):
         self.assertIsInstance(result, dict)
         self.assertEqual(len(result["topic_budget"]), 9)
         days = self.daily_totals(tools)
-        self.assertEqual(len(days), 90)
-        self.assertEqual(set(days.values()), {120})
-        self.assertEqual(result["total_planned_minutes"], 90 * 120)
+        self.assertLess(len(days), 90)  # buffer dates stay empty
+        self.assertEqual(days["2027/02/06"], 60)
+        self.assertEqual(set(days.values()), {60, 120})
+        self.assertEqual(result["total_planned_minutes"], sum(days.values()))
 
     def test_date_only_does_not_invent_diagnostic_scores(self):
         request = replace(self.make_tools().request, problem_results=())

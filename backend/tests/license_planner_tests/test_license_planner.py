@@ -294,7 +294,7 @@ class PlanningApiContractTests(unittest.TestCase):
         self.assertAlmostEqual(result["total_possible_score"], 4)
         self.assertAlmostEqual(sum(row["problem_count"] for row in result["topic_statistics"]), 3)
 
-    def test_planner_tool_fills_usable_time_after_question_topic_analysis(self):
+    def test_planner_tool_keeps_buffer_time_after_question_topic_analysis(self):
         request = build_plan_request(make_api_payload(), require_assessment=True)
         tools = PlannerTools(request)
         tools.call("analyze_exam_results", {"problem_topics": [{
@@ -307,9 +307,11 @@ class PlanningApiContractTests(unittest.TestCase):
         }]})
 
         self.assertIsInstance(result, dict, result)
-        self.assertEqual(result["total_planned_minutes"], available_minutes(request))
-        self.assertEqual(sum((block.end_datetime - block.start_datetime for block in tools.schedule), timedelta()),
-                         timedelta(minutes=available_minutes(request)))
+        # P9: a plan with enough study dates keeps buffer time instead of filling every usable minute.
+        planned = sum((block.end_datetime - block.start_datetime for block in tools.schedule), timedelta())
+        self.assertEqual(planned, timedelta(minutes=result["total_planned_minutes"]))
+        self.assertLess(result["total_planned_minutes"], available_minutes(request))
+        self.assertGreaterEqual(result["total_planned_minutes"], 0.6 * available_minutes(request))
         self.assertEqual({block.topic for block in tools.schedule}, {"차트와 분석"})
 
     def test_api_requires_preparation_exam_and_weekly_availability(self):
@@ -363,8 +365,9 @@ class PlannerAgentLoopTests(unittest.TestCase):
             tools, _ = PlanningAgent(api_key="test-key", max_steps=2).run(request)
 
         self.assertEqual({block.topic for block in tools.schedule}, {"차트와 분석", "스프레드시트 기본"})
-        self.assertEqual(sum((block.end_datetime - block.start_datetime for block in tools.schedule), timedelta()),
-                         timedelta(minutes=available_minutes(request)))
+        planned = sum((block.end_datetime - block.start_datetime for block in tools.schedule), timedelta())
+        self.assertLess(planned, timedelta(minutes=available_minutes(request)))  # P9 buffer time
+        self.assertGreaterEqual(planned, timedelta(minutes=0.6 * available_minutes(request)))
 
     def test_free_time_only_in_short_segments_stops_before_the_model(self):
         payload = make_api_payload()
