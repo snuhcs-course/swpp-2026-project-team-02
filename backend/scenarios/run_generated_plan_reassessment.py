@@ -153,7 +153,8 @@ def main():
             assert capture["creation_request"] == creation and capture["provenance"]["model_mocked"] is False
             generated = capture["generated"].copy()
             request = api_service.build_plan_request(creation, require_assessment=True, shared_availability=False)
-            generated["schedule_csv_file"] = api_service._save_study_plan_csv(generated["schedule_csv"], request, owner_store(root))
+            generated["schedule_csv_file"], generated["revision"] = api_service._save_study_plan_csv(
+                generated["schedule_csv"], request, owner_store(root))
             generated["schedule_csv_url"] = "/api/v1/study-plans/" + Path(generated["schedule_csv_file"]).name
             provenance = capture["provenance"] | {"generation_reused": True}
             print("Reusing captured real model generation; running live agent reassessments", flush=True)
