@@ -72,7 +72,10 @@ weekly study time on the half-hour grid (a stroke from an empty cell paints, fro
 a painted cell erases; drag the hour rail to scroll; 실행 취소 undoes the last
 stroke; 분 단위로 직접 입력하기 opens the exact window editor) with optional
 per-week changes (see [Study availability](#study-availability)) → generate a
-plan. The drawer and 저장된 계획 open the plan detail.
+plan. The new plan opens on the calendar month of its first session, every
+session blinking, with 새 학습 계획 미리보기 below: 확정 keeps it; 취소 asks
+first and then deletes it from the server and this device (the plan is saved as
+soon as it is generated). The drawer and 저장된 계획 open the plan detail.
 Adjustment starts there:
 일정 조정하기 → 일정 조정 → mark one missed study session → see the updated
 plan, or move that session to a time you choose (시간 직접 옮기기); Back returns

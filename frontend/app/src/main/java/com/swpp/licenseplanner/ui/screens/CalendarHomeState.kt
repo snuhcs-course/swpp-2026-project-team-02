@@ -38,6 +38,9 @@ internal class CalendarHomeState(today: LocalDate, private val visibility: Calen
     /** Shows the button back to the conflict list after locating a session from it. */
     var conflictReturn by mutableStateOf(false)
 
+    /** A just generated plan shown on the calendar until it is confirmed or deleted. */
+    var newPlan by mutableStateOf<Int?>(null)
+
     /** The plan detail routes, outermost first, to return to after locating one of its sessions. */
     var planReturn by mutableStateOf<List<String>?>(null)
 
@@ -76,7 +79,10 @@ internal class CalendarHomeState(today: LocalDate, private val visibility: Calen
         updateHidden(if (visible) hiddenPlans - ordinal else hiddenPlans + ordinal)
     }
 
-    fun retainPlans(ordinals: Set<Int>) = updateHidden(hiddenPlans intersect ordinals)
+    fun retainPlans(ordinals: Set<Int>) {
+        if (newPlan != null && newPlan !in ordinals) newPlan = null
+        updateHidden(hiddenPlans intersect ordinals)
+    }
 
     private fun updateHidden(hidden: Set<Int>) {
         if (hidden != hiddenPlans) {

@@ -69,6 +69,7 @@ import com.swpp.licenseplanner.domain.PlanStats
 import com.swpp.licenseplanner.domain.PlanStudy
 import com.swpp.licenseplanner.ui.screens.PlanDetailActions
 import com.swpp.licenseplanner.ui.screens.CalendarExamPreview
+import com.swpp.licenseplanner.ui.screens.CalendarNewPlanPreview
 import com.swpp.licenseplanner.ui.screens.ExamDateDialog
 import com.swpp.licenseplanner.ui.screens.RemainingReplanDialog
 import com.swpp.licenseplanner.ui.screens.ExamPick
@@ -521,6 +522,14 @@ fun AppNavigation(
         )
     }
     val examChange by viewModel.examChange.collectAsStateWithLifecycle()
+    // A new plan deleted from its calendar preview leaves the preview and its deletion notice.
+    LaunchedEffect(deletion) {
+        val done = deletion?.takeIf { it.status == PlanDeletionStatus.Deleted } ?: return@LaunchedEffect
+        if (viewModel.calendarHome.newPlan == done.ordinal) {
+            viewModel.calendarHome.newPlan = null
+            viewModel.dismissDeletionNotice()
+        }
+    }
     // The plan detail to return to once an exam preview shown on the calendar ends.
     var examReturn by rememberSaveable { mutableStateOf<Int?>(null) }
     val examPreviewState = (examChange as? ExamChangeState.Preview)
@@ -628,6 +637,20 @@ fun AppNavigation(
                 onMoveCancel = viewModel::cancelManualMove,
                 onReturnToSession = { ordinal, id -> nav.go("session/$ordinal/${Uri.encode(id)}") },
                 onReturnToPlan = { routes -> routes.forEach { nav.go(it) } },
+                newPlan = viewModel.calendarHome.newPlan?.let { ordinal ->
+                    plans.firstOrNull { it.ordinal == ordinal }?.let { plan ->
+                        val sessions = com.swpp.licenseplanner.domain.PlanGrouping.sessions(plan.current.schedules).filterNot { it.isExternal }
+                        val deletingThis = deletion?.takeIf { it.ordinal == ordinal }?.status
+                        CalendarNewPlanPreview(ordinal, sessions.size, sessions.sumOf { it.durationMinutes },
+                            sessions.firstOrNull()?.start?.toLocalDate(),
+                            WireDateTime.parseOrNull(plan.original.examDate)?.toLocalDate(),
+                            deleting = deletingThis == PlanDeletionStatus.Deleting,
+                            error = (deletingThis as? PlanDeletionStatus.Failed)?.let { "${it.title} ${it.body}" }
+                                ?: viewModel.planDeletionBlockReason(ordinal)?.takeIf { deletingThis != PlanDeletionStatus.Deleting },
+                            onConfirm = { viewModel.calendarHome.newPlan = null },
+                            onDelete = { viewModel.deletePlan(ordinal) })
+                    }
+                },
                 examPreview = examPreviewState?.let { shown ->
                     val before = viewModel.plans.value.firstOrNull { it.ordinal == shown.ordinal }
                         ?.let { WireDateTime.parseOrNull(it.original.examDate)?.toLocalDate() } ?: shown.examDate
@@ -939,8 +962,17 @@ fun AppNavigation(
         // The new plan's view replaces the creation steps, so back from it returns home.
         screen(nav, Routes.GENERATE) { entry ->
             val generation by viewModel.generation.collectAsStateWithLifecycle()
+            // The new plan opens on the calendar first, blinking, to be kept or deleted.
             fun showGeneratedPlan() {
-                viewModel.generatedPlan.value?.let { nav.fromHome(Routes.plan(it)) }
+                val ordinal = viewModel.generatedPlan.value ?: return
+                val plan = viewModel.plans.value.firstOrNull { it.ordinal == ordinal }
+                val first = plan?.let { com.swpp.licenseplanner.domain.PlanGrouping.sessions(it.current.schedules)
+                    .firstOrNull { session -> !session.isExternal }?.start?.toLocalDate() }
+                viewModel.calendarHome.planReturn = null
+                viewModel.calendarHome.conflictReturn = false
+                viewModel.calendarHome.newPlan = ordinal
+                viewModel.calendarHome.show(CalendarView.Month, first ?: viewModel.currentLocalDate())
+                nav.popBackStack(Routes.HOME, false)
             }
             LaunchedEffect(generation, storage) {
                 when (generation) {

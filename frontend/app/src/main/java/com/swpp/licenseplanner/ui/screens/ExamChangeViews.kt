@@ -27,6 +27,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -205,6 +207,51 @@ internal fun RemainingReplanDialog(
                     FlatButton("취소", Modifier.weight(1f), Color(0xFFEEEEF1), ExamInk, enabled = !busy, onClick = onCancel)
                     FlatButton(if (busy) "만드는 중…" else "변경 예정 보기", Modifier.weight(1f), ExamGreen, Color.White,
                         enabled = !busy, busy = busy, onClick = onConfirm)
+                }
+            }
+        }
+    }
+}
+
+/** A plan just generated: it is already saved, so 취소 deletes it and 확정 keeps it. */
+internal class CalendarNewPlanPreview(
+    val ordinal: Int,
+    val sessions: Int,
+    val minutes: Long,
+    val first: LocalDate?,
+    val exam: LocalDate?,
+    val deleting: Boolean,
+    val error: String?,
+    val onConfirm: () -> Unit,
+    val onDelete: () -> Unit,
+)
+
+@Composable
+internal fun NewPlanSheet(preview: CalendarNewPlanPreview) {
+    var confirmDelete by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    Surface(Modifier.fillMaxWidth().testTag("new-plan-sheet"), shape = RoundedCornerShape(topStart = 25.dp, topEnd = 25.dp),
+        color = Color.White, shadowElevation = 14.dp) {
+        Column(Modifier.padding(start = 23.dp, end = 23.dp, top = 18.dp, bottom = 14.dp)) {
+            Text("새 학습 계획 미리보기", fontSize = 11.sp, color = ExamGreen, fontWeight = FontWeight.SemiBold)
+            Text("${com.swpp.licenseplanner.domain.CERTIFICATION_NAME} · 계획 ${preview.ordinal}", Modifier.padding(top = 6.dp),
+                fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = ExamInk)
+            val period = listOfNotNull(preview.first, preview.exam).takeIf { it.size == 2 }
+                ?.let { (from, to) -> " · ${from.monthValue}월 ${from.dayOfMonth}일 – 시험일 ${to.monthValue}월 ${to.dayOfMonth}일" }.orEmpty()
+            Text("학습 일정 ${preview.sessions}개 · 총 ${com.swpp.licenseplanner.domain.PlanGrouping.formatDuration(preview.minutes)}$period",
+                Modifier.padding(top = 8.dp), fontSize = 12.sp, lineHeight = 19.sp, color = Color(0xFF555555))
+            Text(if (confirmDelete) "만든 계획을 삭제할까요? 서버와 이 기기에서 모두 지워져요."
+                else "깜빡이는 일정이 새로 만든 계획이에요. 확정하면 달력에 그대로 남아요.",
+                Modifier.padding(top = 4.dp), fontSize = 11.sp, lineHeight = 18.sp,
+                color = if (confirmDelete) Color(0xFFC23039) else Color(0xFF999999))
+            if (preview.error != null) Text(preview.error, Modifier.padding(top = 6.dp), fontSize = 12.sp, color = Color(0xFFC23039))
+            Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (confirmDelete) {
+                    FlatButton("돌아가기", Modifier.weight(1f), Color(0xFFEEEEF1), ExamInk, enabled = !preview.deleting) { confirmDelete = false }
+                    FlatButton(if (preview.deleting) "삭제하는 중…" else "삭제하기", Modifier.weight(1f), Color(0xFFD14B56), Color.White,
+                        enabled = !preview.deleting, busy = preview.deleting, onClick = preview.onDelete)
+                } else {
+                    FlatButton("취소", Modifier.weight(1f), Color(0xFFEEEEF1), ExamInk, enabled = !preview.deleting) { confirmDelete = true }
+                    FlatButton("확정", Modifier.weight(1f), ExamGreen, Color.White, enabled = !preview.deleting, onClick = preview.onConfirm)
                 }
             }
         }

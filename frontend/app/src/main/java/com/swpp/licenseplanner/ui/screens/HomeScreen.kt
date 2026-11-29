@@ -128,6 +128,8 @@ internal fun HomeScreen(
     onReturnToPlan: (routes: List<String>) -> Unit = {},
     /** An unsaved exam-date change shown on the calendar until it is applied or cancelled. */
     examPreview: CalendarExamPreview? = null,
+    /** A plan just generated, shown blinking on the calendar until it is kept or deleted. */
+    newPlan: CalendarNewPlanPreview? = null,
 ) {
     val today = currentDate()
     val selectedDate = calendar.selectedDate
@@ -135,13 +137,16 @@ internal fun HomeScreen(
     val activePlans = remember(plans, hidden) { plans.filter { it.ordinal !in hidden } }
     val phone = (phoneDisplay as? CalendarDisplay.Ready)?.events.orEmpty()
     val located = calendar.spotlight?.first?.takeIf { it in hidden }
-    val listed = remember(activePlans, notices, phone, located, calendar.spotlight, examPreview) {
+    val listed = remember(activePlans, notices, phone, located, calendar.spotlight, examPreview, newPlan?.ordinal) {
+        // An unsaved exam change shows its proposed rows; a new plan blinks whole until it is confirmed.
         val previewPlan = examPreview?.let { preview -> plans.firstOrNull { it.ordinal == preview.ordinal } }
             ?.let { it.copy(current = it.current.copy(schedules = examPreview.rows)) }
+            ?: newPlan?.let { preview -> plans.firstOrNull { it.ordinal == preview.ordinal } }
+        val blinking = examPreview?.placed ?: previewPlan?.current?.schedules?.map { it.scheduleId }?.toSet().orEmpty()
         val visiblePlans = if (previewPlan == null) activePlans
             else activePlans.filter { it.ordinal != previewPlan.ordinal } + previewPlan
         val shown = calendarEntries(visiblePlans, notices, phone).map { entry ->
-            if (examPreview != null && entry.planOrdinal == examPreview.ordinal && entry.id in examPreview.placed) {
+            if (previewPlan != null && entry.planOrdinal == previewPlan.ordinal && entry.id in blinking) {
                 entry.copy(preview = true)
             } else entry
         }
@@ -175,7 +180,7 @@ internal fun HomeScreen(
     val shownEntries = remember(entries, draft) { draft?.let { calendarMovePreviewEntries(entries, it) } ?: entries }
     val problem = draft?.let { current -> plansByOrdinal[current.entry.planOrdinal]?.let { calendarMoveProblem(current, it, currentMinute()) } }
     val progress = move.submission?.let { calendarMoveProgress(it, adjustment, reviewingMove) }
-    val movesEnabled = onMoveSubmit != null && storage == PlanStorage.Ready && examPreview == null
+    val movesEnabled = onMoveSubmit != null && storage == PlanStorage.Ready && examPreview == null && newPlan == null
     val canMove: (CalendarEntry) -> Boolean = { entry ->
         movesEnabled && move.submission == null &&
             (entry.preview || (draft == null && canStartCalendarMove(entry, plansByOrdinal[entry.planOrdinal], currentMinute())))
@@ -271,6 +276,7 @@ internal fun HomeScreen(
     }
     BackHandler(enabled = move.active && progress != CalendarMoveProgress.Sending) { closeMove() }
     BackHandler(enabled = examPreview != null && !examPreview.saving && !move.active) { examPreview?.onCancel?.invoke() }
+    BackHandler(enabled = newPlan != null && examPreview == null && !newPlan.deleting) { newPlan?.onConfirm?.invoke() }
     if (calendar.conflictListOpen) CalendarConflictList(conflicts, onLocate = calendar::locate,
         onClose = { calendar.conflictListOpen = false })
     CalendarPlanDrawer(plans, savedPlans.size, hidden, storage, calendar.view, currentDate, phoneDisplay.drawerNote(),
@@ -313,6 +319,8 @@ internal fun HomeScreen(
         bottomBar = {
             if (examPreview != null && draft == null) Box(Modifier.fillMaxWidth().navigationBarsPadding()) {
                 ExamPreviewSheet(examPreview)
+            } else if (newPlan != null && draft == null) Box(Modifier.fillMaxWidth().navigationBarsPadding()) {
+                NewPlanSheet(newPlan)
             }
             if (draft != null) Box(Modifier.fillMaxWidth().navigationBarsPadding()) {
                 CalendarMoveSheet(
