@@ -9,6 +9,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -63,6 +64,9 @@ import com.swpp.licenseplanner.ui.screens.DatesScreen
 import com.swpp.licenseplanner.ui.screens.ExamDateEditScreen
 import com.swpp.licenseplanner.ui.screens.GenerateScreen
 import com.swpp.licenseplanner.ui.screens.HomeScreen
+import com.swpp.licenseplanner.ui.components.EvaluatorDialog
+import com.swpp.licenseplanner.ui.components.PendingReportsDialog
+import com.swpp.licenseplanner.ui.components.PendingReportsSection
 import com.swpp.licenseplanner.ui.screens.LevelScreen
 import com.swpp.licenseplanner.ui.screens.PlanAdjustmentScreen
 import com.swpp.licenseplanner.ui.screens.PlanListScreen
@@ -179,9 +183,14 @@ private fun exportCount(plan: SessionPlan) = CalendarExport.studyRows(plan.curre
  * The whole app flow; [viewModel] is activity-scoped, so state survives back and rotation, and
  * its plans are restored from and saved on the device. The calendar export dialog sits above
  * every screen; the permission prompt is shown only after an explicit export, once per request.
+ * Evaluator builds pass [evaluator] and their build-specific [evaluatorExtras] for its dialog.
  */
 @Composable
-fun AppNavigation(viewModel: PlanFormViewModel) {
+fun AppNavigation(
+    viewModel: PlanFormViewModel,
+    evaluator: EvaluatorViewModel? = null,
+    evaluatorExtras: @Composable ColumnScope.() -> Unit = {},
+) {
     val nav = rememberNavController()
     val currentEntry by nav.currentBackStackEntryAsState()
     val form by viewModel.form.collectAsStateWithLifecycle()
@@ -452,6 +461,8 @@ fun AppNavigation(viewModel: PlanFormViewModel) {
         composable(Routes.HOME) {
             val plans by viewModel.plans.collectAsStateWithLifecycle()
             val savedPlans by viewModel.savedPlans.collectAsStateWithLifecycle()
+            val evaluatorPanel = evaluator?.panel?.collectAsStateWithLifecycle()?.value
+            var evaluatorOpen by rememberSaveable { mutableStateOf(false) }
             HomeScreen(
                 plans = plans,
                 savedPlans = savedPlans,
@@ -463,7 +474,27 @@ fun AppNavigation(viewModel: PlanFormViewModel) {
                 onRetryLoad = viewModel::retryLoad,
                 onRetrySave = viewModel::retrySave,
                 conflictNotices = noticeCounts,
+                onEvaluator = evaluatorPanel?.let { { evaluatorOpen = true } },
             )
+            val reportPrompt = evaluator?.reportPrompt?.collectAsStateWithLifecycle()?.value == true
+            if (evaluator != null && evaluatorOpen && evaluatorPanel != null) {
+                EvaluatorDialog(
+                    panel = evaluatorPanel,
+                    onUsageDiagnostics = { enabled -> evaluator.setUsageDiagnostics(enabled) },
+                    onClose = { evaluatorOpen = false },
+                    pendingReports = {
+                        PendingReportsSection(evaluatorPanel.pendingReports, evaluator::sendReports, evaluator::discardReports)
+                    },
+                    extras = evaluatorExtras,
+                )
+            } else if (evaluator != null && reportPrompt && evaluatorPanel != null) {
+                PendingReportsDialog(
+                    state = evaluatorPanel.pendingReports,
+                    onSend = evaluator::sendReports,
+                    onDiscard = evaluator::discardReports,
+                    onClose = evaluator::closeReportPrompt,
+                )
+            }
         }
         screen(nav, Routes.PLAN_LIST) { entry ->
             val plans by viewModel.plans.collectAsStateWithLifecycle()
@@ -480,6 +511,7 @@ fun AppNavigation(viewModel: PlanFormViewModel) {
                 storage = planStorage,
                 onOpen = { ordinal ->
                     viewModel.dismissDeletionNotice()
+                    viewModel.openSavedPlan(ordinal)
                     nav.go(Routes.plan(ordinal))
                 },
                 onCreate = { viewModel.dismissDeletionNotice(); createPlan() },
@@ -657,6 +689,7 @@ fun AppNavigation(viewModel: PlanFormViewModel) {
                     if (viewModel.planDeletion.value?.status != PlanDeletionStatus.Deleted) nav.goBackAfterResume(entry)
                 }
             } else {
+                LaunchedEffect(entry) { viewModel.savedPlanShown(plan.ordinal) }
                 PlanScreen(
                     plan = plan,
                     generatedPlan = generatedPlan,

@@ -78,7 +78,7 @@ and evidence; record owners as labels such as A and B.
 ### Request limits
 
 The backend admits each POST route within rolling 60-minute windows, counted per token owner, per
-client IP and for the whole process: generation 3/12/24 and adjustment 12/40/60. A full bucket
+client IP and for the whole process: generation 10/60/120 and adjustment 12/40/60. A full bucket
 returns `429 RATE_LIMITED` with `Retry-After`. Counters live in process memory: a restart resets
 them, and the limits hold for this single-process deployment only. Clients behind one NAT share
 the IP bucket and can reach it early. The whole-process ceiling bounds admitted work, but the

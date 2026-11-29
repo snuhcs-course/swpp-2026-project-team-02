@@ -2,6 +2,8 @@ package com.swpp.licenseplanner.data
 
 import com.swpp.licenseplanner.data.model.StudyPlanRequest
 import com.swpp.licenseplanner.data.model.StudyPlanResponse
+import com.swpp.licenseplanner.diagnostics.ApiOperation
+import com.swpp.licenseplanner.diagnostics.RequestTimer
 import com.swpp.licenseplanner.domain.WireDateTime
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -12,12 +14,13 @@ import okhttp3.RequestBody.Companion.toRequestBody
 
 /**
  * `POST <base>/study-plans` with the target assessment contract.
- * Failures are returned as-is: no legacy-payload retry and no demo fallback.
+ * Failures are returned as-is: no legacy-payload retry and no demo fallback. [requests] times each call.
  */
 class LivePlanningRepository(
     private val baseUrl: String,
     private val client: OkHttpClient = createApiHttpClient(),
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val requests: RequestTimer = RequestTimer.Off,
 ) : PlanningRepository {
     override suspend fun generate(request: StudyPlanRequest): PlanOutcome {
         val body = ApiJson.encodeToString(StudyPlanRequest.serializer(), request)
@@ -26,7 +29,7 @@ class LivePlanningRepository(
             .url(apiUrl(baseUrl, "/study-plans"))
             .post(body)
             .build()
-        return when (val outcome = client.executeApiCancellable(httpRequest, io)) {
+        return when (val outcome = client.executeApiCancellable(httpRequest, io, operation = ApiOperation.Generate, timer = requests)) {
             is HttpOutcome.Failed -> PlanOutcome.Failure(outcome.error)
             is HttpOutcome.Ok -> parse(outcome.body, request)
         }

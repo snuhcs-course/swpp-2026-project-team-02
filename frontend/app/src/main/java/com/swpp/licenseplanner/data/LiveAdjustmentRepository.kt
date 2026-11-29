@@ -4,6 +4,9 @@ import com.swpp.licenseplanner.data.model.ScheduleAdjustmentRequest
 import com.swpp.licenseplanner.data.model.ScheduleAdjustmentResponse
 import com.swpp.licenseplanner.data.model.StudyPlanListResponse
 import com.swpp.licenseplanner.data.model.StudyPlanResponse
+import com.swpp.licenseplanner.diagnostics.ApiOperation
+import com.swpp.licenseplanner.diagnostics.RequestOutcome
+import com.swpp.licenseplanner.diagnostics.RequestTimer
 import com.swpp.licenseplanner.domain.WireDateTime
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -21,11 +24,13 @@ import java.time.Duration
  * `POST <base>/schedules/adjust` with the stored creation windows and exam time, and
  * `GET <base>/study-plans?schedule_csv_file=<identity>` to read one plan back. Responses are validated before the caller touches its plan; failures are
  * returned as-is, with no retry and no demo fallback. Success does not prove the server saved the file.
+ * [requests] times each dispatched call, including deletion.
  */
 class LiveAdjustmentRepository(
     private val baseUrl: String,
     private val client: OkHttpClient = createApiHttpClient(),
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val requests: RequestTimer = RequestTimer.Off,
 ) : AdjustmentRepository {
     private val deletionClient by lazy {
         client.newBuilder().followRedirects(false).retryOnConnectionFailure(false).build()
@@ -38,20 +43,25 @@ class LiveAdjustmentRepository(
         }
         val request = Request.Builder().url(apiUrl(baseUrl, "/study-plans/$filename"))
             .header("Connection", "close").delete(OneShotBody("".toRequestBody())).build()
+        val timed = requests.begin(ApiOperation.PlanDelete)
         try {
             deletionClient.newCall(request).execute().use { response ->
                 when (response.code) {
-                    204 -> DeleteOutcome.Gone
+                    204 -> DeleteOutcome.Gone.also { timed.end(RequestOutcome.Success) }
                     in 400..499 -> {
-                        val error = errorForStatus(response.code, response.body.string(), planErrors = true)
+                        val body = response.body.string()
+                        timed.end(requestOutcomeFor(response.code))
+                        val error = errorForStatus(response.code, body, planErrors = true)
                         if (error == ApiError.PlanNotFound) DeleteOutcome.Gone else DeleteOutcome.Rejected(error)
                     }
-                    else -> DeleteOutcome.Uncertain
+                    else -> DeleteOutcome.Uncertain.also { timed.end(requestOutcomeFor(response.code)) }
                 }
             }
-        } catch (_: DeviceTokenUnavailableException) {
+        } catch (error: DeviceTokenUnavailableException) {
+            timed.end(requestOutcomeFor(error))
             DeleteOutcome.Rejected(ApiError.DeviceTokenUnavailable)
-        } catch (_: IOException) {
+        } catch (error: IOException) {
+            timed.end(requestOutcomeFor(error))
             DeleteOutcome.Uncertain
         }
     }
@@ -81,7 +91,8 @@ class LiveAdjustmentRepository(
             .url(apiUrl(baseUrl, "/schedules/adjust"))
             .post(body)
             .build()
-        return when (val outcome = client.executeApi(httpRequest, io, planErrors = true)) {
+        return when (val outcome = client.executeApi(httpRequest, io, planErrors = true,
+            operation = if (input.manualMove == null) ApiOperation.AdjustAuto else ApiOperation.AdjustManual, timer = requests)) {
             is HttpOutcome.Failed -> AdjustmentOutcome.Failure(outcome.error)
             is HttpOutcome.Ok -> parse(outcome.body, request, input)
         }
@@ -164,7 +175,7 @@ class LiveAdjustmentRepository(
             .url(url)
             .get()
             .build()
-        return when (val outcome = client.executeApi(httpRequest, io)) {
+        return when (val outcome = client.executeApi(httpRequest, io, operation = ApiOperation.PlanReload, timer = requests)) {
             is HttpOutcome.Failed -> ReloadOutcome.Failure(outcome.error)
             is HttpOutcome.Ok -> parseList(outcome.body, file)
         }

@@ -6,6 +6,7 @@ import com.swpp.licenseplanner.domain.SessionPlan
 import com.swpp.licenseplanner.ui.PlanStorage
 import com.swpp.licenseplanner.ui.components.AlertCard
 import com.swpp.licenseplanner.ui.components.AppScreen
+import com.swpp.licenseplanner.ui.components.EVALUATOR_ENTRY
 import com.swpp.licenseplanner.ui.components.Heading
 import com.swpp.licenseplanner.ui.components.LoadingBlock
 import com.swpp.licenseplanner.ui.components.Note
@@ -28,6 +29,7 @@ fun HomeScreen(
     onRetryLoad: () -> Unit,
     onRetrySave: () -> Unit,
     conflictNotices: @Composable () -> Unit = {},
+    onEvaluator: (() -> Unit)? = null,
 ) {
     AppScreen(
         title = "학습 계획",
@@ -42,6 +44,8 @@ fun HomeScreen(
         if (storage == PlanStorage.Loading) LoadingBlock(LOADING_SAVED_PLANS)
         StorageAlert(storage, onRetryLoad, onRetrySave)
         planCountNote(storage, plans.size, savedPlans.size)?.let { Note(it) }
+        // Evaluator builds only; ordinary builds pass no handler and show no entry.
+        onEvaluator?.let { SecondaryButton(EVALUATOR_ENTRY, it) }
     }
 }
 

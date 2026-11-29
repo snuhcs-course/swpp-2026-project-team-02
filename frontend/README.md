@@ -424,6 +424,68 @@ every task, and names the missing or blank properties without printing their
 values. Pass signing values only from a protected source such as CI secrets. The
 `Prod APK` workflow requires all four secrets and verifies the APK signature.
 
+**Version code.** `licensePlanner.versionCode` sets the packaged version code:
+a whole number from 1 to 2100000000, defaulting to 1 when unset. `0`, `abc` and
+other values stop the build before packaging and name the property. Android
+installs an update in place only with the same application ID and signing
+certificate and a higher code, so check the highest code already distributed
+before building a candidate, and confirm the result with
+`aapt2 dump badging <apk>`:
+
+```bash
+./gradlew assembleLiveRelease -PlicensePlanner.apiBaseUrl=http://swpp26t02.147-46-242-174.sslip.io/api/v1 -PlicensePlanner.versionCode=7
+```
+
+The `Prod APK` workflow passes `GITHUB_RUN_NUMBER` plus the repository variable
+`LIVE_VERSION_CODE_FLOOR` (1 when unset); for example run 40 gives 41, or 110
+with a floor of 70. A rerun keeps its run number and so its code, so start a new
+run for a fix build. Before going back to workflow builds after distributing a
+locally built APK, raise the floor to at least that APK's code. Keep the floor
+unchanged while rerunning a workflow.
+
+### Evaluator builds
+
+`assembleLiveEvaluator` builds the only variant with opt-in Firebase
+diagnostics, for Alpha/Beta testers. The variant uses the live application ID,
+release signing, the release network policy and the same API URL check as
+`assembleLiveRelease`. There is no demo evaluator. Its inputs are Gradle
+properties:
+
+- `licensePlanner.evaluatorFirebaseConfig`: path to the project's
+  `google-services.json`, which must stay outside the checkout. The build reads
+  it from that path and never copies it into the tree. `google-services.json`
+  is ignored in Git.
+- `licensePlanner.evaluatorPhase`: `alpha`, `beta` or `verify`, where `verify`
+  goes with the separate verification project.
+- `licensePlanner.evaluatorFeedbackUrl`: the HTTPS feedback form. Required for
+  `beta`; Alpha and verification builds may omit it.
+- `licensePlanner.evaluatorQa`: optional, `true` or `false` (default). `true`
+  adds `app/src/evaluatorQa/`, which puts QA crash and ANR triggers in the
+  participation dialog for stability-report checks on a test phone. Omitted or
+  `false`, the no-op `app/src/evaluatorDistribution/` is used instead. Builds
+  distributed to testers must omit it. A QA build needs its own reserved version
+  code, which must never be used for a distributed APK.
+
+A missing, unreadable or in-checkout config, an unknown phase, a non-HTTPS form
+URL, a Beta build without one, or an `evaluatorQa` value other than `true` or
+`false` stops the build before packaging. The message
+names the property and never prints the config's contents. Pass the
+version-code and signing properties as for a live release:
+
+```bash
+./gradlew assembleLiveEvaluator \
+  -PlicensePlanner.apiBaseUrl=http://swpp26t02.147-46-242-174.sslip.io/api/v1 \
+  -PlicensePlanner.evaluatorFirebaseConfig=/path/outside/repo/google-services.json \
+  -PlicensePlanner.evaluatorPhase=alpha -PlicensePlanner.versionCode=<allocated code>
+```
+
+The Firebase Gradle plugins are applied only when an evaluator config is
+supplied, and the SDKs are evaluator-only dependencies. Demo, live debug and
+live release APKs therefore contain no Firebase classes, providers or collection
+metadata. Build them without the evaluator properties. The evaluator manifest
+starts with Analytics, advertising ID, SSAID, ad personalization and
+Crashlytics collection off, and removes the `AD_ID` permission.
+
 Planning calls the model synchronously and can take tens of seconds (request timeout
 120 s). The matching routes and JSON contract are documented in
 [`backend/FRONTEND_INTEGRATION_GUIDE.md`](../backend/FRONTEND_INTEGRATION_GUIDE.md).

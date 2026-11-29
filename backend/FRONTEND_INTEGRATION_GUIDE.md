@@ -107,7 +107,7 @@ process:
 
 | POST route | Per token | Per client IP | Whole server |
 | --- | ---: | ---: | ---: |
-| `/study-plans` | 3 | 12 | 24 |
+| `/study-plans` | 10 | 60 | 120 |
 | `/schedules/adjust` (reassessment previews) | 12 | 40 | 60 |
 | `/schedules/adjust` (commits and all other modes) | 12 | 40 | 60 |
 

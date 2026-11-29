@@ -4,6 +4,8 @@ import com.swpp.licenseplanner.data.model.ReassessmentRequest
 import com.swpp.licenseplanner.data.model.ReassessmentResponse
 import com.swpp.licenseplanner.data.model.ScheduleRow
 import com.swpp.licenseplanner.data.model.StudyPlanResponse
+import com.swpp.licenseplanner.diagnostics.ApiOperation
+import com.swpp.licenseplanner.diagnostics.RequestTimer
 import com.swpp.licenseplanner.domain.Reassessment
 import com.swpp.licenseplanner.domain.ReassessmentFailure
 import com.swpp.licenseplanner.domain.WireDateTime
@@ -22,18 +24,19 @@ import okio.BufferedSink
 /**
  * `GET <base>/certifications/{id}/reassessment-questions` and `POST <base>/schedules/adjust` in
  * reassessment mode. A server without the route or mode is reported as needing an update; failures
- * never fall back to demo questions or a local re-split.
+ * never fall back to demo questions or a local re-split. [requests] times each call.
  */
 class LiveReassessmentRepository(
     private val baseUrl: String,
     client: OkHttpClient = createApiHttpClient(),
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val requests: RequestTimer = RequestTimer.Off,
 ) : ReassessmentRepository {
     private val client = client.newBuilder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
 
     override suspend fun questions(certificationId: String): ReassessmentQuestionsOutcome {
         val request = Request.Builder().url(apiUrl(baseUrl, "/certifications/$certificationId/reassessment-questions")).get().build()
-        return when (val outcome = client.executeApi(request, io)) {
+        return when (val outcome = client.executeApi(request, io, operation = ApiOperation.ReassessQuestions, timer = requests)) {
             is HttpOutcome.Failed -> when {
                 outcome.routeNotFound -> ReassessmentQuestionsOutcome.ServerNeedsUpdate
                 outcome.error == ApiError.Configuration ->
@@ -67,7 +70,8 @@ class LiveReassessmentRepository(
         val body = OneShotBody(ApiJson.encodeToString(ReassessmentRequest.serializer(), request)
             .toRequestBody(LivePlanningRepository.JSON_MEDIA_TYPE))
         val http = Request.Builder().url(apiUrl(baseUrl, "/schedules/adjust")).post(body).build()
-        return when (val outcome = client.executeApi(http, io, planErrors = true)) {
+        return when (val outcome = client.executeApi(http, io, planErrors = true,
+            operation = if (commit) ApiOperation.ReassessApply else ApiOperation.ReassessPreview, timer = requests)) {
             is HttpOutcome.Failed -> failure(outcome.error)
             is HttpOutcome.Ok -> {
                 val parsed = runCatching { ApiJson.decodeFromString(ReassessmentResponse.serializer(), outcome.body) }.getOrNull()
