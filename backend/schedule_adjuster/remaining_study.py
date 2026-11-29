@@ -190,9 +190,14 @@ class RemainingPlacement:
 def _free_segments(lower_bound: datetime, busy: list[ScheduleEntry], availability: AvailabilityContext,
                    exam_date: datetime):
     """Yield free (start, end) intervals inside the effective windows, in time order, before the exam."""
-    day = lower_bound.date() - timedelta(days=1)  # An overnight window from the previous day may still be open.
+    first_day = lower_bound.date()
+    day = first_day
     while datetime.combine(day, time()) < exam_date:
         for window_start, window_end in availability.windows_for(day):
+            # Include a carry-over on the first day only. Later carry-overs
+            # were already processed in full on their start date.
+            if day != first_day and window_start.date() < day:
+                continue
             start, end = max(lower_bound, window_start), min(window_end, exam_date)
             for entry in sorted(busy, key=lambda item: item.start_datetime):
                 if start >= end:

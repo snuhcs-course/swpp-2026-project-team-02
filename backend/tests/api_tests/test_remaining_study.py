@@ -490,6 +490,46 @@ class RemainingPreviewTests(unittest.TestCase):
         # A 10-minute source joins an existing session rather than standing alone.
         self.assertEqual(self.placed(self.sources(("study-6", 10))), [("2026/11/21/20/00", "2026/11/21/20/10")])
 
+    def test_split_preview_does_not_count_one_overnight_window_twice(self):
+        overnight = [{"start": "23:00", "duration_minutes": 90}]
+        result = self.assert_rejected(self.sources(
+            ("study-7", 120), exam_date="2026/11/22/00/00", weekly_availability={"friday": overnight},
+            availability_overrides={}), 422, "INVALID_INPUT")
+        self.assertIn("NOT_ENOUGH_TIME", result["error"]["message"])
+
+    def test_preview_splits_across_two_nights_and_saves_exact_placements(self):
+        overnight = [{"start": "23:00", "duration_minutes": 90}]
+        context = {"exam_date": "2026/11/23/00/00", "availability_overrides": {},
+                   "weekly_availability": {"friday": overnight, "saturday": overnight}}
+        payload = self.sources(("study-7", 120), **context)
+        status, result = self.call("/schedules/adjust", payload)
+        self.assertEqual(status, 200, result)
+        self.assertEqual([(p["start_date"], p["end_date"]) for p in result["placements"]],
+                         [("2026/11/20/23/00", "2026/11/21/00/30"),
+                          ("2026/11/21/23/00", "2026/11/21/23/30")])
+        self.assertEqual(self.files(), self.before)
+
+        placements = [{key: p[key] for key in ("schedule_id", "source_schedule_id", "start_date", "end_date")}
+                      for p in result["placements"]]
+        saved = self.commit({
+            "mode": "batch", "schedule_csv_file": self.identifier, "base_revision": result["revision"], **context,
+            "keep_after_exam_ids": ["study-5", "study-6"],
+            "remaining": {"replan_from": payload["replan_from"], "sources": payload["sources"],
+                          "placements": placements},
+        })
+        self.assertEqual(saved["schedules"], result["schedules"])
+        self.assertEqual(self.readback()["schedules"], saved["schedules"])
+
+    def test_split_uses_overnight_window_already_open_at_replan_start(self):
+        availability = {"friday": [{"start": "23:00", "duration_minutes": 90}],
+                        "saturday": [{"start": "23:00", "duration_minutes": 90}]}
+        payload = self.preview(sources=[{"schedule_id": "study-7", "remaining_minutes": 120}],
+                               replan_from="2026/11/21/00/00", first_new_study_id="study-10",
+                               exam_date="2026/11/23/00/00", weekly_availability=availability,
+                               availability_overrides={})
+        self.assertEqual(self.placed(payload), [("2026/11/21/00/00", "2026/11/21/00/30"),
+                                               ("2026/11/21/23/00", "2026/11/22/00/30")])
+
     def test_not_enough_time_and_proposed_exam_bounds(self):
         result = self.assert_rejected(self.sources(("study-7", 120), exam_date="2026/11/21/00/00",
                                                    weekly_availability=batch_tests._every_day(30), availability_overrides={}),
