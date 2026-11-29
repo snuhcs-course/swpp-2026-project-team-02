@@ -13,7 +13,8 @@ internal enum class CalendarView(val label: String) {
     fun range(anchor: LocalDate): ClosedRange<LocalDate> = when (this) {
         Year -> anchor.withDayOfYear(1)..anchor.withDayOfYear(anchor.lengthOfYear())
         Month -> YearMonth.from(anchor).let { it.atDay(1)..it.atEndOfMonth() }
-        Week -> anchor.with(previousOrSame(DayOfWeek.MONDAY)).let { it..it.plusDays(6) }
+        // Sunday to Saturday, like the month grid and calendar-prototype.
+        Week -> anchor.with(previousOrSame(DayOfWeek.SUNDAY)).let { it..it.plusDays(6) }
         Day -> anchor..anchor
     }
 

@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
@@ -51,6 +53,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -60,6 +65,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -142,6 +148,14 @@ internal fun HomeScreen(
             (entry.preview || (draft == null && canStartCalendarMove(entry, plansByOrdinal[entry.planOrdinal], currentMinute())))
     }
     val openEntry: (CalendarEntry) -> Unit = { entry -> if (!move.active) onOpenEntry(entry) }
+    // While a session is moved, dates it cannot be moved to are dimmed as in the prototype.
+    val unavailableDate: (LocalDate) -> Boolean = { date ->
+        val current = move.draft
+        val owner = current?.entry?.planOrdinal?.let(plansByOrdinal::get)
+        current != null && owner != null && (date < today ||
+            calendarMoveProblem(current.copy(start = monthMoveStart(current.entry, date)), owner, LocalDate.MIN.atStartOfDay()) in
+            setOf(CalendarMoveProblem.BeforePreparation, CalendarMoveProblem.AfterExam))
+    }
     fun closeMove() {
         if (move.submission != null) onMoveCancel()
         move.cancel()
@@ -208,22 +222,27 @@ internal fun HomeScreen(
             Row(
                 Modifier.fillMaxWidth()
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-                    .height(68.dp).padding(horizontal = 4.dp),
+                    .height(68.dp).padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                CalendarNavButton("☰", "계획 목록", onClick = openList)
+                // The prototype marks the menu while a shown session has a calendar conflict.
+                CalendarIconButton(CalendarIcon.Menu, "계획 목록", dot = entries.any { it.conflict }, onClick = openList)
+                val title = periodTitle(calendar.view, calendar.anchor)
+                Text(toolbarTitle(calendar.view, calendar.anchor),
+                    Modifier.testTag("calendar-period-title").semantics { contentDescription = title }
+                        .clickable { calendar.show(calendar.view, currentDate()) }.padding(4.dp),
+                    fontSize = if (calendar.view == CalendarView.Month || calendar.view == CalendarView.Week) 25.sp else 24.sp,
+                    fontWeight = FontWeight.SemiBold, letterSpacing = (-1.2).sp, maxLines = 1, color = Color(0xFF202124))
                 Column(Modifier.weight(1f)) {
-                    val title = periodTitle(calendar.view, calendar.anchor)
-                    Text(title, Modifier.testTag("calendar-period-title").semantics { contentDescription = title },
-                        fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2,
-                        overflow = TextOverflow.Ellipsis)
+                    if (calendar.view != CalendarView.Year) Text(calendar.anchor.year.toString(), fontSize = 11.sp, color = Color(0xFF858585))
                     DemoBadge()
                 }
                 val unit = if (calendar.view == CalendarView.Month) "달" else calendar.view.label
-                CalendarNavButton("‹", "이전 $unit") { calendar.page(-1) }
-                CalendarNavButton("›", "다음 $unit") { calendar.page(1) }
-                CalendarNavButton("오늘", "오늘로 이동", fontSize = 12) { calendar.show(calendar.view, currentDate()) }
-                CalendarNavButton("⌕", "일정 검색", onClick = onSearch)
+                CalendarIconButton(CalendarIcon.Prev, "이전 $unit") { calendar.page(-1) }
+                CalendarIconButton(CalendarIcon.Next, "다음 $unit") { calendar.page(1) }
+                CalendarIconButton(CalendarIcon.Search, "일정 검색", onClick = onSearch)
+                TodayButton(currentDate()) { calendar.show(calendar.view, currentDate()) }
                 ContextHelpButton(ContextHelpTopic.CALENDAR)
             }
         },
@@ -235,6 +254,7 @@ internal fun HomeScreen(
                     entries = entries,
                     problem = problem,
                     progress = progress,
+                    timeline = calendar.view == CalendarView.Week || calendar.view == CalendarView.Day,
                     onConfirm = {
                         val ordinal = draft.entry.planOrdinal
                         if (ordinal != null && onMoveSubmit?.invoke(ordinal, draft.entry.id, draft.start) == true) {
@@ -305,10 +325,10 @@ internal fun HomeScreen(
                     CalendarView.Month -> CalendarMonth(YearMonth.from(anchor), anchor, today, shownEntries, exams, page,
                         onSelect = { date ->
                             if (move.active) move.pickDate(date) else calendar.show(CalendarView.Month, date)
-                        }, onEntry = openEntry, move = pageMove, canMove = canMove)
+                        }, onEntry = openEntry, move = pageMove, canMove = canMove, unavailable = unavailableDate)
                     CalendarView.Week, CalendarView.Day -> TimedCalendar(calendar.view.range(anchor), today,
                         shownEntries, exams, pageScroll, page, onDay = { if (!move.active) calendar.show(CalendarView.Day, it) },
-                        onEntry = openEntry, move = pageMove, canMove = canMove)
+                        onEntry = openEntry, move = pageMove, canMove = canMove, now = currentMinute())
                 }
             }
             if (move.dragging) CalendarEdgeZones(move.edge, Modifier.matchParentSize())
@@ -324,6 +344,38 @@ internal fun HomeScreen(
 
 private val CalendarMuted = Color(0xFF777E79)
 private val CalendarToday = Color(0xFF2B8A57)
+
+/** The toolbar title of calendar-prototype: the month, the date in day view, the year in year view. */
+internal fun toolbarTitle(view: CalendarView, anchor: LocalDate): String = when (view) {
+    CalendarView.Year -> "${anchor.year}년"
+    CalendarView.Day -> "${anchor.monthValue}월 ${anchor.dayOfMonth}일"
+    CalendarView.Month, CalendarView.Week -> "${anchor.monthValue}월"
+}
+
+/** A 32×44 toolbar icon button; [dot] adds the prototype's small red mark. */
+@Composable
+internal fun CalendarIconButton(icon: CalendarIcon, label: String, dot: Boolean = false, onClick: () -> Unit) {
+    Box(Modifier.size(32.dp, 44.dp).clip(CircleShape).clickable(onClick = onClick)
+        .semantics {
+            contentDescription = label
+            if (dot) stateDescription = "충돌 일정 있음"
+        }, contentAlignment = Alignment.Center) {
+        CalendarIconGlyph(icon)
+        if (dot) Box(Modifier.align(Alignment.Center).offset(10.dp, 9.dp).size(8.dp)
+            .background(Color.White, CircleShape).padding(1.dp).background(Color(0xFFC94A55), CircleShape))
+    }
+}
+
+/** The prototype's today button: today's date in a rounded square. */
+@Composable
+private fun TodayButton(today: LocalDate, onClick: () -> Unit) {
+    Box(Modifier.size(32.dp, 44.dp).clip(CircleShape).clickable(onClick = onClick)
+        .semantics { contentDescription = "오늘로 이동" }, contentAlignment = Alignment.Center) {
+        Box(Modifier.size(25.dp).drawBehind { todayBox(Color(0xFF202124)) }, contentAlignment = Alignment.Center) {
+            Text(today.dayOfMonth.toString(), fontSize = 11.sp, lineHeight = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF202124))
+        }
+    }
+}
 
 @Composable
 internal fun CalendarNavButton(symbol: String, label: String, fontSize: Int = 22, onClick: () -> Unit) {
@@ -344,14 +396,15 @@ private fun CalendarMonth(
     onEntry: (CalendarEntry) -> Unit,
     move: CalendarMoveState? = null,
     canMove: (CalendarEntry) -> Boolean = { false },
+    unavailable: (LocalDate) -> Boolean = { false },
 ) {
     val dates = remember(month) { calendarDays(month) }
     val byDate = remember(dates, entries) { dates.associateWith { date -> entries.filter { it.covers(date) } } }
     Column(modifier) {
         Row(Modifier.fillMaxWidth().height(35.dp).padding(horizontal = 10.dp)) {
-            listOf("일", "월", "화", "수", "목", "금", "토").forEach { day ->
+            listOf("일", "월", "화", "수", "목", "금", "토").forEachIndexed { index, day ->
                 Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                    Text(day, fontSize = 12.sp, color = CalendarMuted)
+                    Text(day, fontSize = 12.sp, color = when (index) { 0 -> CalendarSunday; 6 -> CalendarSaturday; else -> Color(0xFF888888) })
                 }
             }
         }
@@ -361,29 +414,43 @@ private fun CalendarMonth(
                     val dayEntries = byDate[date].orEmpty()
                     val inMonth = YearMonth.from(date) == month
                     val target = move?.draft?.takeIf { it.start.toLocalDate() == date } != null
+                    val blocked = unavailable(date)
                     Column(
                         Modifier.weight(1f).fillMaxHeight().calendarDropTarget(move, date, timed = false)
-                            .then(if (target) Modifier.background(Color(0xFFEFF6F1), RoundedCornerShape(8.dp)) else Modifier)
+                            .then(when {
+                                target && blocked -> Modifier.background(Color(0xFFFFF0F1), RoundedCornerShape(8.dp))
+                                    .border(2.dp, Color(0xFFD85A61), RoundedCornerShape(8.dp))
+                                target -> Modifier.background(Color(0xFFEDF5F0), RoundedCornerShape(5.dp))
+                                blocked -> Modifier.background(Color(0xFFF6F6F7), RoundedCornerShape(6.dp))
+                                else -> Modifier
+                            })
                             .padding(horizontal = 2.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Box(
-                            Modifier.padding(top = 3.dp, bottom = 6.dp).size(32.dp, 34.dp)
+                            Modifier.padding(top = 3.dp, bottom = 6.dp).size(32.dp, 34.dp).alpha(if (blocked) 0.32f else 1f)
                                 .background(if (date == today) CalendarToday else Color.Transparent, CircleShape)
-                                .then(if (date == selected && date != today) Modifier.background(Color(0xFFF1F2F4), CircleShape) else Modifier)
+                                .then(if (date == selected && date != today) Modifier.border(1.dp, Color(0xFFD2D3D5), CircleShape) else Modifier)
                                 .clickable { onSelect(date) }
                                 .semantics { contentDescription = "${date.year}년 ${date.monthValue}월 ${date.dayOfMonth}일, 일정 ${dayEntries.size}개" },
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(date.dayOfMonth.toString(), fontSize = 17.sp,
-                                color = when { date == today -> Color.White; !inMonth -> Color(0xFFC6C7C9); else -> Color(0xFF202124) })
+                                color = when {
+                                    date == today -> Color.White
+                                    !inMonth -> Color(0xFFC6C7C9)
+                                    date in examDates -> Color(0xFFB52E3C)
+                                    else -> Color(0xFF202124)
+                                }, fontWeight = if (date in examDates && date != today) FontWeight.Bold else FontWeight.Normal)
                         }
                         if (date in examDates) {
                             ExamDateTag(Modifier.clickable { onSelect(date) })
                         }
                         val visible = dayEntries.sortedByDescending { it.preview }.take(3).sortedBy { it.start }
                         visible.forEach { entry ->
-                            CalendarEntryChip(entry, date, today, Modifier.fillMaxWidth().padding(bottom = 3.dp)
+                            CalendarEntryChip(entry, date, today, Modifier.padding(bottom = 4.dp).fillMaxWidth()
+                                .height(if (entry.preview) 17.dp else 19.dp)
+                                .alpha(if (blocked && !entry.preview) 0.32f else 1f)
                                 .calendarMoveHandle(move, entry, timed = false, enabled = canMove(entry)),
                                 onClick = { onEntry(entry) })
                         }

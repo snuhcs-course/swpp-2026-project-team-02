@@ -97,7 +97,7 @@ class MainFlowUiTest {
             val title = compose.onNodeWithTag("calendar-period-title")
             val week = title.fetchSemanticsNode().config[SemanticsProperties.Text].single().text
             val grid = compose.onNodeWithTag("calendar-time-grid")
-            compose.onNodeWithText("18:00").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithTag("calendar-hour-18").performScrollTo().assertIsDisplayed()
             compose.waitForIdle()
             val scroll = grid.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
             assertTrue(scroll > 0)

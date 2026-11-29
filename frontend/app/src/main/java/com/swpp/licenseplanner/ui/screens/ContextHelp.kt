@@ -73,8 +73,8 @@ internal fun ContextHelpButton(topic: ContextHelpTopic, vararg additionalTopics:
     var showing by rememberSaveable(topic) { mutableStateOf(false) }
     val topics = listOf(topic) + additionalTopics
     if (topic == ContextHelpTopic.CALENDAR) {
-        IconButton(onClick = { showing = true }, modifier = Modifier.size(48.dp)
-            .semantics { contentDescription = topic.label }) { Text("?") }
+        IconButton(onClick = { showing = true }, modifier = Modifier.size(40.dp, 44.dp)
+            .semantics { contentDescription = topic.label }) { CalendarIconGlyph(CalendarIcon.Help) }
     } else {
         TextButton(
             onClick = { showing = true },

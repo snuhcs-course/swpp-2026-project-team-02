@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -17,31 +18,44 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 private val SheetInk = Color(0xFF202124)
-private val SheetMuted = Color(0xFF6B716D)
-private val SheetWarning = Color(0xFFB52E3C)
+private val SheetMuted = Color(0xFF888888)
+private val SheetGreen = Color(0xFF2B8A57)
+private val SheetWarning = Color(0xFFC92F3C)
 
 /** Copy of the move preview's actions, shared with tests. */
 internal object CalendarMoveText {
@@ -49,8 +63,8 @@ internal object CalendarMoveText {
     const val CANCEL = "취소"
     const val CONFIRM = "확인"
     const val SENDING = "옮기는 중…"
-    const val CONFIRM_OUTSIDE = "이번 한 번만 옮기기"
-    const val RECHECK = "겹치는 시간 다시 확인"
+    const val CONFIRM_OUTSIDE = "옮기기"
+    const val RECHECK = "다시 확인"
     const val RETRY = "다시 시도"
     const val CHOOSE_AGAIN = "다시 옮기기"
     const val CLOSE = "닫기"
@@ -59,10 +73,11 @@ internal object CalendarMoveText {
 }
 
 /**
- * The bottom sheet of a calendar move, adapted from calendar-prototype's move preview: the
- * target date, the session's before and after times, that date's other entries in month view,
- * and cancel and confirm. Once confirmed, it follows [progress] instead: sending, a refusal, the
- * one-time outside-window question or a failure with retry. The handle collapses the details.
+ * The bottom sheet of a calendar move, following calendar-prototype's move preview: a green
+ * eyebrow, the target date, the session's before and after times, that date's entries in month
+ * view, the guidance and cancel and confirm. Week and day views use the prototype's compact
+ * timeline sheet, which shrinks to the heading and guidance while dragging. Once confirmed, it
+ * follows [progress] instead. The handle and the heading collapse or expand the details.
  */
 @Composable
 internal fun CalendarMoveSheet(
@@ -71,6 +86,7 @@ internal fun CalendarMoveSheet(
     entries: List<CalendarEntry>,
     problem: CalendarMoveProblem?,
     progress: CalendarMoveProgress?,
+    timeline: Boolean,
     onConfirm: () -> Unit,
     onCancel: () -> Unit,
     onConfirmOutside: () -> Unit,
@@ -79,63 +95,92 @@ internal fun CalendarMoveSheet(
     onChooseAgain: () -> Unit,
 ) {
     val dragging = state.dragging
+    val collapsed = !state.sheetExpanded
     val overlaps = remember(draft, entries) { calendarMoveOverlaps(draft, entries) }
     val target = draft.start.toLocalDate()
+    val compact = timeline || collapsed
+    val fixedHeight: Dp? = when {
+        LocalDensity.current.fontScale > 1.15f -> null
+        timeline && dragging -> 104.dp
+        collapsed -> 176.dp
+        timeline -> 232.dp
+        else -> (LocalConfiguration.current.screenHeightDp * 0.5f).dp
+    }
     Surface(
         modifier = Modifier.fillMaxWidth().testTag("calendar-move-sheet"),
-        shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+        shape = RoundedCornerShape(topStart = 25.dp, topEnd = 25.dp),
         color = Color.White,
-        shadowElevation = 12.dp,
+        shadowElevation = 14.dp,
     ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 12.dp)) {
-            val label = if (state.sheetExpanded) "상세 일정 접기" else "상세 일정 펼치기"
-            Box(Modifier.fillMaxWidth().height(28.dp)
-                .pointerInput(Unit) {
-                    var total = 0f
-                    detectVerticalDragGestures(
-                        onDragStart = { total = 0f },
-                        onDragEnd = { if (total > 24f) state.sheetExpanded = false else if (total < -24f) state.sheetExpanded = true },
-                        onVerticalDrag = { change, amount -> change.consume(); total += amount },
-                    )
-                }
+        Column(Modifier.fillMaxWidth().then(if (fixedHeight != null) Modifier.height(fixedHeight) else Modifier)) {
+            val toggle = Modifier.pointerInput(Unit) {
+                var total = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { total = 0f },
+                    onDragEnd = { if (total > 24f) state.sheetExpanded = false else if (total < -24f) state.sheetExpanded = true },
+                    onVerticalDrag = { change, amount -> change.consume(); total += amount },
+                )
+            }
+            Box(Modifier.fillMaxWidth().height(if (compact) 15.dp else 21.dp).then(toggle)
                 .clickable { state.sheetExpanded = !state.sheetExpanded }
-                .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
-                Box(Modifier.size(36.dp, 4.dp).background(Color(0xFFDFDFDF), RoundedCornerShape(3.dp)))
+                .semantics { contentDescription = if (state.sheetExpanded) "상세 일정 접기" else "상세 일정 펼치기"; role = Role.Button },
+                contentAlignment = Alignment.Center) {
+                Box(Modifier.size(36.dp, 4.dp).background(Color(0xFFD8DADD), RoundedCornerShape(4.dp)))
             }
-            Text(CalendarMoveText.EYEBROW, fontSize = 11.sp, color = SheetMuted)
-            Text(calendarMoveHeading(target), Modifier.testTag("calendar-move-heading"), fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold, color = SheetInk)
-            Text(calendarMoveSummary(draft, problem, dragging), fontSize = 12.sp, color = SheetMuted,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (state.sheetExpanded && !dragging) {
-                Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MoveTimeBox("변경 전", calendarMoveDate(draft.entry.start.toLocalDate()),
-                        calendarMoveTimes(draft.entry.start, draft.entry.end), Modifier.weight(1f))
-                    MoveTimeBox("변경 후", calendarMoveDate(target), calendarMoveTimes(draft.start, draft.end),
-                        Modifier.weight(1f), highlighted = true)
-                }
-                if (!draft.timed) MoveDayEntries(draft, entries, overlaps)
+            // Header
+            Column(Modifier.fillMaxWidth().then(toggle).padding(start = if (compact) 18.dp else 23.dp,
+                end = if (compact) 18.dp else 23.dp, bottom = if (compact) 8.dp else 12.dp)) {
+                if (!compact) Text(CalendarMoveText.EYEBROW, Modifier.padding(bottom = 6.dp), fontSize = 11.sp,
+                    color = SheetGreen, fontWeight = FontWeight.SemiBold)
+                Text(calendarLongDate(target), Modifier.testTag("calendar-move-heading"),
+                    fontSize = if (compact) 15.sp else 18.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp,
+                    color = SheetInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(calendarMoveSummary(draft, problem, dragging), Modifier.padding(top = if (compact) 3.dp else 7.dp),
+                    fontSize = 11.sp, color = SheetMuted, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
+                if (!(timeline && dragging) && !collapsed && draft.timed) MoveTimePair(draft, compact)
             }
-            MoveStatus(draft, problem, overlaps.isNotEmpty(), dragging, progress)
-            // As in calendar-prototype, cancel and confirm appear once the session is dropped.
-            if (!dragging) MoveActions(draft, problem, false, progress, onConfirm, onCancel, onConfirmOutside, onRecheck, onRetry, onChooseAgain)
+            if (!timeline && !collapsed) {
+                HorizontalDivider(color = Color(0xFFF0F0F0))
+                if (!draft.timed) Column(Modifier.padding(start = 23.dp, end = 23.dp, top = 10.dp)) { MoveTimePair(draft, false, top = 0.dp) }
+                MoveDayEntries(draft, entries, overlaps, Modifier.weight(1f))
+            } else if (fixedHeight != null) Spacer(Modifier.weight(1f))
+            // Footer
+            if (!timeline && !collapsed) HorizontalDivider(color = Color(0xFFEEEEEE))
+            Column(Modifier.fillMaxWidth().padding(start = if (compact) 18.dp else 22.dp, end = if (compact) 18.dp else 22.dp,
+                top = if (compact) 6.dp else 8.dp, bottom = if (compact) 14.dp else 16.dp)) {
+                MoveStatus(draft, problem, overlaps.isNotEmpty(), dragging, progress, compact)
+                // As in calendar-prototype, cancel and confirm appear once the session is dropped.
+                if (!dragging) MoveActions(draft, problem, progress, compact, onConfirm, onCancel, onConfirmOutside,
+                    onRecheck, onRetry, onChooseAgain)
+            }
         }
     }
 }
 
 @Composable
-private fun MoveTimeBox(label: String, date: String, times: String, modifier: Modifier, highlighted: Boolean = false) {
-    Column(modifier.background(if (highlighted) Color(0xFFEFF6F1) else Color(0xFFF4F5F6), RoundedCornerShape(10.dp))
-        .padding(horizontal = 12.dp, vertical = 8.dp)) {
-        Text(label, fontSize = 11.sp, color = SheetMuted)
-        Text(date, fontSize = 11.sp, color = SheetMuted)
-        Text(times, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = SheetInk)
+private fun MoveTimePair(draft: CalendarMoveDraft, compact: Boolean, top: Dp = if (compact) 8.dp else 12.dp) {
+    Row(Modifier.fillMaxWidth().padding(top = top), horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp)) {
+        MoveTimeBox("변경 전", calendarMoveDate(draft.entry.start.toLocalDate()), calendarMoveTimes(draft.entry.start, draft.entry.end),
+            compact, Modifier.weight(1f), Color(0xFFF4F4F6), Color(0xFFECECEF))
+        MoveTimeBox("변경 후", calendarMoveDate(draft.start.toLocalDate()), calendarMoveTimes(draft.start, draft.end),
+            compact, Modifier.weight(1f), Color(0xFFEDF5F0), Color(0xFFC5DDCE))
+    }
+}
+
+@Composable
+private fun MoveTimeBox(label: String, date: String, times: String, compact: Boolean, modifier: Modifier, fill: Color, border: Color) {
+    Column(modifier.clip(RoundedCornerShape(10.dp)).background(fill).border(1.dp, border, RoundedCornerShape(10.dp))
+        .padding(horizontal = if (compact) 9.dp else 12.dp, vertical = if (compact) 6.dp else 9.dp)) {
+        Text(label, Modifier.padding(bottom = if (compact) 2.dp else 5.dp), fontSize = if (compact) 9.sp else 10.sp,
+            color = SheetMuted, fontWeight = FontWeight.Medium)
+        Text(date, Modifier.padding(bottom = if (compact) 2.dp else 3.dp), fontSize = if (compact) 10.sp else 11.sp, color = SheetInk)
+        Text(times, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = SheetInk, maxLines = 1)
     }
 }
 
 /** The target date's entries with the moved session at its proposed time, overlaps marked. */
 @Composable
-private fun MoveDayEntries(draft: CalendarMoveDraft, entries: List<CalendarEntry>, overlaps: List<CalendarEntry>) {
+private fun MoveDayEntries(draft: CalendarMoveDraft, entries: List<CalendarEntry>, overlaps: List<CalendarEntry>, modifier: Modifier) {
     val date = draft.start.toLocalDate()
     val overlapping = overlaps.map { it.planOrdinal to it.id }.toSet()
     val shown = remember(draft, entries) {
@@ -143,49 +188,79 @@ private fun MoveDayEntries(draft: CalendarMoveDraft, entries: List<CalendarEntry
         (others + draft.entry.copy(start = draft.start, end = draft.end, preview = true))
             .sortedWith(compareBy({ it.start }, { if (it.preview) 1 else 0 }))
     }
-    Column(Modifier.fillMaxWidth().padding(top = 10.dp).heightIn(max = 168.dp).verticalScroll(rememberScrollState())
+    Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 12.dp)
         .testTag("calendar-move-day-entries"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         shown.forEach { entry ->
             val overlap = if (entry.preview) overlaps.isNotEmpty() else (entry.planOrdinal to entry.id) in overlapping
-            Row(Modifier.fillMaxWidth()
-                .then(if (overlap) Modifier.border(1.dp, SheetWarning, RoundedCornerShape(8.dp)) else Modifier)
-                .background(if (entry.preview) Color(0xFFF4F5F6) else Color.Transparent, RoundedCornerShape(8.dp))
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.width(3.dp).height(30.dp).background(entryColor(entry), RoundedCornerShape(2.dp)))
-                Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(entry.title, Modifier.weight(1f, fill = false), fontSize = 12.sp, maxLines = 1,
-                            overflow = TextOverflow.Ellipsis, color = SheetInk)
-                        if (entry.preview) Text("이동 예정", Modifier.background(SheetInk, RoundedCornerShape(4.dp))
-                            .padding(horizontal = 5.dp, vertical = 1.dp), fontSize = 9.sp, color = Color.White)
+            val shape = RoundedCornerShape(11.dp)
+            Row(Modifier.fillMaxWidth().clip(shape)
+                .background(when { entry.preview -> Color(0xFFF4FAF6); overlap -> Color(0xFFFFF3F4); else -> Color.Transparent })
+                .then(when {
+                    entry.preview -> Modifier.drawBehind {
+                        drawRoundRect(Color(0xFF75A989), cornerRadius = CornerRadius(11.dp.toPx()),
+                            style = Stroke(1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))))
                     }
-                    Text(if (entry.allDay) "종일" else calendarMoveTimes(entry.start, entry.end), fontSize = 10.sp, color = SheetMuted)
+                    overlap -> Modifier.border(1.dp, Color(0xFFF0B7BD), shape)
+                    else -> Modifier
+                })
+                .padding(horizontal = 10.dp, vertical = 11.dp),
+                horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+                Box(Modifier.width(4.dp).heightIn(min = 30.dp).height(30.dp).background(entryColor(entry), RoundedCornerShape(4.dp)))
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (overlap) Text("! ", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = SheetWarning)
+                        Text(entry.title, Modifier.weight(1f, fill = false), fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, color = SheetInk)
+                        if (entry.preview) Text("이동 예정", Modifier.padding(start = 7.dp).background(Color(0xFFE7F1EB), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 5.dp, vertical = 2.dp), fontSize = 9.sp, color = SheetGreen)
+                    }
+                    Text(if (entry.allDay) "종일" else "${calendarTimeLabel(entry.start)} – ${calendarTimeLabel(entry.end)}",
+                        Modifier.padding(top = 5.dp), fontSize = 11.sp, color = Color(0xFF777777))
                 }
-                if (overlap) Text("!", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = SheetWarning)
             }
         }
     }
 }
 
+/** `오후 6:30`, the prototype's time label in the move preview's entry list. */
+internal fun calendarTimeLabel(time: java.time.LocalDateTime): String {
+    val hour = time.hour % 12
+    return "${if (time.hour < 12) "오전" else "오후"} ${if (hour == 0) 12 else hour}:${time.minute.toString().padStart(2, '0')}"
+}
+
 @Composable
 private fun MoveStatus(draft: CalendarMoveDraft, problem: CalendarMoveProblem?, overlap: Boolean, dragging: Boolean,
-                       progress: CalendarMoveProgress?) {
-    val modifier = Modifier.fillMaxWidth().padding(top = 10.dp).testTag("calendar-move-status")
-        .semantics { liveRegion = LiveRegionMode.Polite }
+                       progress: CalendarMoveProgress?, compact: Boolean) {
+    val size = if (compact) 10.sp else 11.sp
+    val lineHeight = if (compact) 14.sp else 17.sp
+    val modifier = Modifier.fillMaxWidth().padding(bottom = if (dragging) 0.dp else if (compact) 6.dp else 10.dp)
+        .testTag("calendar-move-status").semantics { liveRegion = LiveRegionMode.Polite }
     when (progress) {
         CalendarMoveProgress.Sending -> Row(modifier, verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-            Text(CalendarMoveText.SENDING_NOTE, fontSize = 12.sp, color = SheetInk)
+            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = SheetGreen)
+            Text(CalendarMoveText.SENDING_NOTE, fontSize = size, lineHeight = lineHeight, color = SheetMuted)
         }
-        CalendarMoveProgress.OutsideWindows -> Text(CalendarMoveText.OUTSIDE, modifier, fontSize = 12.sp, color = SheetInk)
-        is CalendarMoveProgress.ExternalOverlap -> Text(progress.message, modifier, fontSize = 12.sp, color = SheetWarning)
-        is CalendarMoveProgress.Rejected -> Text(progress.message, modifier, fontSize = 12.sp, color = SheetWarning)
-        is CalendarMoveProgress.Failed -> Text("일정을 옮기지 못했어요. ${progress.message}", modifier, fontSize = 12.sp, color = SheetWarning)
+        CalendarMoveProgress.OutsideWindows -> Text(CalendarMoveText.OUTSIDE, modifier, fontSize = size, lineHeight = lineHeight, color = SheetInk)
+        is CalendarMoveProgress.ExternalOverlap -> Text(progress.message, modifier, fontSize = size, lineHeight = lineHeight, color = SheetWarning)
+        is CalendarMoveProgress.Rejected -> Text(progress.message, modifier, fontSize = size, lineHeight = lineHeight, color = SheetWarning)
+        is CalendarMoveProgress.Failed -> Text("일정을 옮기지 못했어요. ${progress.message}", modifier, fontSize = size,
+            lineHeight = lineHeight, color = SheetWarning)
         else -> {
             val guidance = calendarMoveGuidance(draft, problem, overlap, dragging)
-            Text(guidance, modifier, fontSize = 12.sp, color = if (problem != null || overlap) SheetWarning else SheetMuted)
+            // The prototype colors only the leading warning sentence red.
+            val warning = when {
+                problem != null -> problem.message
+                overlap -> "같은 시간에 다른 일정이 있어요."
+                else -> null
+            }
+            Text(buildAnnotatedString {
+                if (warning != null && guidance.startsWith(warning)) {
+                    withStyle(SpanStyle(color = SheetWarning)) { append(warning) }
+                    append(guidance.removePrefix(warning))
+                } else append(guidance)
+            }, modifier, fontSize = size, lineHeight = lineHeight, color = SheetMuted,
+                maxLines = if (compact) 2 else 4, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -194,8 +269,8 @@ private fun MoveStatus(draft: CalendarMoveDraft, problem: CalendarMoveProblem?, 
 private fun MoveActions(
     draft: CalendarMoveDraft,
     problem: CalendarMoveProblem?,
-    dragging: Boolean,
     progress: CalendarMoveProgress?,
+    compact: Boolean,
     onConfirm: () -> Unit,
     onCancel: () -> Unit,
     onConfirmOutside: () -> Unit,
@@ -203,36 +278,49 @@ private fun MoveActions(
     onRetry: () -> Unit,
     onChooseAgain: () -> Unit,
 ) {
-    Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        val secondary: @Composable (String, Boolean, () -> Unit) -> Unit = { text, enabled, action ->
-            OutlinedButton(action, Modifier.weight(1f).height(48.dp), enabled = enabled) { Text(text, color = SheetInk) }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        val buttonHeight = if (compact) 40.dp else 46.dp
+        val fontSize = if (compact) 13.sp else 14.sp
+        val secondary: @Composable (String, () -> Unit) -> Unit = { text, action ->
+            SheetButton(text, action, Modifier.weight(1f).height(buttonHeight), fontSize, Color(0xFFEEEEF1), SheetInk, FontWeight.Normal)
         }
         val primary: @Composable (String, Boolean, () -> Unit) -> Unit = { text, enabled, action ->
-            Button(action, Modifier.weight(1f).height(48.dp), enabled = enabled,
-                colors = ButtonDefaults.buttonColors(containerColor = SheetInk)) { Text(text) }
+            SheetButton(text, action, Modifier.weight(1f).height(buttonHeight), fontSize,
+                if (enabled) SheetGreen else Color(0xFFE5E5E8), if (enabled) Color.White else Color(0xFFA0A0A6), FontWeight.SemiBold, enabled)
         }
         when (progress) {
             CalendarMoveProgress.Sending -> primary(CalendarMoveText.SENDING, false) {}
             CalendarMoveProgress.OutsideWindows -> {
-                secondary(CalendarMoveText.CANCEL, true, onCancel)
+                secondary(CalendarMoveText.CANCEL, onCancel)
                 primary(CalendarMoveText.CONFIRM_OUTSIDE, true, onConfirmOutside)
             }
             is CalendarMoveProgress.ExternalOverlap -> {
-                secondary(CalendarMoveText.CANCEL, true, onCancel)
+                secondary(CalendarMoveText.CANCEL, onCancel)
                 primary(CalendarMoveText.RECHECK, true, onRecheck)
             }
             is CalendarMoveProgress.Rejected -> {
-                secondary(CalendarMoveText.CLOSE, true, onCancel)
+                secondary(CalendarMoveText.CLOSE, onCancel)
                 primary(CalendarMoveText.CHOOSE_AGAIN, true, onChooseAgain)
             }
             is CalendarMoveProgress.Failed -> {
-                secondary(CalendarMoveText.CANCEL, true, onCancel)
+                secondary(CalendarMoveText.CANCEL, onCancel)
                 primary(CalendarMoveText.RETRY, true, onRetry)
             }
             else -> {
-                secondary(CalendarMoveText.CANCEL, !dragging, onCancel)
-                primary(CalendarMoveText.CONFIRM, !dragging && problem == null && !draft.unchanged, onConfirm)
+                secondary(CalendarMoveText.CANCEL, onCancel)
+                primary(CalendarMoveText.CONFIRM, problem == null && !draft.unchanged, onConfirm)
             }
         }
+    }
+}
+
+/** The prototype's flat 12-radius sheet buttons. */
+@Composable
+private fun SheetButton(text: String, onClick: () -> Unit, modifier: Modifier, fontSize: androidx.compose.ui.unit.TextUnit,
+                        fill: Color, content: Color, weight: FontWeight, enabled: Boolean = true) {
+    Box(modifier.clip(RoundedCornerShape(12.dp)).background(fill)
+        .clickable(enabled = enabled, role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
+        Text(text, fontSize = fontSize, fontWeight = weight, color = content, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 8.dp))
     }
 }

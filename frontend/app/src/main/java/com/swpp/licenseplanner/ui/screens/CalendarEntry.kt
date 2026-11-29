@@ -6,10 +6,12 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -106,44 +108,99 @@ internal fun entryColor(entry: CalendarEntry): Color = when {
     else -> CalendarStudyUnreported
 }
 
+/** Chip sizes of calendar-prototype: month cells, week columns and the single day column. */
+internal enum class ChipSize { Month, Week, Day }
+
+private val PreviewOutline = Color(0xFF496C55)
+
+/**
+ * One entry as calendar-prototype draws it: status color or the phone stripes, a darker overlay
+ * for past study, a red badge for a conflict notice, and in the timetable a time line. A move
+ * preview blinks inside a dashed outline; an entry overlapping it gets a red inset and badge.
+ */
 @Composable
 internal fun CalendarEntryChip(entry: CalendarEntry, date: LocalDate, today: LocalDate,
-                               modifier: Modifier, onClick: () -> Unit, lines: Int = 1) {
+                               modifier: Modifier, onClick: () -> Unit, lines: Int = 1, size: ChipSize = ChipSize.Month) {
     val pulse = if (entry.preview && calendarAnimationsEnabled(LocalContext.current.contentResolver)) {
         val transition = rememberInfiniteTransition(label = "move preview")
-        transition.animateFloat(1f, 0.45f, infiniteRepeatable(tween(560), RepeatMode.Reverse), label = "move preview alpha").value
+        transition.animateFloat(1f, 0.55f, infiniteRepeatable(tween(650), RepeatMode.Reverse), label = "move preview alpha").value
     } else 1f
-    Box(modifier.alpha(pulse).clip(RoundedCornerShape(3.dp))
-        .then(if (entry.preview) Modifier.border(2.dp, Color(0xFF202124), RoundedCornerShape(3.dp)) else Modifier)
+    val corner = if (size == ChipSize.Day) 7.dp else 3.dp
+    val shape = RoundedCornerShape(corner)
+    val textColor = when {
+        entry.phone -> Color(0xFF26262A)
+        entry.status == StudyCheckInStatus.Partly -> Color(0xFF473900)
+        else -> Color.White
+    }
+    val warningOverlap = entry.preview && entry.moveOverlap
+    Box(modifier
         .drawWithContent {
-            drawRect(entryColor(entry))
-            if (entry.phone) {
-                var x = -size.height
-                while (x < size.width) {
-                    drawLine(CalendarPhoneStripe, Offset(x, size.height), Offset(x + size.height, 0f), 3.dp.toPx())
-                    x += 7.dp.toPx()
-                }
-            }
             drawContent()
-            if (!entry.phone && date < today) drawRect(CalendarPastShade)
-        }.clickable(onClick = onClick).semantics {
+            if (entry.preview) {
+                val inset = (-3).dp.toPx()
+                drawRoundRect(if (warningOverlap) CalendarWarning else PreviewOutline,
+                    topLeft = Offset(inset, inset), size = androidx.compose.ui.geometry.Size(this.size.width - 2 * inset, this.size.height - 2 * inset),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(corner.toPx() + 2.dp.toPx()),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx(),
+                        pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))))
+            }
+        }
+        .semantics {
             contentDescription = entry.accessibilityLabel() + when {
                 entry.preview -> ", 이동 예정" + if (entry.moveOverlap) ", 다른 일정과 시간 겹침" else ""
                 entry.moveOverlap -> ", 이동 예정 일정과 시간 겹침"
                 else -> ""
             }
+        }) {
+        Box(Modifier.matchParentSize().alpha(pulse).clip(shape)
+            .drawWithContent {
+                drawRect(entryColor(entry))
+                if (entry.phone) {
+                    var x = -this.size.height
+                    while (x < this.size.width) {
+                        drawLine(CalendarPhoneStripe, Offset(x, this.size.height), Offset(x + this.size.height, 0f), 3.dp.toPx())
+                        x += 7.dp.toPx()
+                    }
+                }
+                drawContent()
+                if (!entry.phone && date < today) drawRect(CalendarPastShade)
+                if (entry.moveOverlap && !entry.preview) drawRoundRect(CalendarWarning,
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(corner.toPx()),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(4.dp.toPx()))
+            }.clickable(onClick = onClick))
+        val padding = when (size) {
+            ChipSize.Month -> Modifier.padding(horizontal = 3.dp)
+            ChipSize.Week -> Modifier.padding(horizontal = 3.dp, vertical = 5.dp)
+            ChipSize.Day -> Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
         }
-        .padding(horizontal = 3.dp)) {
-        Text(entry.title, Modifier.fillMaxWidth().padding(start = if (entry.conflict) 9.dp else 0.dp),
-            fontSize = 10.sp, lineHeight = 15.sp, maxLines = lines, overflow = TextOverflow.Ellipsis,
-            color = when {
-                entry.phone -> Color(0xFF26262A)
-                entry.status == StudyCheckInStatus.Partly -> Color(0xFF473900)
-                else -> Color.White
-            })
-        if (entry.conflict) Text("!", Modifier.align(Alignment.TopStart), fontSize = 10.sp,
-            color = CalendarWarning, fontWeight = FontWeight.Bold)
-        if (entry.moveOverlap) Text("!", Modifier.align(Alignment.TopEnd).background(Color.White, CircleShape)
-            .padding(horizontal = 3.dp), fontSize = 9.sp, color = CalendarWarning, fontWeight = FontWeight.Bold)
+        Column(Modifier.matchParentSize().alpha(pulse).then(padding)
+            .padding(end = if (entry.moveOverlap && size != ChipSize.Month) 13.dp else 0.dp)) {
+            val titleSize = when (size) { ChipSize.Month -> 9.5.sp; ChipSize.Week -> 10.sp; ChipSize.Day -> 14.sp }
+            Text(entry.title, Modifier.fillMaxWidth()
+                .then(if (entry.phone) Modifier.background(Color(0xBDF4F4F5), RoundedCornerShape(1.dp)) else Modifier),
+                fontSize = titleSize,
+                lineHeight = if (size == ChipSize.Month) 19.sp else titleSize * 1.35f, fontWeight = FontWeight.Medium,
+                maxLines = if (size == ChipSize.Month) 1 else maxOf(lines, 2), overflow = TextOverflow.Ellipsis,
+                color = textColor)
+            if (size != ChipSize.Month && !entry.allDay) {
+                Text(calendarMoveTimes(entry.start, entry.end), Modifier.padding(top = if (size == ChipSize.Day) 3.dp else 5.dp).alpha(0.8f),
+                    fontSize = if (size == ChipSize.Day) 11.sp else 8.sp, lineHeight = if (size == ChipSize.Day) 14.sp else 10.sp,
+                    maxLines = 1, overflow = TextOverflow.Clip, color = textColor)
+            }
+        }
+        if (entry.conflict && !entry.moveOverlap) WarningBadge(Modifier.align(Alignment.TopStart).offset((-4).dp, (-7).dp), 13.dp, 10.sp)
+        if (entry.moveOverlap) WarningBadge(
+            if (size == ChipSize.Month) Modifier.align(Alignment.TopStart).offset((-4).dp, (-7).dp)
+            else Modifier.align(Alignment.TopEnd).offset((-2).dp, 2.dp),
+            if (size == ChipSize.Month) 13.dp else 16.dp, if (size == ChipSize.Month) 10.sp else 11.sp)
+    }
+}
+
+/** The prototype's red circular warning with a white rim. */
+@Composable
+internal fun WarningBadge(modifier: Modifier, diameter: androidx.compose.ui.unit.Dp, fontSize: androidx.compose.ui.unit.TextUnit) {
+    Box(modifier.size(diameter).background(Color.White, CircleShape).padding(1.5.dp).background(CalendarWarning, CircleShape),
+        contentAlignment = Alignment.Center) {
+        Text("!", color = Color.White, fontSize = fontSize, fontWeight = FontWeight.ExtraBold, lineHeight = fontSize)
     }
 }

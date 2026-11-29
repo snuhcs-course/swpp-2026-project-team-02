@@ -17,10 +17,10 @@ class CalendarLayoutTest {
         assertEquals(february.atDay(1)..february.atEndOfMonth(), CalendarView.Month.range(february.atDay(29)))
     }
 
-    @Test fun weekStartsOnMondayAcrossTheNewYear() {
+    @Test fun weekStartsOnSundayAcrossTheNewYear() {
         val anchor = LocalDate.of(2027, 1, 1)
 
-        assertEquals(LocalDate.of(2026, 12, 28)..LocalDate.of(2027, 1, 3), CalendarView.Week.range(anchor))
+        assertEquals(LocalDate.of(2026, 12, 27)..LocalDate.of(2027, 1, 2), CalendarView.Week.range(anchor))
         assertEquals(LocalDate.of(2027, 1, 8), CalendarView.Week.page(anchor, 1))
         assertEquals(LocalDate.of(2026, 12, 25), CalendarView.Week.page(anchor, -1))
     }
@@ -30,7 +30,7 @@ class CalendarLayoutTest {
 
         assertEquals(LocalDate.of(2026, 1, 1)..LocalDate.of(2026, 12, 31), CalendarView.Year.range(today))
         assertEquals(LocalDate.of(2026, 11, 1)..LocalDate.of(2026, 11, 30), CalendarView.Month.range(today))
-        assertEquals(LocalDate.of(2026, 11, 23)..today, CalendarView.Week.range(today))
+        assertEquals(today..LocalDate.of(2026, 12, 5), CalendarView.Week.range(today))
         assertEquals(today..today, CalendarView.Day.range(today))
         assertEquals(LocalDate.of(2027, 11, 29), CalendarView.Year.page(today, 1))
         assertEquals(LocalDate.of(2026, 10, 29), CalendarView.Month.page(today, -1))
