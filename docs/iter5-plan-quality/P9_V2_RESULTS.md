@@ -37,7 +37,7 @@ Movability is computed with the adjuster's own deterministic function (the adjus
 
 ## Tests
 
-`license_planner_tests` and `schedule_adjuster_tests` pass. Four tests that asserted "a diagnosed plan uses all usable time" now assert the buffer; `test_plan_quality.py` adds 7 tests (buffer, final review, block split, short plans unchanged, a missed session moving after the final review). `api_tests` were not rerun before the deadline.
+All backend suites pass on this branch: `license_planner_tests`, `schedule_adjuster_tests` and `api_tests` (1 skipped, as on `main`). Tests that asserted "a diagnosed plan uses all usable time" now expect the buffer (four planner tests, two HTTP generation tests); the stored-exam-date adjustment test generates its plans without buffer time, since it checks deadlines, not buffers. `test_plan_quality.py` adds 7 tests (buffer, final review, block split, short plans unchanged, a missed session moving after the final review).
 
 ## Not done
 

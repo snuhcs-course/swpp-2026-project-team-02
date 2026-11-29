@@ -129,9 +129,11 @@ class FixedLiveE2EServerTests(unittest.TestCase):
 
     def test_adjustment_uses_each_plans_stored_exam_date(self):
         with running_server(case_id=LEGACY_CASE_ID) as server:
-            plan_a = self.generate(server, ROOMY_EXAM)
-            # The recorded request's own exam leaves no free window after the plan.
-            plan_b = self.generate(server)
+            # This test is about stored exam dates, so both plans fill their windows as before P9
+            # (no buffer time), and plan B's own exam leaves no free window after the plan.
+            with patch("license_planner.tools.MIN_DATES_FOR_BUFFER", 10 ** 6):
+                plan_a = self.generate(server, ROOMY_EXAM)
+                plan_b = self.generate(server)
             legacy = owner_store(server).create(
                 render_schedule_csv(parse_schedule_rows(plan_a["schedules"])))
             legacy_plan = {**plan_a, "schedule_csv_file": legacy}

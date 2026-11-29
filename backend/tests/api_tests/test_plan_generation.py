@@ -20,6 +20,7 @@ import api_service
 from api_server import DEFAULT_API_CONFIG, make_handler
 from assessment_service import _onboarding_selection
 from license_planner.agent import PlanningAgent
+from license_planner.plan_quality import reserve_buffer_days
 from test_support.device_tokens import bearer, owner_store
 from test_support.question_banks import custom_question_variant
 
@@ -32,6 +33,12 @@ CALL_IDS = itertools.count(1)
 REAL_ASK_MODEL = PlanningAgent._ask_model
 WIRE_DATETIME_FORMAT = "%Y/%m/%d/%H/%M"
 
+
+
+def with_buffer(usable_by_date: dict, topic_count: int) -> dict:
+    """Expected planned minutes per date once P9 keeps buffer time (plan_quality.py)."""
+    rows = [{"date": day, "minutes": minutes} for day, minutes in sorted(usable_by_date.items())]
+    return {row["date"]: row["minutes"] for row in reserve_buffer_days(rows, topic_count)}
 
 def planned_minutes_by_date(schedules):
     days = {}
@@ -378,9 +385,10 @@ class PlanGenerationHttpTests(unittest.TestCase):
             build = next(tool for tool in tools if tool["name"] == "build_study_schedule")
             self.assertEqual(build["parameters"]["properties"], {})
         self.assertEqual({row["topic"] for row in body["schedules"]}, set(topics))
-        self.assertEqual(planned_minutes_by_date(body["schedules"]),
-                         {"2026/10/19": 120, "2026/10/21": 120, "2026/10/23": 120,
-                   "2026/10/26": 120, "2026/10/28": 120, "2026/10/30": 120})
+        # The proposals are ignored; the backend plans the usable time minus P9 buffer time.
+        self.assertEqual(planned_minutes_by_date(body["schedules"]), with_buffer(
+            {"2026/10/19": 120, "2026/10/21": 120, "2026/10/23": 120,
+             "2026/10/26": 120, "2026/10/28": 120, "2026/10/30": 120}, len(topics)))
         self.assertNotIn("여유 시간", body["agent_summary"])
 
     def test_complete_onboarding_selection_plans_every_reviewed_topic_over_http(self):
@@ -411,10 +419,10 @@ class PlanGenerationHttpTests(unittest.TestCase):
         self.assertEqual(len(bank["questions"]), 18)
         self.assertEqual(len(topics), 8)
         self.assertEqual({row["topic"] for row in body["schedules"]}, set(topics))
-        # The model's 240-minute daily_minutes are ignored; every usable minute is planned.
-        self.assertEqual(planned_minutes_by_date(body["schedules"]),
-                         {"2026/10/19": 120, "2026/10/21": 120, "2026/10/23": 120,
-                   "2026/10/26": 120, "2026/10/28": 120, "2026/10/30": 120})
+        # The model's 240-minute daily_minutes are ignored; the usable time minus P9 buffer time is planned.
+        self.assertEqual(planned_minutes_by_date(body["schedules"]), with_buffer(
+            {"2026/10/19": 120, "2026/10/21": 120, "2026/10/23": 120,
+             "2026/10/26": 120, "2026/10/28": 120, "2026/10/30": 120}, len(topics)))
         self.assertEqual([call["tool"] for call in body["tool_calls"]],
                          ["analyze_exam_results", "build_study_schedule"])
         self.assertEqual(self.replies, [])
