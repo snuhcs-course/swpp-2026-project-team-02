@@ -9,8 +9,8 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
-from urllib.request import Request, urlopen
 from urllib.parse import quote
+from urllib.request import Request, urlopen
 
 import api_service
 from api_server import DEFAULT_API_CONFIG, make_handler
@@ -19,6 +19,7 @@ from study_availability import parse_availability_context
 from study_plan_store import StudyPlanStore
 from test_support.admission import roomy_admission
 from test_support.device_tokens import bearer, owner_store
+from tests.api_tests import test_plan_updates as batch_tests
 
 PREPARATION = datetime(2026, 11, 16, 0, 0)
 EXAM = datetime(2026, 12, 7, 0, 0)
@@ -384,6 +385,349 @@ class RemainingStudyApiTests(unittest.TestCase):
                 self.assertEqual(changed.read_bytes(), newer)
                 changed.write_bytes(self.before[changed.name])
         self.assertEqual(self.files(), self.before)
+
+
+PREVIEW_EXAMPLE = {
+    "sources": [{"schedule_id": "study-7", "remaining_minutes": 120}],
+    "replan_from": "2026/11/20/12/00", "first_new_study_id": "study-10", "exam_date": "2026/12/04/00/00",
+    "weekly_availability": batch_tests._every_day(90), "availability_overrides": {},
+    "busy_intervals": [{"start_date": "2026/11/25/19/00", "end_date": "2026/11/25/20/00"}],
+}
+PREVIEW_PLACEMENTS = [
+    {"schedule_id": "study-10", "source_schedule_id": "study-7", "start_date": "2026/11/20/19/00",
+     "end_date": "2026/11/20/20/30", "topic": "정보 보안"},
+    {"schedule_id": "study-11", "source_schedule_id": "study-7", "start_date": "2026/11/21/20/00",
+     "end_date": "2026/11/21/20/30", "topic": "정보 보안"},
+]
+
+
+class RemainingPreviewTests(unittest.TestCase):
+    """Read-only remaining-work proposals and their batch commit."""
+
+    setUp = batch_tests.BatchEditTests.setUp
+    call, create, files, readback, batch, assert_rejected, commit = (
+        batch_tests.BatchEditTests.call, batch_tests.BatchEditTests.create, batch_tests.BatchEditTests.files, batch_tests.BatchEditTests.readback,
+        batch_tests.BatchEditTests.batch, batch_tests.BatchEditTests.assert_rejected, batch_tests.BatchEditTests.commit)
+
+    def preview(self, identifier=None, **fields):
+        return {**self.batch(identifier, **fields), "mode": "remaining_preview"}
+
+    def edited_plan(self):
+        self.commit(self.batch(**copy.deepcopy(batch_tests.BATCH_EXAMPLE)))
+        self.before = self.files()
+
+    def test_documented_preview_and_commit(self):
+        self.edited_plan()
+        base = self.readback()["revision"]
+        status, result = self.call("/schedules/adjust", self.preview(**copy.deepcopy(PREVIEW_EXAMPLE)))
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result["placements"], PREVIEW_PLACEMENTS)
+        self.assertEqual((result["action"], result["revision"], result["exam_date"], result["tool_calls"]),
+                         ("remaining_preview", base, "2026/12/04/00/00", []))
+        self.assertEqual(result["agent_summary"], "남은 공부 1개, 총 120분을 일정 2개로 나눠 배치할 수 있어요.")
+        self.assertEqual(result["availability_snapshot"]["weekly_availability"]["monday"],
+                         [{"start": "19:00", "duration_minutes": 90, "end": "20:30"}])
+        self.assertNotIn("study-7", {row["schedule_id"] for row in result["schedules"]})
+        self.assertEqual(self.files(), self.before)
+        placements = [{key: item[key] for key in ("schedule_id", "source_schedule_id", "start_date", "end_date")}
+                      for item in PREVIEW_PLACEMENTS]
+        placements[1].update(start_date="2026/11/23/19/00", end_date="2026/11/23/19/30")
+        commit = {"exam_date": "2026/12/04/00/00", "weekly_availability": batch_tests._every_day(90),
+                  "availability_overrides": {}, "keep_after_exam_ids": ["study-5"],
+                  "remaining": {"replan_from": "2026/11/20/12/00", "sources": PREVIEW_EXAMPLE["sources"],
+                                "placements": placements},
+                  "busy_intervals": PREVIEW_EXAMPLE["busy_intervals"]}
+        # A fresh store instance (as after a restart) accepts the same base.
+        result = self.commit({"mode": "batch", "schedule_csv_file": self.identifier, "base_revision": base, **commit})
+        rows = {row["schedule_id"]: row for row in result["schedules"]}
+        self.assertNotIn("study-7", rows)
+        self.assertEqual((rows["study-11"]["start_date"], rows["study-11"]["topic"]), ("2026/11/23/19/00", "정보 보안"))
+        self.assertEqual(self.readback()["exam_date"], "2026/12/04/00/00")
+        self.before = self.files()
+        stale = {"mode": "batch", "schedule_csv_file": self.identifier, "base_revision": base, **commit}
+        self.assert_rejected(stale, 409, "PLAN_CONFLICT")
+        self.assert_rejected({**self.preview(**copy.deepcopy(PREVIEW_EXAMPLE)), "base_revision": base},
+                             409, "PLAN_CONFLICT")
+
+        # A later remaining edit uses the stored exam bound and preserves the kept row.
+        sources = [{"schedule_id": "study-2", "remaining_minutes": 60}]
+        replan_from = "2026/11/20/12/00"
+        status, later_preview = self.call("/schedules/adjust", self.preview(
+            sources=sources, replan_from=replan_from, first_new_study_id="study-12"))
+        self.assertEqual(status, 200, later_preview)
+        kept = rows["study-5"]
+        self.assertIn(kept, later_preview["schedules"])
+        placements = [{key: item[key] for key in ("schedule_id", "source_schedule_id", "start_date", "end_date")}
+                      for item in later_preview["placements"]]
+        later_commit = self.commit(self.batch(remaining={
+            "replan_from": replan_from, "sources": sources, "placements": placements,
+        }))
+        self.assertIn(kept, later_commit["schedules"])
+        self.assertEqual(later_commit["revision"], self.readback()["revision"])
+
+    def sources(self, *pairs, identifier=None, **fields):
+        return self.preview(identifier, sources=[{"schedule_id": s, "remaining_minutes": m} for s, m in pairs],
+                            replan_from="2026/11/20/12/00", first_new_study_id="study-10", **fields)
+
+    def placed(self, payload):
+        status, result = self.call("/schedules/adjust", payload)
+        self.assertEqual(status, 200, result)
+        self.assertEqual(self.files(), self.before)
+        return [(p["start_date"], p["end_date"]) for p in result["placements"]]
+
+    def test_whole_fit_short_sources_and_remainders(self):
+        # A source that fits whole is not split.
+        self.assertEqual(self.placed(self.sources(("study-7", 120))), [("2026/11/20/19/00", "2026/11/20/21/00")])
+        narrow = {"weekly_availability": batch_tests._every_day(90), "availability_overrides": {}}
+        # 100 minutes in 90-minute windows: 70 + 30 so that no piece under 30 minutes is left.
+        self.assertEqual(self.placed(self.sources(("study-7", 100), **narrow)),
+                         [("2026/11/20/19/00", "2026/11/20/20/10"), ("2026/11/21/20/00", "2026/11/21/20/30")])
+        # A source under 60 minutes is never split.
+        tiny = {"weekly_availability": batch_tests._every_day(40), "availability_overrides": {}}
+        result = self.assert_rejected(self.sources(("study-6", 30), ("study-5", 50), **tiny),
+                                      422, "INVALID_INPUT")
+        self.assertIn("NOT_ENOUGH_TIME", result["error"]["message"])
+        # A 10-minute source joins an existing session rather than standing alone.
+        self.assertEqual(self.placed(self.sources(("study-6", 10))), [("2026/11/21/20/00", "2026/11/21/20/10")])
+
+    def test_split_preview_does_not_count_one_overnight_window_twice(self):
+        overnight = [{"start": "23:00", "duration_minutes": 90}]
+        result = self.assert_rejected(self.sources(
+            ("study-7", 120), exam_date="2026/11/22/00/00", weekly_availability={"friday": overnight},
+            availability_overrides={}), 422, "INVALID_INPUT")
+        self.assertIn("NOT_ENOUGH_TIME", result["error"]["message"])
+
+    def test_automatic_previews_can_attach_short_work_before_existing_study(self):
+        self.now = datetime(2026, 11, 20, 18, 11)
+        rows = [
+            {"schedule_id": "study-1", "start_date": "2026/11/20/18/00", "end_date": "2026/11/20/18/10",
+             "topic": "A"},
+            {"schedule_id": "study-2", "start_date": "2026/11/20/20/00", "end_date": "2026/11/20/20/30",
+             "topic": "B"},
+        ]
+        availability = parse_availability_context({"friday": [{"start": "19:00", "end": "20:30"}]})
+        plan = self.create(rows, availability=availability)
+        context = {"exam_date": "2026/11/21/00/00", "keep_after_exam_ids": []}
+        self.commit(self.batch(plan, **context))
+        self.before = self.files()
+        saved_plan = self.readback(plan)
+        automatic = {"mode": "automatic_preview", "schedule_csv_file": plan,
+                     "base_revision": saved_plan["revision"], "schedule_id": "study-1"}
+        status, result = self.call("/schedules/adjust", automatic)
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result["move"]["new_start_date"], "2026/11/20/19/50")
+
+        preview = self.sources(("study-1", 10), identifier=plan)
+        status, result = self.call("/schedules/adjust", preview)
+        self.assertEqual(status, 200, result)
+        self.assertEqual([(p["start_date"], p["end_date"]) for p in result["placements"]],
+                         [("2026/11/20/19/50", "2026/11/20/20/00")])
+        self.assertEqual(self.files(), self.before)
+        placements = [{key: p[key] for key in ("schedule_id", "source_schedule_id", "start_date", "end_date")}
+                      for p in result["placements"]]
+        saved = self.commit(self.batch(plan, remaining={"replan_from": preview["replan_from"],
+                                                         "sources": preview["sources"], "placements": placements}))
+        self.assertEqual(self.readback(plan)["schedules"], saved["schedules"])
+        self.assertEqual(saved["schedules"], result["schedules"])
+
+    def test_automatic_move_warns_about_future_short_session_and_requires_confirmation(self):
+        rows = [
+            {"schedule_id": "study-1", "start_date": "2026/11/20/18/00", "end_date": "2026/11/20/20/00",
+             "topic": "A"},
+            {"schedule_id": "study-2", "start_date": "2026/11/20/20/00", "end_date": "2026/11/20/20/20",
+             "topic": "B"},
+        ]
+        availability = parse_availability_context({"friday": [{"start": "18:00", "end": "20:20"},
+                                                              {"start": "21:00", "end": "23:00"}]})
+        plan = self.create(rows, availability=availability)
+        self.commit(self.batch(plan, exam_date="2026/11/21/00/00"))
+        self.before = self.files()
+        preview = {"mode": "automatic_preview", "schedule_csv_file": plan,
+                   "base_revision": self.readback(plan)["revision"], "schedule_id": "study-1"}
+        legacy = {**preview, "mode": "automatic", "schedules": rows}
+        del legacy["base_revision"]
+        result = self.assert_rejected(legacy, 422, "INVALID_INPUT")
+        self.assertIn("NOT_ENOUGH_TIME", result["error"]["message"])
+        status, result = self.call("/schedules/adjust", preview)
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result["shortened_sessions"], [{
+            "start_date": "2026/11/20/20/00", "end_date": "2026/11/20/20/20", "duration_minutes": 20,
+        }])
+        request = self.batch(plan, moves=[result["move"]])
+        self.assert_rejected(request, 422, "SHORT_STUDY_SESSION_CONFIRMATION_REQUIRED")
+
+        original_now = self.now
+        self.now = datetime(2026, 11, 20, 20, 21)
+        status, past_preview = self.call("/schedules/adjust", preview)
+        self.assertEqual(status, 200, past_preview)
+        self.assertEqual(past_preview["shortened_sessions"], [])
+        self.now = original_now
+
+        self.assertEqual(self.files(), self.before)
+        saved = self.commit({**request, "confirm_shortened_sessions": result["shortened_sessions"]})
+        self.assertEqual(saved["schedules"], result["schedules"])
+        self.assertEqual(self.readback(plan)["schedules"], saved["schedules"])
+        self.assertIn(rows[1], saved["schedules"])
+
+    def test_split_preview_uses_smaller_early_pieces_to_fit_all_minutes(self):
+        window = [{"start": "21:00", "duration_minutes": 40}]
+        context = {"exam_date": "2026/11/23/00/00", "availability_overrides": {},
+                   "weekly_availability": {day: window for day in ("friday", "saturday", "sunday")}}
+        preview = self.sources(("study-7", 90), **context)
+        status, result = self.call("/schedules/adjust", preview)
+        self.assertEqual(status, 200, result)
+        self.assertEqual([(p["start_date"], p["end_date"]) for p in result["placements"]],
+                         [(f"2026/11/{day}/21/00", f"2026/11/{day}/21/30") for day in (20, 21, 22)])
+        self.assertEqual(self.files(), self.before)
+        placements = [{key: p[key] for key in ("schedule_id", "source_schedule_id", "start_date", "end_date")}
+                      for p in result["placements"]]
+        saved = self.commit(self.commit_remaining(
+            preview["sources"], placements, base_revision=result["revision"],
+            keep_after_exam_ids=["study-5", "study-6"], **context))
+        self.assertEqual(saved["schedules"], result["schedules"])
+        self.assertEqual(self.readback()["schedules"], saved["schedules"])
+
+    def test_split_preview_reports_shortened_session_and_batch_checks_exact_confirmation(self):
+        original = [
+            {"schedule_id": "study-1", "start_date": "2026/11/20/18/00", "end_date": "2026/11/20/20/00",
+             "topic": "A"},
+            {"schedule_id": "study-2", "start_date": "2026/11/20/20/00", "end_date": "2026/11/20/20/20",
+             "topic": "B"},
+        ]
+        existing = parse_availability_context({"friday": [{"start": "18:00", "duration_minutes": 140}]})
+        plan = self.create(original, availability=existing)
+        self.before = self.files()
+        context = {"exam_date": "2026/11/23/00/00", "availability_overrides": {}, "weekly_availability": {
+            "saturday": [{"start": "21:00", "duration_minutes": 90}],
+            "sunday": [{"start": "21:00", "duration_minutes": 30}],
+        }}
+        preview = self.sources(("study-1", 120), identifier=plan, **context)
+        preview["replan_from"] = "2026/11/21/00/00"
+        status, result = self.call("/schedules/adjust", preview)
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result["shortened_sessions"], [{
+            "start_date": "2026/11/20/20/00", "end_date": "2026/11/20/20/20", "duration_minutes": 20,
+        }])
+        self.assertEqual([(p["start_date"], p["end_date"]) for p in result["placements"]],
+                         [("2026/11/21/21/00", "2026/11/21/22/30"), ("2026/11/22/21/00", "2026/11/22/21/30")])
+        whole_preview = {**preview, "weekly_availability": {"saturday": [{"start": "21:00",
+                                                                        "duration_minutes": 120}]}}
+        status, whole = self.call("/schedules/adjust", whole_preview)
+        self.assertEqual(status, 200, whole)
+        self.assertEqual(len(whole["placements"]), 1)
+        self.assertEqual(whole["shortened_sessions"], result["shortened_sessions"])
+        self.assertEqual(self.files(), self.before)
+        places = [{key: p[key] for key in ("schedule_id", "source_schedule_id", "start_date", "end_date")}
+                  for p in result["placements"]]
+        request = self.batch(plan, remaining={"replan_from": preview["replan_from"], "sources": preview["sources"],
+                                              "placements": places}, **context)
+        self.assert_rejected(request, 422, "SHORT_STUDY_SESSION_CONFIRMATION_REQUIRED")
+        wrong = [{**result["shortened_sessions"][0], "duration_minutes": 21}]
+        self.assert_rejected({**request, "confirm_shortened_sessions": wrong}, 422,
+                             "SHORT_STUDY_SESSION_CONFIRMATION_REQUIRED")
+        self.assertEqual(self.readback(plan)["schedules"], original)
+
+        saved = self.commit({**request, "confirm_shortened_sessions": result["shortened_sessions"]})
+        self.assertEqual(saved["schedules"], result["schedules"])
+        self.assertEqual(self.readback(plan)["schedules"], saved["schedules"])
+
+    def test_preview_splits_across_two_nights_and_saves_exact_placements(self):
+        overnight = [{"start": "23:00", "duration_minutes": 90}]
+        context = {"exam_date": "2026/11/23/00/00", "availability_overrides": {},
+                   "weekly_availability": {"friday": overnight, "saturday": overnight}}
+        payload = self.sources(("study-7", 120), **context)
+        status, result = self.call("/schedules/adjust", payload)
+        self.assertEqual(status, 200, result)
+        self.assertEqual([(p["start_date"], p["end_date"]) for p in result["placements"]],
+                         [("2026/11/20/23/00", "2026/11/21/00/30"),
+                          ("2026/11/21/23/00", "2026/11/21/23/30")])
+        self.assertEqual(self.files(), self.before)
+
+        placements = [{key: p[key] for key in ("schedule_id", "source_schedule_id", "start_date", "end_date")}
+                      for p in result["placements"]]
+        saved = self.commit({
+            "mode": "batch", "schedule_csv_file": self.identifier, "base_revision": result["revision"], **context,
+            "keep_after_exam_ids": ["study-5", "study-6"],
+            "remaining": {"replan_from": payload["replan_from"], "sources": payload["sources"],
+                          "placements": placements},
+        })
+        self.assertEqual(saved["schedules"], result["schedules"])
+        self.assertEqual(self.readback()["schedules"], saved["schedules"])
+
+    def test_split_uses_overnight_window_already_open_at_replan_start(self):
+        availability = {"friday": [{"start": "23:00", "duration_minutes": 90}],
+                        "saturday": [{"start": "23:00", "duration_minutes": 90}]}
+        payload = self.preview(sources=[{"schedule_id": "study-7", "remaining_minutes": 120}],
+                               replan_from="2026/11/21/00/00", first_new_study_id="study-10",
+                               exam_date="2026/11/23/00/00", weekly_availability=availability,
+                               availability_overrides={})
+        self.assertEqual(self.placed(payload), [("2026/11/21/00/00", "2026/11/21/00/30"),
+                                               ("2026/11/21/23/00", "2026/11/22/00/30")])
+
+    def test_not_enough_time_and_proposed_exam_bounds(self):
+        result = self.assert_rejected(self.sources(("study-7", 120), exam_date="2026/11/21/00/00",
+                                                   weekly_availability=batch_tests._every_day(30), availability_overrides={}),
+                                      422, "INVALID_INPUT")
+        self.assertIn("NOT_ENOUGH_TIME", result["error"]["message"])
+        result = self.assert_rejected(self.sources(("study-7", 120), exam_date="2026/11/20/23/00"),
+                                      422, "INVALID_INPUT")
+        self.assertEqual(result["error"]["message"], "exam_date: must be after today's date in Korea")
+        self.assertEqual(self.placed(self.sources(("study-6", 30), exam_date="2026/11/21/00/00")),
+                         [("2026/11/20/19/00", "2026/11/20/19/30")])
+        self.assertEqual(self.readback()["exam_date"], "2026/12/07/00/00")
+
+    def test_invalid_sources_and_fields(self):
+        for pairs, fields in (((("external-12345", 60),), {}), ((("study-99", 60),), {}),
+                              ((("study-3", 60), ("study-3", 60)), {}), ((("study-3", 61),), {}),
+                              ((("study-3", 0),), {}), ((("study-3", 60),), {"first_new_study_id": "study-7"}),
+                              ((("study-3", 60),), {"moves": []}), ((("study-3", 60),), {"commit": False}),
+                              ((("study-3", 60),), {"preparation_start": "2026/11/17/00/00"})):
+            with self.subTest(pairs=pairs, fields=fields):
+                payload = {**self.sources(*pairs), **fields}
+                self.assert_rejected(payload, 422, "INVALID_INPUT")
+
+    def test_foreign_and_contextless_plans(self):
+        foreign = owner_store(self.plan_root, "fedcba9876543210" * 4).create(
+            render_schedule_csv(parse_schedule_rows(ROWS)), EXAM)
+        self.before = self.files()
+        payload = {**self.sources(("study-3", 60)), "schedule_csv_file": foreign}
+        self.assert_rejected(payload, 404, "PLAN_NOT_FOUND")
+        legacy = self.store.create(render_schedule_csv(parse_schedule_rows(ROWS)), EXAM)
+        self.before = self.files()
+        result = self.assert_rejected(self.sources(("study-1", 60), identifier=legacy), 422, "INVALID_INPUT")
+        self.assertEqual(result["error"]["message"], api_service.MISSING_STORED_CONTEXT)
+
+    def commit_remaining(self, sources, placements, **fields):
+        return {**self.batch(**fields), "remaining": {"replan_from": "2026/11/20/12/00", "sources": sources,
+                                                       "placements": placements}}
+
+    def test_commit_rules_for_started_sources_and_destinations(self):
+        self.now = datetime(2026, 11, 21, 19, 30)  # study-3 started at 19:00; study-2 ended on 11/19.
+        self.before = self.files()
+        sources = [{"schedule_id": "study-3", "remaining_minutes": 60},
+                   {"schedule_id": "study-2", "remaining_minutes": 60}]
+        placements = [{"schedule_id": "study-3", "source_schedule_id": "study-3",
+                       "start_date": "2026/11/25/20/00", "end_date": "2026/11/25/21/00"},
+                      {"schedule_id": "study-12", "source_schedule_id": "study-2",
+                       "start_date": "2026/11/26/19/00", "end_date": "2026/11/26/20/00"}]
+        bad = [
+            ([{**placements[0], "end_date": "2026/11/25/20/30"}, placements[1]], "INVALID_INPUT", None),
+            ([placements[0], {**placements[1], "start_date": "2026/11/21/19/30", "end_date": "2026/11/21/20/30"}],
+             "MANUAL_MOVE_IN_PAST", "study-12"),
+            ([{**placements[0], "start_date": "2026/11/25/19/00", "end_date": "2026/11/25/20/00"}, placements[1]],
+             "EXTERNAL_EVENT_OVERLAP", "study-3"),
+            ([placements[0], {**placements[1], "schedule_id": "study-12", "end_date": "2026/11/26/19/20"},
+              {**placements[1], "schedule_id": "study-13", "start_date": "2026/11/27/19/00",
+               "end_date": "2026/11/27/19/40"}], "INVALID_INPUT", None),
+        ]
+        for chosen, code, schedule_id in bad:
+            with self.subTest(code=code, chosen=chosen):
+                payload = self.commit_remaining(sources, chosen, busy_intervals=[
+                    {"start_date": "2026/11/25/19/00", "end_date": "2026/11/25/20/00"}])
+                self.assert_rejected(payload, 422, code, schedule_id)
+        result = self.commit(self.commit_remaining(sources, placements))
+        ids = [row["schedule_id"] for row in result["schedules"]]
+        self.assertEqual((ids.count("study-3"), "study-2" in ids, ids.count("study-12")), (1, False, 1))
 
 
 if __name__ == "__main__":

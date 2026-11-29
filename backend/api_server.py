@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from api_admission import AdmissionLimiter, REASSESSMENT_PREVIEW_BUCKET
+from api_admission import AdmissionLimiter, DETERMINISTIC_EDIT_BUCKET, DETERMINISTIC_EDIT_MODES, REASSESSMENT_PREVIEW_BUCKET
 from api_service import (adjust_schedule, create_study_plan, delete_study_plan, owner_plan_store, read_availability,
                          read_study_plan_csv, write_availability, list_study_plans)
 from assessment_service import (AssessmentConfigurationError, get_public_certifications,
@@ -429,8 +429,14 @@ def make_handler(config: dict[str, Any], admission: AdmissionLimiter | None = No
                     result = create_study_plan(payload, store, shared_availability=shared_availability)
                 elif is_adjustment:
                     # Classify only the exact read-only request after bounded JSON decoding.
-                    preview = payload.get("mode") == "reassessment" and payload.get("commit") is False
-                    bucket = REASSESSMENT_PREVIEW_BUCKET if preview else path
+                    mode = payload.get("mode")
+                    preview = mode == "reassessment" and payload.get("commit") is False
+                    if preview:
+                        bucket = REASSESSMENT_PREVIEW_BUCKET
+                    elif isinstance(mode, str) and mode in DETERMINISTIC_EDIT_MODES:
+                        bucket = DETERMINISTIC_EDIT_BUCKET
+                    else:
+                        bucket = path
                     if not self._admitted(bucket, store, client_ip, body_read=True):
                         return
                     result = adjust_schedule(payload, store, shared_availability=shared_availability)
@@ -449,7 +455,10 @@ def make_handler(config: dict[str, Any], admission: AdmissionLimiter | None = No
             except PlanStorageError as error:
                 self._send_json(500, {"error": {"code": "STORAGE_ERROR", "message": str(error)}})
             except ManualMoveError as error:
-                self._send_json(422, {"error": {"code": error.code, "message": str(error)}})
+                body = {"code": error.code, "message": str(error)}
+                if error.schedule_id is not None:
+                    body["schedule_id"] = error.schedule_id
+                self._send_json(422, {"error": body})
             except ReassessmentPreviewExpired as error:
                 self._send_json(422, {"error": {"code": "REASSESSMENT_PREVIEW_EXPIRED", "message": str(error)}})
             except ValueError as error:

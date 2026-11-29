@@ -2,23 +2,96 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, time, timedelta
+from typing import Literal
 
 from study_availability import AvailabilityContext, as_context
 
 from .models import ScheduleEntry, WeeklyAvailability
 from .settings import EXTERNAL_ID_PREFIX, FIRST_STUDY_ID, STUDY_ID_PREFIX
-from .study_sessions import keeps_study_sessions, next_entry_end, session_containing
+from .study_sessions import keeps_study_sessions, next_placement_start, session_containing
 
 NOT_ENOUGH_TIME_MESSAGE = "NOT_ENOUGH_TIME: no available study slot remains before the exam date."
 
 
 class ManualMoveError(ValueError):
-    """A rejected manual move with a public error code."""
+    """A rejected manual move with a public error code and, for a batch item, the row it names."""
 
-    def __init__(self, code: str, message: str):
+    def __init__(self, code: str, message: str, schedule_id: str | None = None):
         super().__init__(message)
         self.code = code
+        self.schedule_id = schedule_id
+
+
+STARTED_ROW_DATE_CHANGE_MESSAGE = "A session that has started can only be re-timed on its own day."
+
+
+@dataclass(frozen=True)
+class CandidateChange:
+    """One moved, added or placed row of a batch and the consents it carries.
+
+    ``source`` is the stored row a move starts from; additions and placements
+    have none.  ``confirm_study_overlap_ids`` is only meaningful on a move.
+    """
+    kind: Literal["move", "addition", "placement"]
+    entry: ScheduleEntry
+    source: ScheduleEntry | None = None
+    confirm_outside_availability: bool = False
+    confirm_external_overlap: bool = False
+    confirm_study_overlap_ids: frozenset[str] | None = None
+
+
+def validate_final_candidate(candidate: tuple[ScheduleEntry, ...], changes: tuple[CandidateChange, ...], *,
+                             busy: tuple[tuple[datetime, datetime], ...],
+                             availability: AvailabilityContext | None, preparation_start: datetime,
+                             exam_date: datetime, now: datetime, replan_from: datetime | None = None) -> None:
+    """Check every changed row against the complete final row set; untouched rows are not checked.
+
+    A move may start before ``now`` only on its stored row's own date, and a
+    started row may not change date.  Additions start at or after ``now``;
+    placements start after the current minute and not before ``replan_from``.
+    Each consent waives only its own check for its own row.  The first failing
+    row raises ``ManualMoveError`` naming it.
+    """
+    for change in changes:
+        row = change.entry
+        start, end, row_id = row.start_datetime, row.end_datetime, row.schedule_id
+
+        def reject(code: str, message: str) -> None:
+            raise ManualMoveError(code, message, row_id)
+
+        if change.kind == "move":
+            same_date = start.date() == change.source.start_datetime.date()
+            if change.source.start_datetime < now and not same_date:
+                reject("INVALID_INPUT", STARTED_ROW_DATE_CHANGE_MESSAGE)
+            if start < now and not same_date:
+                reject("MANUAL_MOVE_IN_PAST", "The chosen start time has already passed.")
+        elif start < (now + timedelta(minutes=1) if change.kind == "placement" else now):
+            reject("MANUAL_MOVE_IN_PAST", "The chosen start time has already passed.")
+        if start < preparation_start:
+            reject("BEFORE_PREPARATION_START", "The chosen start time is before the preparation period.")
+        if change.kind == "placement" and replan_from is not None and start < replan_from:
+            reject("INVALID_INPUT", "remaining placements must not start before replan_from")
+        if end > exam_date:
+            reject("EXAM_BOUND_EXCEEDED", "The moved session would end after the exam date.")
+        overlapping = [entry for entry in candidate if entry.schedule_id != row_id
+                       and intervals_overlap(start, end, entry.start_datetime, entry.end_datetime)]
+        study = {entry.schedule_id for entry in overlapping if entry.schedule_type == "study"}
+        if change.confirm_study_overlap_ids is not None:
+            if change.kind != "move" or start.time() != change.source.start_datetime.time():
+                reject("INVALID_INPUT", "confirm_study_overlap_ids is only valid on a move that changes only the date")
+            if study != change.confirm_study_overlap_ids:
+                reject("STUDY_SESSION_OVERLAP", "The chosen time overlaps another study session.")
+        elif study:
+            reject("STUDY_SESSION_OVERLAP", "The chosen time overlaps another study session.")
+        external = (any(entry.schedule_type == "external" for entry in overlapping)
+                    or any(intervals_overlap(start, end, busy_start, busy_end) for busy_start, busy_end in busy))
+        if external and not change.confirm_external_overlap:
+            reject("EXTERNAL_EVENT_OVERLAP", "The chosen time overlaps an external calendar event.")
+        if not change.confirm_outside_availability and not fits_one_window(start, end, availability):
+            reject("OUTSIDE_STUDY_WINDOWS",
+                   "The chosen time is outside the study windows. Confirm this one-time exception.")
 
 
 def classify_schedule_id(schedule_id: str) -> str | None:
@@ -50,7 +123,7 @@ def _find_available_start(candidate_start: datetime, duration: timedelta,
     """입력 값: 가장 이른 시작 시각, 지속 시간, 기존 일정, 선택된 가능 시간 문맥, 선택적 시작 시각 판정 함수
     출력 값: 가능 시간 안에서 충돌하지 않고 판정을 통과한 시작 시각
     기능: 공용 해석기의 날짜별 절대 구간(자정을 넘는 구간 포함)을 순회해 첫 배치 가능 슬롯을 찾습니다.
-    판정에 실패한 빈 슬롯 다음에는 그 뒤에 끝나는 일정(공부 일정 끝 포함)의 종료 시각을 후보로 이어서 봅니다.
+    판정에 실패하면 일정 직후와 기존 공부에 바로 이어지는 직전 시각도 후보로 봅니다.
     """
     context = as_context(availability)
     windows = [window for week in (context.base, *(week for _, week in context.overrides))
@@ -84,7 +157,7 @@ def _find_available_start(candidate_start: datetime, duration: timedelta,
                     continue
                 if accept is None or accept(slot_start):
                     return slot_start
-                next_start = next_entry_end(slot_start, other_entries)
+                next_start = next_placement_start(slot_start, duration, other_entries)
                 if next_start is None:
                     break
                 slot_start = next_start
@@ -97,7 +170,10 @@ def _find_available_start(candidate_start: datetime, duration: timedelta,
 
 def move_study_entry(schedule: tuple[ScheduleEntry, ...], schedule_id: str,
                      availability: AvailabilityContext | WeeklyAvailability | None = None,
-                     exam_date: datetime | None = None) -> tuple[ScheduleEntry, ...]:
+                     exam_date: datetime | None = None, *,
+                     not_before: datetime | None = None,
+                     now: datetime | None = None,
+                     allow_shortened_sessions: bool = False) -> tuple[ScheduleEntry, ...]:
     """입력 값: 전체 일정 튜플, 실패한 공부 일정 ID, 선택적 주간 가능 시간
     출력 값: 해당 공부 일정이 이동된 새 일정 튜플
     기능: 주제 순서, 사용자 가능 시간, 다른 일정 충돌을 고려해 기존 기간 길이로 이동합니다.
@@ -117,8 +193,11 @@ def move_study_entry(schedule: tuple[ScheduleEntry, ...], schedule_id: str,
                   and entry.topic.casefold() == target.topic.casefold()]
     candidate_start = max(target.end_datetime,
                           max((entry.end_datetime for entry in same_topic), default=target.end_datetime))
-    # The failed target's own session is past, so only sessions after it are protected.
-    protected_from = max(candidate_start, session_containing(schedule, target)[1])
+    if not_before is not None:
+        candidate_start = max(candidate_start, not_before)
+    protected_from = None
+    if not allow_shortened_sessions:
+        protected_from = now if now is not None else max(candidate_start, session_containing(schedule, target)[1])
 
     def keeps_sessions(start: datetime) -> bool:
         moved = ScheduleEntry(target.schedule_id, start, start + duration, target.topic)
@@ -140,7 +219,7 @@ def move_study_entry(schedule: tuple[ScheduleEntry, ...], schedule_id: str,
                 continue
             if keeps_sessions(candidate_start):
                 break
-            next_start = next_entry_end(candidate_start, other_entries)
+            next_start = next_placement_start(candidate_start, duration, other_entries)
             if next_start is None:
                 raise ValueError(NOT_ENOUGH_TIME_MESSAGE)
             candidate_start = next_start

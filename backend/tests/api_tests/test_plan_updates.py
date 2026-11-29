@@ -20,8 +20,8 @@ from schedule_adjuster.availability import load_personal_availability as load_ad
 from schedule_adjuster.csv_io import parse_schedule_rows, render_schedule_csv
 from schedule_adjuster.settings import AGENT_MAX_STEPS
 from schedule_adjuster.tools import ScheduleAdjustmentTools
-from study_plan_store import StudyPlanStore
-from test_support.device_tokens import bearer, owner_store
+from study_plan_store import StudyPlanStore, plan_revision
+from test_support.device_tokens import OTHER_DEVICE_TOKEN, bearer, owner_store
 from test_support.filesystem import symlink_or_skip
 
 
@@ -516,6 +516,8 @@ class PlanUpdateTests(unittest.TestCase):
                 self.assertEqual(listing, {"plans": [{
                     "schedule_csv_file": self.identifier,
                     "schedule_csv_url": f"/api/v1/study-plans/{self.filename}",
+                    "revision": plan_revision(selected_bytes, self.metadata.read_bytes()),
+                    "exam_date": json.loads(self.metadata.read_text(encoding="utf-8"))["exam_date"],
                     "schedules": ROWS}]})
                 self.assertEqual((read, listed), ([self.filename, self.metadata.name], []))
                 self.assertEqual((self.root / self.filename).read_bytes(), selected_bytes)
@@ -1089,3 +1091,372 @@ class RetainedContextAndManualMoveTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _every_day(minutes):
+    return {day: [{"start": "19:00", "duration_minutes": minutes}]
+            for day in ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")}
+
+
+BATCH_NOW = datetime(2026, 11, 20, 10, 0)
+BATCH_ROWS = [
+    {"schedule_id": "study-2", "start_date": "2026/11/19/19/00", "end_date": "2026/11/19/20/00", "topic": "함수와 데이터 관리"},
+    {"schedule_id": "study-3", "start_date": "2026/11/21/19/00", "end_date": "2026/11/21/20/00", "topic": "스프레드시트 기본"},
+    {"schedule_id": "study-4", "start_date": "2026/11/22/19/00", "end_date": "2026/11/22/20/00", "topic": "차트와 인쇄"},
+    {"schedule_id": "study-6", "start_date": "2026/11/23/19/00", "end_date": "2026/11/23/19/30", "topic": "매크로"},
+    {"schedule_id": "external-12345", "start_date": "2026/11/24/18/00", "end_date": "2026/11/24/19/00", "topic": "외부 일정"},
+    {"schedule_id": "study-5", "start_date": "2026/11/28/19/00", "end_date": "2026/11/28/20/30", "topic": "데이터베이스 개요"},
+    {"schedule_id": "study-7", "start_date": "2026/12/05/19/00", "end_date": "2026/12/05/21/00", "topic": "정보 보안"},
+]
+# The batch example request and its expected rows, as documented for clients.
+BATCH_EXAMPLE = {
+    "moves": [
+        {"schedule_id": "study-3", "new_start_date": "2026/11/22/19/00"},
+        {"schedule_id": "study-4", "new_start_date": "2026/11/21/19/00"},
+        {"schedule_id": "study-2", "new_start_date": "2026/11/19/20/00"},
+        {"schedule_id": "study-5", "new_start_date": "2026/12/05/19/00", "confirm_study_overlap_ids": ["study-7"]},
+    ],
+    "additions": [
+        {"schedule_id": "study-9", "start_date": "2026/11/24/07/00", "end_date": "2026/11/24/07/45",
+         "topic": "스프레드시트 기본", "confirm_outside_availability": True},
+    ],
+    "deletions": ["study-6"],
+    "busy_intervals": [{"start_date": "2026/11/25/19/00", "end_date": "2026/11/25/20/00"}],
+}
+BATCH_EXAMPLE_ROWS = [
+    {"schedule_id": "study-2", "start_date": "2026/11/19/20/00", "end_date": "2026/11/19/21/00", "topic": "함수와 데이터 관리"},
+    {"schedule_id": "study-4", "start_date": "2026/11/21/19/00", "end_date": "2026/11/21/20/00", "topic": "차트와 인쇄"},
+    {"schedule_id": "study-3", "start_date": "2026/11/22/19/00", "end_date": "2026/11/22/20/00", "topic": "스프레드시트 기본"},
+    {"schedule_id": "study-9", "start_date": "2026/11/24/07/00", "end_date": "2026/11/24/07/45", "topic": "스프레드시트 기본"},
+    {"schedule_id": "external-12345", "start_date": "2026/11/24/18/00", "end_date": "2026/11/24/19/00", "topic": "외부 일정"},
+    {"schedule_id": "study-5", "start_date": "2026/12/05/19/00", "end_date": "2026/12/05/20/30", "topic": "데이터베이스 개요"},
+    {"schedule_id": "study-7", "start_date": "2026/12/05/19/00", "end_date": "2026/12/05/21/00", "topic": "정보 보안"},
+]
+
+
+class BatchEditTests(unittest.TestCase):
+    """Several confirmed edits to one saved plan, validated on the final rows and saved together."""
+
+    def setUp(self):
+        from study_availability import parse_availability_context
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.plan_root = Path(self.temp.name) / "plans"
+        self.store = owner_store(self.plan_root)
+        self.root = self.store.directory
+        self.profile = Path(self.temp.name) / "profile.json"
+        self.profile.write_text(json.dumps({"thursday": [{"start": "09:00", "end": "11:00"}]}), encoding="utf-8")
+        self.context = parse_availability_context(_every_day(150))
+        self.identifier = self.create(BATCH_ROWS)
+        self.now = BATCH_NOW
+        NoAgent.constructed = 0
+        for name, value in [("STUDY_PLAN_OUTPUT_DIR", self.plan_root), ("AdjustmentAgent", NoAgent),
+                            ("PlanningAgent", NoAgent), ("current_korea_minute", lambda: self.now),
+                            ("load_adjuster_availability", lambda: load_adjuster_availability(self.profile))]:
+            patcher = patch.object(api_service, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        handler = make_handler(DEFAULT_API_CONFIG)
+        handler.log_message = lambda *args: None
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(lambda: (self.server.shutdown(), self.server.server_close(), thread.join(timeout=3)))
+        self.before = self.files()
+
+    call = PlanUpdateTests.call
+
+    def create(self, rows, **fields):
+        options = {"preparation_start": MANUAL_PREPARATION, "availability": self.context,
+                   "certification_id": "computer_specialist_level_2", **fields}
+        return self.store.create(render_schedule_csv(parse_schedule_rows(rows)), MANUAL_EXAM, **options)
+
+    def files(self):
+        return {path.name: path.read_bytes() for path in self.root.iterdir()} | {"profile": self.profile.read_bytes()}
+
+    def readback(self, identifier=None):
+        status, listing = self.call(f"/study-plans?schedule_csv_file={quote(identifier or self.identifier, safe='')}")
+        self.assertEqual(status, 200, listing)
+        return listing["plans"][0]
+
+    def batch(self, identifier=None, **fields):
+        identifier = identifier or self.identifier
+        return {"mode": "batch", "schedule_csv_file": identifier,
+                "base_revision": self.readback(identifier)["revision"], **fields}
+
+    def assert_rejected(self, payload, status, code, schedule_id=None):
+        response_status, result = self.call("/schedules/adjust", payload)
+        self.assertEqual((response_status, result["error"]["code"]), (status, code), result)
+        self.assertEqual(result["error"].get("schedule_id"), schedule_id, result)
+        self.assertEqual(self.files(), self.before)
+        return result
+
+    def commit(self, payload):
+        status, result = self.call("/schedules/adjust", payload)
+        self.assertEqual(status, 200, result)
+        return result
+
+    def test_documented_example_produces_the_documented_rows(self):
+        base = self.readback()
+        result = self.commit(self.batch(**copy.deepcopy(BATCH_EXAMPLE)))
+        self.assertEqual(result["schedules"], BATCH_EXAMPLE_ROWS)
+        self.assertEqual((result["action"], result["tool_calls"], result["agent_summary"]),
+                         ("edited_schedule", [], "일정 4개를 옮기고 1개를 추가하고 1개를 삭제했어요."))
+        self.assertEqual((result["exam_date"], result["preparation_start"]), ("2026/12/07/00/00", "2026/11/16/00/00"))
+        self.assertEqual(result["availability_snapshot"]["weekly_availability"]["monday"],
+                         [{"start": "19:00", "duration_minutes": 150, "end": "21:30"}])
+        self.assertEqual(result["availability_snapshot"]["availability_overrides"], {})
+        self.assertEqual(result["schedule_csv_file"], self.identifier)
+        self.assertNotEqual(result["revision"], base["revision"])
+        after = StudyPlanStore(self.root).list_plans(self.identifier)[0]
+        self.assertEqual((after["revision"], after["schedules"]), (result["revision"], BATCH_EXAMPLE_ROWS))
+        self.assertEqual(NoAgent.constructed, 0)
+        self.assertEqual(self.profile.read_bytes(), self.before["profile"])
+
+    def test_replay_after_commit_conflicts_and_applies_nothing_twice(self):
+        payload = self.batch(**copy.deepcopy(BATCH_EXAMPLE))
+        self.commit(payload)
+        self.before = self.files()
+        result = self.assert_rejected(payload, 409, "PLAN_CONFLICT")
+        self.assertEqual(result["error"]["message"], "The selected plan has changed. Reload it before adjusting.")
+        ids = [row["schedule_id"] for row in self.readback()["schedules"]]
+        self.assertEqual((ids.count("study-9"), ids.count("study-6")), (1, 0))
+
+    def test_automatic_preview_uses_fresh_busy_intervals_and_batches_confirmation(self):
+        base = self.readback()
+        busy = [{"start_date": "2026/11/21/20/00", "end_date": "2026/11/21/21/30"}]
+        payload = {"mode": "automatic_preview", "schedule_csv_file": self.identifier,
+                   "base_revision": base["revision"], "schedule_id": "study-3", "busy_intervals": busy}
+        status, preview = self.call("/schedules/adjust", payload)
+        self.assertEqual(status, 200, preview)
+        self.assertEqual(preview["action"], "automatic_preview")
+        self.assertEqual(preview["revision"], base["revision"])
+        self.assertEqual(preview["move"], {"schedule_id": "study-3", "new_start_date": "2026/11/22/20/00"})
+        self.assertEqual(self.files(), self.before)
+
+        saved = self.commit(self.batch(moves=[preview["move"]], busy_intervals=busy))
+        self.assertEqual(saved["schedules"], preview["schedules"])
+        self.assertNotEqual(saved["revision"], preview["revision"])
+        self.assertEqual(self.readback()["revision"], saved["revision"])
+        self.assertEqual(NoAgent.constructed, 0)
+        self.before = self.files()
+        self.assert_rejected(payload, 409, "PLAN_CONFLICT")
+
+    def test_automatic_preview_rejects_non_study_and_unknown_ids_without_writing(self):
+        base = self.readback()
+        for schedule_id in (None, [], "external-12345", "study-999"):
+            with self.subTest(schedule_id=schedule_id):
+                self.assert_rejected({"mode": "automatic_preview", "schedule_csv_file": self.identifier,
+                                      "base_revision": base["revision"], "schedule_id": schedule_id},
+                                     422, "INVALID_INPUT")
+
+    def test_unknown_forbidden_null_and_empty_requests_are_invalid(self):
+        move = {"moves": [{"schedule_id": "study-3", "new_start_date": "2026/11/25/20/00"}]}
+        for extra in ({"schedules": BATCH_ROWS}, {"schedule_id": "study-3"}, {"new_start_date": "2026/11/25/20/00"},
+                      {"remaining_sessions": []}, {"commit": True}, {"confirm_outside_availability": True},
+                      {"confirm_external_overlap": True}, {"unexpected": 1}, {"additions": None},
+                      {"keep_after_exam_ids": []},
+                      {"moves": [{"schedule_id": "study-3", "new_start_date": "2026/11/25/20/00", "extra": 1}]},
+                      {"moves": [{"schedule_id": "study-3", "new_start_date": "2026/11/25/20/00",
+                                  "confirm_outside_availability": 1}]},
+                      {"weekly_availability": _every_day(60)}):
+            with self.subTest(extra=extra):
+                self.assert_rejected(self.batch(**{**move, **extra}), 422, "INVALID_INPUT")
+        for empty in ({}, {"moves": [], "deletions": []}):
+            with self.subTest(empty=empty):
+                self.assert_rejected(self.batch(**empty), 422, "INVALID_INPUT")
+
+    def test_invalid_references_reject_the_whole_batch(self):
+        valid = {"schedule_id": "study-3", "new_start_date": "2026/11/25/20/00"}
+        addition = {"start_date": "2026/11/26/19/00", "end_date": "2026/11/26/19/30", "topic": "보충"}
+        for fields in ({"moves": [valid, dict(valid)]},
+                       {"moves": [valid], "deletions": ["study-3"]},
+                       {"moves": [valid], "deletions": ["external-12345"]},
+                       {"moves": [valid, {"schedule_id": "external-12345", "new_start_date": "2026/11/26/19/00"}]},
+                       {"moves": [valid], "deletions": ["study-99"]},
+                       {"moves": [valid], "additions": [{"schedule_id": "study-7", **addition}]},
+                       {"moves": [valid], "additions": [{"schedule_id": "study-1", **addition}]},
+                       {"moves": [valid], "additions": [{"schedule_id": "study-10", **addition},
+                                                        {"schedule_id": "study-10", **addition}]},
+                       {"moves": [valid], "preparation_start": "2026/11/17/00/00"}):
+            with self.subTest(fields=fields):
+                self.assert_rejected(self.batch(**fields), 422, "INVALID_INPUT")
+
+    def test_stale_foreign_absent_and_contextless_plans(self):
+        move = {"moves": [{"schedule_id": "study-3", "new_start_date": "2026/11/25/20/00"}]}
+        self.assert_rejected({**self.batch(**move), "base_revision": "0" * 64}, 409, "PLAN_CONFLICT")
+        foreign = owner_store(self.plan_root, OTHER_DEVICE_TOKEN).create(
+            render_schedule_csv(parse_schedule_rows(BATCH_ROWS)), MANUAL_EXAM, preparation_start=MANUAL_PREPARATION,
+            availability=self.context)
+        absent = self.identifier.replace(".csv", "0.csv")
+        self.before = self.files()
+        for identifier in (foreign, absent):
+            with self.subTest(identifier=identifier):
+                self.assert_rejected({"mode": "batch", "schedule_csv_file": identifier, "base_revision": "0" * 64,
+                                      **move}, 404, "PLAN_NOT_FOUND")
+        for legacy in (self.store.create(render_schedule_csv(parse_schedule_rows(BATCH_ROWS)), MANUAL_EXAM),
+                       self.store.create(render_schedule_csv(parse_schedule_rows(BATCH_ROWS)))):
+            self.before = self.files()
+            result = self.assert_rejected(self.batch(legacy, **move), 422, "INVALID_INPUT")
+            self.assertEqual(result["error"]["message"], api_service.MISSING_BATCH_CONTEXT)
+            self.assertEqual(self.readback(legacy)["schedule_csv_file"], legacy)
+
+    def test_item_rejection_names_the_failing_row(self):
+        moves = [{"schedule_id": "study-3", "new_start_date": "2026/11/25/20/00"},
+                 {"schedule_id": "study-4", "new_start_date": "2026/11/28/19/30"}]
+        self.assert_rejected(self.batch(moves=moves), 422, "STUDY_SESSION_OVERLAP", "study-4")
+
+    def test_swap_is_valid_on_the_final_rows(self):
+        result = self.commit(self.batch(moves=BATCH_EXAMPLE["moves"][:2]))
+        rows = {row["schedule_id"]: row["start_date"] for row in result["schedules"]}
+        self.assertEqual((rows["study-3"], rows["study-4"]), ("2026/11/22/19/00", "2026/11/21/19/00"))
+
+    def test_current_minute_and_same_date_rules(self):
+        self.now = datetime(2026, 11, 21, 15, 0)
+        self.before = self.files()
+        # A row that has not started may move to an earlier time on its own date.
+        result = self.commit(self.batch(moves=[{"schedule_id": "study-3", "new_start_date": "2026/11/21/14/00",
+                                                "confirm_outside_availability": True}]))
+        moved = next(row for row in result["schedules"] if row["schedule_id"] == "study-3")
+        self.assertEqual((moved["end_date"], moved["topic"]), ("2026/11/21/15/00", "스프레드시트 기본"))
+        self.before = self.files()
+        cases = [
+            ({"moves": [{"schedule_id": "study-4", "new_start_date": "2026/11/21/12/00",
+                         "confirm_outside_availability": True}]}, "MANUAL_MOVE_IN_PAST", "study-4"),
+            ({"additions": [{"schedule_id": "study-8", "start_date": "2026/11/21/14/30",
+                             "end_date": "2026/11/21/14/45", "topic": "보충", "confirm_outside_availability": True}]},
+             "MANUAL_MOVE_IN_PAST", "study-8"),
+            ({"moves": [{"schedule_id": "study-2", "new_start_date": "2026/11/25/20/00"}]},
+             "INVALID_INPUT", "study-2"),
+        ]
+        for fields, code, schedule_id in cases:
+            with self.subTest(code=code, schedule_id=schedule_id):
+                result = self.assert_rejected(self.batch(**fields), 422, code, schedule_id)
+        self.assertEqual(result["error"]["message"], "A session that has started can only be re-timed on its own day.")
+        # A started row may be re-timed on its own date, including to a past time.
+        self.commit(self.batch(moves=[{"schedule_id": "study-2", "new_start_date": "2026/11/19/20/30"}]))
+
+    def test_bounds_consents_and_windows(self):
+        cases = [
+            ({"moves": [{"schedule_id": "study-7", "new_start_date": "2026/12/06/23/00",
+                         "confirm_outside_availability": True}]}, "EXAM_BOUND_EXCEEDED", "study-7"),
+            ({"moves": [{"schedule_id": "study-3", "new_start_date": "2026/11/24/18/30"}]},
+             "EXTERNAL_EVENT_OVERLAP", "study-3"),
+            ({"moves": [{"schedule_id": "study-3", "new_start_date": "2026/11/25/19/30"}],
+              "busy_intervals": [{"start_date": "2026/11/25/19/00", "end_date": "2026/11/25/20/00"}]},
+             "EXTERNAL_EVENT_OVERLAP", "study-3"),
+            ({"moves": [{"schedule_id": "study-3", "new_start_date": "2026/11/25/21/00"}]},
+             "OUTSIDE_STUDY_WINDOWS", "study-3"),
+            # A consent on one row does not waive another row's check.
+            ({"moves": [{"schedule_id": "study-3", "new_start_date": "2026/11/25/12/00",
+                         "confirm_outside_availability": True},
+                        {"schedule_id": "study-4", "new_start_date": "2026/11/26/12/00"}]},
+             "OUTSIDE_STUDY_WINDOWS", "study-4"),
+            ({"moves": [{"schedule_id": "study-5", "new_start_date": "2026/12/05/19/00",
+                         "confirm_study_overlap_ids": ["study-3"]}]}, "STUDY_SESSION_OVERLAP", "study-5"),
+            ({"moves": [{"schedule_id": "study-5", "new_start_date": "2026/12/05/19/30",
+                         "confirm_study_overlap_ids": ["study-7"]}]}, "INVALID_INPUT", "study-5"),
+        ]
+        for fields, code, schedule_id in cases:
+            with self.subTest(code=code, fields=fields):
+                self.assert_rejected(self.batch(**fields), 422, code, schedule_id)
+        # Ending exactly at the exam is allowed, and an external overlap passes with its consent.
+        self.commit(self.batch(moves=[
+            {"schedule_id": "study-7", "new_start_date": "2026/12/06/22/00", "confirm_outside_availability": True},
+            {"schedule_id": "study-3", "new_start_date": "2026/11/24/18/30", "confirm_outside_availability": True,
+             "confirm_external_overlap": True}]))
+
+    def test_deletions_ignore_time_and_bounds(self):
+        result = self.commit(self.batch(deletions=["study-2", "study-7"]))
+        self.assertEqual({row["schedule_id"] for row in result["schedules"]},
+                         {"study-3", "study-4", "study-6", "external-12345", "study-5"})
+        self.assertEqual(result["agent_summary"], "일정 2개를 삭제했어요.")
+
+    def test_exam_date_must_fall_after_today_in_korea(self):
+        plan = self.create(BATCH_ROWS[:1])
+        self.before = self.files()
+        for exam_date in ("2026/11/20/23/00", "2026/11/19/00/00"):
+            with self.subTest(exam_date=exam_date):
+                result = self.assert_rejected(self.batch(plan, exam_date=exam_date), 422, "INVALID_INPUT")
+                self.assertEqual(result["error"]["message"], "exam_date: must be after today's date in Korea")
+        result = self.commit(self.batch(plan, exam_date="2026/11/21/00/00"))
+        self.assertEqual(result["exam_date"], "2026/11/21/00/00")
+        self.assertEqual(result["agent_summary"], "시험일을 바꿨어요.")
+        readback = self.readback(plan)
+        self.assertEqual((readback["exam_date"], readback["revision"]), ("2026/11/21/00/00", result["revision"]))
+        record = json.loads((self.root / (Path(plan).stem + ".meta.json")).read_text(encoding="utf-8"))
+        self.assertEqual((record["version"], record["certification_id"], record["preparation_start"]),
+                         (2, "computer_specialist_level_2", "2026/11/16/00/00"))
+
+    def test_keep_list_must_name_exactly_the_rows_beyond_an_earlier_exam(self):
+        earlier = {"exam_date": "2026/11/28/00/00"}
+        self.assert_rejected(self.batch(**earlier, keep_after_exam_ids=["study-5"]),
+                             422, "EXAM_BOUND_EXCEEDED", "study-7")
+        self.assert_rejected(self.batch(**earlier, keep_after_exam_ids=["study-5", "study-7", "study-3"]),
+                             422, "INVALID_INPUT")
+        result = self.commit(self.batch(**earlier, keep_after_exam_ids=["study-5", "study-7"]))
+        self.assertEqual(len(result["schedules"]), len(BATCH_ROWS))
+        self.assertEqual(self.readback()["exam_date"], "2026/11/28/00/00")
+        # Kept rows do not block later edits of other rows, but a kept row that moves must end by the exam.
+        self.commit(self.batch(moves=[{"schedule_id": "study-3", "new_start_date": "2026/11/25/19/00"}]))
+        self.before = self.files()
+        self.assert_rejected(self.batch(moves=[{"schedule_id": "study-7", "new_start_date": "2026/12/01/19/00"}]),
+                             422, "EXAM_BOUND_EXCEEDED", "study-7")
+        rows = self.readback()["schedules"]
+        status, result = self.call("/schedules/adjust", {
+            "mode": "manual", "schedule_csv_file": self.identifier, "schedules": rows, "schedule_id": "study-4",
+            "new_start_date": "2026/11/26/19/00"})
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result["revision"], self.readback()["revision"])
+
+    def test_older_clients_keep_their_equality_checks_after_a_context_edit(self):
+        self.commit(self.batch(exam_date="2026/12/05/20/00", keep_after_exam_ids=["study-7"]))
+        self.before = self.files()
+        rows = self.readback()["schedules"]
+        manual = {"mode": "manual", "schedule_csv_file": self.identifier, "schedules": rows,
+                  "schedule_id": "study-3", "new_start_date": "2026/11/25/19/00"}
+        result = self.assert_rejected({**manual, "exam_date": "2026/12/07/00/00"}, 422, "INVALID_INPUT")
+        self.assertEqual(result["error"]["message"], "exam_date: must match the selected plan's stored exam date")
+        result = self.assert_rejected({**manual, "mode": "automatic", "exam_date": "2026/12/07/00/00"},
+                                      422, "INVALID_INPUT")
+        self.assertEqual(NoAgent.constructed, 0)
+        legacy = {"mode": "remaining", "schedule_csv_file": self.identifier, "schedules": rows,
+                  "weekly_availability": _every_day(150), "availability_overrides": {},
+                  "preparation_start": "2026/11/16/00/00", "exam_date": "2026/12/07/00/00",
+                  "replan_from": "2026/11/20/12/00",
+                  "remaining_sessions": [{"schedule_id": "study-3", "remaining_minutes": 60,
+                                          "replacement_schedule_id": "study-3"}]}
+        result = self.assert_rejected(legacy, 422, "INVALID_INPUT")
+        self.assertEqual(result["error"]["message"], "exam_date: must match the selected plan's stored exam date")
+        # A manual move without the old date uses the new one.
+        self.assertEqual(self.commit(manual)["schedule_csv_file"], self.identifier)
+        # After a study-time change, the original times are rejected by the legacy remaining mode.
+        self.commit(self.batch(weekly_availability=_every_day(120), availability_overrides={}))
+        self.before = self.files()
+        legacy.update(schedules=self.readback()["schedules"], exam_date="2026/12/05/20/00")
+        result = self.assert_rejected(legacy, 422, "INVALID_INPUT")
+        self.assertEqual(result["error"]["message"], "weekly_availability and availability_overrides must match "
+                                                     "the selected plan's stored study times")
+        # Rows changed by the batch produce a conflict first.
+        legacy.update(schedules=BATCH_ROWS)
+        self.assert_rejected(legacy, 409, "PLAN_CONFLICT")
+
+    def test_legacy_results_carry_the_next_readback_revision(self):
+        base = self.readback()
+        same = {"mode": "manual", "schedule_csv_file": self.identifier, "schedules": base["schedules"],
+                "schedule_id": "study-3", "new_start_date": "2026/11/21/19/00"}
+        self.assertEqual(self.commit(same)["revision"], base["revision"])
+        moved = self.commit({**same, "new_start_date": "2026/11/25/19/00"})
+        self.assertNotEqual(moved["revision"], base["revision"])
+        self.assertEqual(moved["revision"], self.readback()["revision"])
+        remaining = self.commit({
+            "mode": "remaining", "schedule_csv_file": self.identifier, "schedules": self.readback()["schedules"],
+            "weekly_availability": _every_day(150), "availability_overrides": {},
+            "preparation_start": "2026/11/16/00/00", "exam_date": "2026/12/07/00/00",
+            "replan_from": "2026/11/20/12/00",
+            "remaining_sessions": [{"schedule_id": "study-4", "remaining_minutes": 30,
+                                    "replacement_schedule_id": "study-8"}]})
+        self.assertEqual(remaining["revision"], self.readback()["revision"])
+        # The new revision is usable as the next batch's base.
+        self.commit({"mode": "batch", "schedule_csv_file": self.identifier, "base_revision": remaining["revision"],
+                     "deletions": ["study-8"]})

@@ -46,7 +46,7 @@ All routes, relative to `/api/v1` ("token" is the [device token](#device-token);
 | `GET /study-plans` | Yes | No | `200 {"plans":[...]}` of this token's plans; with `?schedule_csv_file=` the [exact readback](#select-a-plan) |
 | `GET /study-plans/{filename}` | Yes | No | `200` [CSV download](#download-a-plan-csv) |
 | `DELETE /study-plans/{filename}` | Yes | No | `204` [plan deletion](#delete-a-plan); missing or foreign plan `404 PLAN_NOT_FOUND` |
-| `POST /schedules/adjust` | Yes | Adjustment or preview | `200` result of an [adjustment](#adjust-the-selected-plan) or [reassessment](#reassessment-during-an-existing-plan) |
+| `POST /schedules/adjust` | Yes | Adjustment, deterministic edit, or reassessment preview | `200` result of an [adjustment](#adjust-the-selected-plan), [saved-plan edit](#revisioned-saved-plan-edits) or [reassessment](#reassessment-during-an-existing-plan) |
 
 A protected route checks the token first and may answer `401 INVALID_DEVICE_TOKEN`.
 A budgeted POST may then answer `503 SERVICE_UNAVAILABLE` if the proxy address
@@ -109,13 +109,16 @@ process:
 | --- | ---: | ---: | ---: |
 | `/study-plans` | 3 | 12 | 24 |
 | `/schedules/adjust` (reassessment previews) | 12 | 40 | 60 |
-| `/schedules/adjust` (commits and all other modes) | 12 | 40 | 60 |
+| `/schedules/adjust` (manual, batch, remaining, remaining_preview) | 60 | 240 | 600 |
+| `/schedules/adjust` (automatic, reassessment commits and other modes) | 12 | 40 | 60 |
 
 The server checks the token and client address before decoding the body. A
 generation request reserves quota before decoding. The adjustment route first
 decodes the size-limited JSON body to identify requests with `mode: "reassessment"`
-and `commit: false`. Those requests use the preview quota. Reassessment commits,
-other adjustment modes and malformed bodies use the adjustment quota. Admitted
+and `commit: false`. Those requests use the reassessment preview quota. The exact
+mode strings `manual`, `batch`, `remaining` and `remaining_preview` share the
+deterministic quota. Each batch or preview uses one admission. Reassessment commits,
+omitted or unknown modes, automatic mode and malformed bodies use the adjustment quota. Admitted
 requests keep their slots if validation, the model or storage later fails. A
 request that exceeds a limit reserves no slots and returns before model or plan
 access.
@@ -261,7 +264,7 @@ window always follows the week of the date it starts on, so a Sunday 23:00
 window keeps running past midnight into an empty override week. A null override
 map, a non-Monday key or a non-object week returns `422 INVALID_INPUT`.
 
-Context selection, for generation and adjustment alike:
+Generation and legacy adjustments select their study times as follows.
 
 - A non-null `weekly_availability` replaces the inherited context completely;
   inherited week overrides are not mixed in unless `availability_overrides` is
@@ -274,7 +277,9 @@ Context selection, for generation and adjustment alike:
   With `APP_SHARED_AVAILABILITY_ENABLED=0` the profile is never read: generation
   without request windows returns `422 INVALID_INPUT`, and adjustment uses
   request or retained context only.
-- Request availability is never saved to the profile or the plan.
+- Generation saves its accepted availability with the new plan. A successful
+  [batch edit](#revisioned-saved-plan-edits) can replace the saved availability
+  for that plan. Request availability never updates the shared profile.
 
 A context with no window anywhere is invalid; a valid context whose relevant
 weeks are all empty has zero usable time and follows `NOT_ENOUGH_TIME`.
@@ -399,10 +404,9 @@ remains unverified against a real server.
 
 `GET /api/v1/study-plans` returns the caller's own plans (see
 [Device token](#device-token)) as `{"plans": [...]}`, newest modification first.
-Each item includes `schedule_csv_file`, `schedule_csv_url`, and `schedules`, and
-`availability_snapshot` when the plan was generated with retained context (it is
-omitted for older plans and when that plan's metadata cannot be read, so the CSV
-stays listable). An owner with no plans gets `{"plans": []}`. Only recognized generated CSVs are listed;
+Each item includes `schedule_csv_file`, `schedule_csv_url` and `schedules`.
+The fields below describe the accepted revision and context. A damaged sidecar
+leaves the CSV listable and omits the revision, dates and availability. An owner with no plans gets `{"plans": []}`. Only recognized generated CSVs are listed;
 an unreadable or malformed plan produces `500 STORAGE_ERROR`.
 
 To read back one retained plan, add the optional query
@@ -416,19 +420,22 @@ anything that is not a server-issued identifier) returns `422 INVALID_INPUT`
 without reading files. Without the query, listing behaves as above; other
 query parameters are ignored.
 
+| Field | Present when | Value |
+| --- | --- | --- |
+| `revision` | The CSV and any sidecar are readable and valid | Opaque string, compared by equality only |
+| `exam_date` | The sidecar stores it (version 2 or exam-only) | Accepted exam timestamp |
+| `preparation_start` | The sidecar is version 2 | Stored preparation start |
+
 ```json
-{
-  "plans": [{
-    "schedule_csv_file": "license_planner/output/study_plan_20261017T120000000000+0900_ab12cd34.csv",
-    "schedule_csv_url": "/api/v1/study-plans/study_plan_20261017T120000000000+0900_ab12cd34.csv",
-    "schedules": [{
-      "schedule_id": "study-1",
-      "start_date": "2026/10/19/18/00",
-      "end_date": "2026/10/19/19/00",
-      "topic": "Functions"
-    }]
-  }]
-}
+{"plans": [{
+  "schedule_csv_file": "license_planner/output/study_plan_20261017T120000000000+0900_ab12cd34.csv",
+  "schedule_csv_url": "/api/v1/study-plans/study_plan_20261017T120000000000+0900_ab12cd34.csv",
+  "revision": "3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d",
+  "exam_date": "2026/12/07/00/00",
+  "preparation_start": "2026/11/16/00/00",
+  "availability_snapshot": {"weekly_availability": {"monday": [{"start": "19:00", "duration_minutes": 150, "end": "21:30"}], "tuesday": [], "wednesday": [], "thursday": [], "friday": [], "saturday": [], "sunday": []}, "availability_overrides": {}},
+  "schedules": [{"schedule_id": "study-2", "start_date": "2026/11/19/20/00", "end_date": "2026/11/19/21/00", "topic": "함수와 데이터 관리"}]
+}]}
 ```
 
 Alternatively, retain `schedule_csv_file` and `schedules` directly from the
@@ -471,11 +478,11 @@ these additional fields:
 | `schedule_csv_file` | When present, update this existing plan; when absent, preserve the legacy non-persistent mode |
 | `weekly_availability` | Optional request context under the selection rules above; otherwise the plan's retained context, then the shared profile when enabled. An explicit null or a context with no window is invalid |
 | `availability_overrides` | Optional; replaces the inherited override map for this request only. Null is invalid |
-| `mode` | Omitted or `"automatic"`: the agent-based move. `"manual"`: the deterministic move described below. `"remaining"`: the deterministic remaining-work batch described below, with its own required fields. Anything else returns `422 INVALID_INPUT` |
+| `mode` | Omitted or `"automatic"` selects the agent-based move. `"manual"` and `"remaining"` use the legacy contracts below. `"batch"`, `"remaining_preview"` and `"automatic_preview"` use the [revisioned contract](#revisioned-saved-plan-edits). `"reassessment"` uses the [reassessment contract](#reassessment-during-an-existing-plan). Other values return `422 INVALID_INPUT` |
 | `exam_date` | Saved plan (`schedule_csv_file` present): optional. The server uses the exam timestamp stored when the plan was generated; a supplied value must equal it exactly, and explicit null or a malformed value is rejected. Without `schedule_csv_file`: a valid `YYYY/MM/DD/HH/MM` value is required when moving a `study-N` row; missing, null or malformed returns `422 INVALID_INPUT` before any model call. Never needed for `external-N` removal. |
 
-Always send the complete schedule currently displayed, not only the failed row.
-The rows must match the stored plan (array order does not matter). Existing IDs,
+For the legacy modes, send the complete displayed schedule. Its rows must
+match the stored plan in any array order. Existing IDs,
 topics and session durations are preserved for study-session movement. An
 `external-N` target retains the existing external-event removal behavior.
 
@@ -522,7 +529,7 @@ value returns `422 INVALID_INPUT` before any model call, and nothing is written.
 
 Example request for a saved plan (replace the example identifier and rows with
 actual values; `exam_date` may be omitted, and if sent must be that plan's
-original creation timestamp):
+accepted exam timestamp):
 
 ```json
 {
@@ -731,6 +738,310 @@ or a failed write 500 `STORAGE_ERROR`. Every rejection leaves the plan, its
 metadata, other plans and the profile unchanged. A server without this mode
 answers `422 INVALID_INPUT` (`mode must be ...`); do not retry in another mode.
 
+### Revisioned saved-plan edits
+
+`POST /api/v1/schedules/adjust` with `mode: "batch"` applies a confirmed set of
+edits to one owned plan with a version-2 sidecar. It accepts the exact fields below.
+Omit unused optional fields. Unknown fields, explicit nulls, and a batch with
+no operation return `422 INVALID_INPUT`. The server validates changed rows against
+the final candidate, so two rows can exchange times in one request. A deletion
+can remove any study row, including an elapsed row. Retained external events
+remain in the plan. The API makes no provider call and leaves the shared profile
+alone.
+
+##### Request fields
+
+| Field | Required | Rule |
+| --- | --- | --- |
+| `mode` | yes | `"batch"` |
+| `schedule_csv_file` | yes | Server-issued identity of an owned plan |
+| `base_revision` | yes | `revision` from the last readback or result; any other value returns 409 `PLAN_CONFLICT` |
+| `moves` | no | Array of move objects |
+| `additions` | no | Array of addition objects |
+| `deletions` | no | Array of distinct current study row IDs (`study-N`). An `external-N` ID returns 422 `INVALID_INPUT` |
+| `remaining` | no | Remaining-work commit object (API-37) |
+| `exam_date` | no | New exam timestamp. Later than the stored preparation start, and on a Korea-local date after the server's current Korea-local date (00:00 tomorrow or later). Otherwise 422 `INVALID_INPUT` with `exam_date: must be after today's date in Korea`. Replaces the stored date |
+| `weekly_availability`, `availability_overrides` | no, together | New context in the generation format with at least one window. Replaces the retained context |
+| `keep_after_exam_ids` | only with `exam_date` | Exactly the untouched study rows that end after the new `exam_date` |
+| `busy_intervals` | no | Timing-only `[{"start_date", "end_date"}]` items with end after start, for other plans and phone events. Never stored or returned |
+| `preparation_start` | no | Must equal the stored value; it is never changed |
+
+Move object: `schedule_id` (a current `study-N`) and `new_start_date` are required. The row keeps its duration and topic. ADJUST-16 defines when a move can start before the server's current minute on the stored row's Korea-local start date. Optional booleans `confirm_outside_availability` and `confirm_external_overlap` default to false. Optional `confirm_study_overlap_ids` is a non-empty array of distinct study IDs, allowed only on a date-only move (ADJUST-16).
+
+Addition object: `schedule_id` (a new `study-N` above every current study suffix), `start_date`, `end_date` (after start) and a nonblank `topic` are required. The two optional boolean consents are the same as on a move.
+
+A row ID appears in at most one of `moves`, `deletions` and `remaining.sources`. New IDs are distinct across `additions` and `remaining.placements`.
+
+##### Success response fields
+
+| Field | Value |
+| --- | --- |
+| `schedule_csv_file`, `schedule_csv_url` | Unchanged identity |
+| `revision` | Revision of the saved result |
+| `exam_date`, `preparation_start` | Accepted values: new or stored exam date, stored preparation start |
+| `availability_snapshot` | Accepted context, with `start`, `duration_minutes` and `end` on every window |
+| `schedules`, `schedule_csv` | Complete accepted rows |
+| `action` | `"edited_schedule"` |
+| `agent_summary` | Factual Korean summary |
+| `tool_calls` | `[]` |
+
+##### Example batch
+
+`study-3` and `study-4` swap, started `study-2` is re-timed on its own day, `study-5` makes a date-only move that keeps a confirmed overlap with `study-7`, `study-6` is deleted, and new work is added outside the windows:
+
+```json
+{
+  "mode": "batch",
+  "schedule_csv_file": "license_planner/output/study_plan_20261017T120000000000+0900_ab12cd34.csv",
+  "base_revision": "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
+  "moves": [
+    {"schedule_id": "study-3", "new_start_date": "2026/11/22/19/00"},
+    {"schedule_id": "study-4", "new_start_date": "2026/11/21/19/00"},
+    {"schedule_id": "study-2", "new_start_date": "2026/11/19/20/00"},
+    {"schedule_id": "study-5", "new_start_date": "2026/12/05/19/00", "confirm_study_overlap_ids": ["study-7"]}
+  ],
+  "additions": [
+    {"schedule_id": "study-9", "start_date": "2026/11/24/07/00", "end_date": "2026/11/24/07/45",
+     "topic": "스프레드시트 기본", "confirm_outside_availability": true}
+  ],
+  "deletions": ["study-6"],
+  "busy_intervals": [{"start_date": "2026/11/25/19/00", "end_date": "2026/11/25/20/00"}]
+}
+```
+
+Before the batch the plan held `study-2` 11/19 19:00–20:00, `study-3` 11/21 19:00–20:00, `study-4` 11/22 19:00–20:00, `study-6` 11/23 19:00–19:30, `study-5` 11/28 19:00–20:30, `study-7` 12/05 19:00–21:00 and `external-12345` 11/24 18:00–19:00. The stored exam date was `2026/12/07/00/00`. The example response shortens `schedule_csv`.
+
+```json
+{
+  "schedule_csv_file": "license_planner/output/study_plan_20261017T120000000000+0900_ab12cd34.csv",
+  "schedule_csv_url": "/api/v1/study-plans/study_plan_20261017T120000000000+0900_ab12cd34.csv",
+  "revision": "3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d",
+  "exam_date": "2026/12/07/00/00",
+  "preparation_start": "2026/11/16/00/00",
+  "availability_snapshot": {"weekly_availability": {
+      "monday": [{"start": "19:00", "duration_minutes": 150, "end": "21:30"}],
+      "tuesday": [{"start": "19:00", "duration_minutes": 150, "end": "21:30"}],
+      "wednesday": [{"start": "19:00", "duration_minutes": 150, "end": "21:30"}],
+      "thursday": [{"start": "19:00", "duration_minutes": 150, "end": "21:30"}],
+      "friday": [{"start": "19:00", "duration_minutes": 150, "end": "21:30"}],
+      "saturday": [{"start": "19:00", "duration_minutes": 150, "end": "21:30"}],
+      "sunday": [{"start": "19:00", "duration_minutes": 150, "end": "21:30"}]},
+    "availability_overrides": {}},
+  "schedules": [
+    {"schedule_id": "study-2", "start_date": "2026/11/19/20/00", "end_date": "2026/11/19/21/00", "topic": "함수와 데이터 관리"},
+    {"schedule_id": "study-4", "start_date": "2026/11/21/19/00", "end_date": "2026/11/21/20/00", "topic": "차트와 인쇄"},
+    {"schedule_id": "study-3", "start_date": "2026/11/22/19/00", "end_date": "2026/11/22/20/00", "topic": "스프레드시트 기본"},
+    {"schedule_id": "study-9", "start_date": "2026/11/24/07/00", "end_date": "2026/11/24/07/45", "topic": "스프레드시트 기본"},
+    {"schedule_id": "external-12345", "start_date": "2026/11/24/18/00", "end_date": "2026/11/24/19/00", "topic": "외부 일정"},
+    {"schedule_id": "study-5", "start_date": "2026/12/05/19/00", "end_date": "2026/12/05/20/30", "topic": "데이터베이스 개요"},
+    {"schedule_id": "study-7", "start_date": "2026/12/05/19/00", "end_date": "2026/12/05/21/00", "topic": "정보 보안"}
+  ],
+  "schedule_csv": "schedule_id,start_date,end_date,topic\nstudy-2,2026/11/19/20/00,2026/11/19/21/00,함수와 데이터 관리\n...",
+  "action": "edited_schedule",
+  "agent_summary": "일정 4개를 옮기고 1개를 추가하고 1개를 삭제했어요.",
+  "tool_calls": []
+}
+```
+
+A started row can only be moved within its own Korea-local start date, including
+to a past time. A row that has yet to start can also move to an allowed past time
+on its own date; another date must follow the current-minute rule. Additions and
+remaining placements must start at or after the current minute. Every changed
+row still follows preparation, exam, availability and overlap checks. A date-only
+move may keep an overlap by confirming the complete set of overlapping study IDs
+in its final candidate. The external and outside-window consents apply per row.
+
+If an earlier exam leaves untouched study rows ending after it, include exactly
+their IDs in `keep_after_exam_ids`. These rows stay readable and remain available
+for later operations. Moving or replacing one of them requires a destination
+that ends by the current exam timestamp. Untouched pre-existing conflicts do
+not block unrelated edits.
+
+### Preview and commit remaining work
+
+Use `mode: "remaining_preview"` to preview a replacement of specified study
+rows. It tries each remainder whole before splitting at allowed boundaries.
+Every split piece is at least 30 minutes. When splitting, the preview considers
+shorter pieces in earlier windows if taking the entire window would make the
+remaining workload impossible to fit. Smaller remainders can qualify only as
+part of a continuous study session of at least 30 minutes. The preview prefers
+placements that preserve existing future sessions. If a proposed change would
+leave a previously valid future session shorter than 30 minutes, the preview
+returns it in `shortened_sessions`. Each entry contains `start_date`, `end_date`
+and `duration_minutes`. The preview leaves both
+files unchanged and has no server token, record, or time-based expiry.
+Resend the confirmed placements, source workloads, and any changed context in
+a batch at the same revision. Use a fresh busy-interval snapshot at confirmation.
+If `shortened_sessions` is nonempty, show the affected time and duration to the
+user and send the same array as the top-level `confirm_shortened_sessions` only
+after the user accepts. A batch that still has a shortened session and lacks
+matching confirmation returns `422 SHORT_STUDY_SESSION_CONFIRMATION_REQUIRED`.
+This confirmation only applies to existing sessions left short. It does not
+relax the minimum for the new placements or any time and conflict checks.
+
+##### Preview request fields
+
+| Field | Required | Rule |
+| --- | --- | --- |
+| `mode` | yes | `"remaining_preview"` |
+| `schedule_csv_file`, `base_revision` | yes | As in API-35 |
+| `sources` | yes | Non-empty array of `{"schedule_id", "remaining_minutes"}`. Distinct current study rows. Minutes are a JSON integer from 1 to the row's duration |
+| `replan_from` | yes | `YYYY/MM/DD/HH/MM`. No placement starts before it |
+| `first_new_study_id` | yes | `study-N` above every current study suffix. Outputs are numbered consecutively from it |
+| `exam_date` | no | Proposed exam date, same rule as API-35. It bounds the preview and is not saved |
+| `weekly_availability`, `availability_overrides` | no, together | Proposed context. It bounds the preview and is not saved |
+| `busy_intervals` | no | As in API-35 |
+| `preparation_start` | no | Must equal the stored value |
+
+The preview response has the API-35 success fields, with these differences. `revision` is the unchanged base. `exam_date` and `availability_snapshot` are the proposed or stored values. `schedules` and `schedule_csv` show the proposed full plan. `placements` lists `{"schedule_id", "source_schedule_id", "start_date", "end_date", "topic"}` in chronological order. `action` is `"remaining_preview"`.
+
+Batch `remaining` object: `replan_from` and `sources` follow the preview rules. `placements` is a non-empty array of `{"schedule_id", "source_schedule_id", "start_date", "end_date"}` with the two optional consents of API-35. Each source is removed from the plan and replaced by its placements, which take its topic. Each source's placements sum exactly to its `remaining_minutes`. A source has either one placement, or several of at least 30 minutes each. Placement IDs are fresh `study-N` above every current study suffix, normally the preview's IDs, except that a source with one placement of its full duration may keep its own ID (REMAIN-03). A source may have started or ended before the server's now; it is replaced, not moved, so the started-row same-date rule does not apply to it, and its placements follow the normal destination rules.
+
+##### Example preview and commit
+
+```json
+{
+  "mode": "remaining_preview",
+  "schedule_csv_file": "license_planner/output/study_plan_20261017T120000000000+0900_ab12cd34.csv",
+  "base_revision": "3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d",
+  "sources": [{"schedule_id": "study-7", "remaining_minutes": 120}],
+  "replan_from": "2026/11/20/12/00",
+  "first_new_study_id": "study-10",
+  "exam_date": "2026/12/04/00/00",
+  "weekly_availability": {"monday": [{"start": "19:00", "duration_minutes": 90}], "tuesday": [{"start": "19:00", "duration_minutes": 90}],
+    "wednesday": [{"start": "19:00", "duration_minutes": 90}], "thursday": [{"start": "19:00", "duration_minutes": 90}],
+    "friday": [{"start": "19:00", "duration_minutes": 90}], "saturday": [{"start": "19:00", "duration_minutes": 90}],
+    "sunday": [{"start": "19:00", "duration_minutes": 90}]},
+  "availability_overrides": {},
+  "busy_intervals": [{"start_date": "2026/11/25/19/00", "end_date": "2026/11/25/20/00"}]
+}
+```
+
+Example preview response (`availability_snapshot`, `schedules` and `schedule_csv` shortened). 120 minutes cannot fit in one 90-minute window, so the source is split into the earliest free 90-minute piece and a 30-minute piece after `study-4`.
+
+```json
+{
+  "schedule_csv_file": "license_planner/output/study_plan_20261017T120000000000+0900_ab12cd34.csv",
+  "schedule_csv_url": "/api/v1/study-plans/study_plan_20261017T120000000000+0900_ab12cd34.csv",
+  "revision": "3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d",
+  "exam_date": "2026/12/04/00/00",
+  "preparation_start": "2026/11/16/00/00",
+  "availability_snapshot": {"weekly_availability": {"monday": [{"start": "19:00", "duration_minutes": 90, "end": "20:30"}]}, "availability_overrides": {}},
+  "placements": [
+    {"schedule_id": "study-10", "source_schedule_id": "study-7", "start_date": "2026/11/20/19/00", "end_date": "2026/11/20/20/30", "topic": "정보 보안"},
+    {"schedule_id": "study-11", "source_schedule_id": "study-7", "start_date": "2026/11/21/20/00", "end_date": "2026/11/21/20/30", "topic": "정보 보안"}
+  ],
+  "schedules": [{"schedule_id": "study-10", "start_date": "2026/11/20/19/00", "end_date": "2026/11/20/20/30", "topic": "정보 보안"}],
+  "schedule_csv": "schedule_id,start_date,end_date,topic\n...",
+  "action": "remaining_preview",
+  "agent_summary": "남은 공부 1개, 총 120분을 일정 2개로 나눠 배치할 수 있어요.",
+  "tool_calls": []
+}
+```
+
+The learner moved `study-11` to the freed 11/23 slot and keeps `study-5`, which ends after the new exam date.
+
+```json
+{
+  "mode": "batch",
+  "schedule_csv_file": "license_planner/output/study_plan_20261017T120000000000+0900_ab12cd34.csv",
+  "base_revision": "3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d",
+  "exam_date": "2026/12/04/00/00",
+  "weekly_availability": {"monday": [{"start": "19:00", "duration_minutes": 90}], "tuesday": [{"start": "19:00", "duration_minutes": 90}],
+    "wednesday": [{"start": "19:00", "duration_minutes": 90}], "thursday": [{"start": "19:00", "duration_minutes": 90}],
+    "friday": [{"start": "19:00", "duration_minutes": 90}], "saturday": [{"start": "19:00", "duration_minutes": 90}],
+    "sunday": [{"start": "19:00", "duration_minutes": 90}]},
+  "availability_overrides": {},
+  "keep_after_exam_ids": ["study-5"],
+  "remaining": {
+    "replan_from": "2026/11/20/12/00",
+    "sources": [{"schedule_id": "study-7", "remaining_minutes": 120}],
+    "placements": [
+      {"schedule_id": "study-10", "source_schedule_id": "study-7", "start_date": "2026/11/20/19/00", "end_date": "2026/11/20/20/30"},
+      {"schedule_id": "study-11", "source_schedule_id": "study-7", "start_date": "2026/11/23/19/00", "end_date": "2026/11/23/19/30"}
+    ]
+  },
+  "busy_intervals": [{"start_date": "2026/11/25/19/00", "end_date": "2026/11/25/20/00"}]
+}
+```
+
+The commit returns the API-35 success envelope with `revision` `2e7d2c03a9507ae265ecf5b5356885a53393a2029d241394997265a1a25aefc6`, `exam_date` `2026/12/04/00/00`, the 90-minute `availability_snapshot`, and rows without `study-7`.
+
+### Preview a single automatic move
+
+Use `POST /api/v1/schedules/adjust` with the plan owner's device Bearer credential.
+
+```json
+{
+  "mode": "automatic_preview",
+  "schedule_csv_file": "license_planner/output/study_plan_20261120T100000000000+0900_12345678.csv",
+  "base_revision": "<revision from plan readback>",
+  "schedule_id": "study-3",
+  "busy_intervals": [{"start_date": "2026/11/21/20/00", "end_date": "2026/11/21/21/30"}]
+}
+```
+
+`busy_intervals` is optional. Include fresh phone-calendar and other visible plan
+intervals when they should block placement. The server searches within the plan's
+stored availability and exam deadline, keeps the study row's topic and duration,
+and applies the saved-plan move constraints. A short row can attach directly
+before or after existing study if the combined session reaches 30 minutes. This
+preview uses the same `shortened_sessions` warning and batch confirmation as the
+remaining-work preview.
+Preview makes no write or model call.
+
+The response includes the same fields as a `remaining_preview` except `placements`.
+It includes `action: "automatic_preview"`, `target_schedule_id`, and a `move`
+object such as `{"schedule_id":"study-3","new_start_date":"2026/11/22/20/00"}`.
+`revision` identifies the unchanged saved plan. On confirmation, send `mode: "batch"`
+with that value as `base_revision`, the `move` in `moves`, and current `busy_intervals`.
+Discard the preview on cancellation. If a row has already started and a move to a
+different day is needed, use the missed-study or remaining-work flow.
+
+### Connect the calendar screens
+
+- Render date detail, search, visibility, plan summaries and progress from the app's
+  saved plan rows, local study reports and phone calendar. Plan names can also be stored
+  with the local plan. A reassessment request sends the applicable reports for processing,
+  and the server keeps no report history.
+- For the eight-second undo window, hide the selected plan or study row locally and
+  retain its original state. Use the existing plan `DELETE` or `batch.deletions` after
+  the window, and preserve the pending deletion across process restarts. On cancel,
+  restore local visibility. Use the stored plan revision for a study deletion and
+  refresh the plan on conflict before asking the learner to confirm again.
+- Use `batch` for edits to a saved plan and `remaining_preview` for reallocation
+  candidates. A confirmed reassessment also returns a fresh plan revision, so later
+  edits can use that value directly.
+
+### Recover a revisioned edit
+
+Treat `revision` as opaque. Generation and persistent mutations return the
+revision of their accepted state. Readback pairs the revision with accepted
+rows and dates. A byte-identical result keeps its revision. If a mutation's
+response was lost, reload the exact plan identity and compare the rows and
+accepted context with the confirmed result before offering another submission.
+A stale base returns `409 PLAN_CONFLICT`. An older client can still send its
+legacy request, but a stale exam date or context returns the mode's existing
+`422 INVALID_INPUT` equality error, and stale rows return 409 first.
+
+The revisioned modes return 404 for a missing or foreign plan and
+422 with recreation guidance when the plan lacks full retained context. A
+placement with no capacity returns `422 INVALID_INPUT` with `NOT_ENOUGH_TIME`.
+A destination failure returns its 422 code and
+`{"error":{"code":"...","message":"...","schedule_id":"study-N"}}`.
+Use that ID to keep the failed row's selection for correction. Codes include
+`MANUAL_MOVE_IN_PAST`, `BEFORE_PREPARATION_START`, `EXAM_BOUND_EXCEEDED`,
+`STUDY_SESSION_OVERLAP`, `EXTERNAL_EVENT_OVERLAP` and `OUTSIDE_STUDY_WINDOWS`.
+
+A context-changing batch uses a durable intent and recovery under the plan-store
+lock. If recovery cannot validate the intended target or its staged replacement,
+explicit access and deletion return `500 STORAGE_ERROR`. The retained CSV still
+counts toward the 100-plan retention limit, and pruning skips it. Operators
+should preserve the CSV, sidecar, commit intent and any stages together. Recover
+from a verified consistent backup or repair the missing stage against the
+intent's recorded digest before allowing access. Removing the intent on its own
+can expose mismatched rows and context.
+
 ### Error handling and limits
 
 | Status / code | FE handling |
@@ -760,7 +1071,8 @@ runs, and a change to either returns 409 `PLAN_CONFLICT`. Conflicting
 requests cannot silently overwrite one another within one server process.
 Cross-process locking is not provided.
 
-Availability in a generation or adjustment request is not saved automatically.
+Generation retains the accepted availability with the new plan. Only a
+confirmed batch edit can replace an existing plan's retained availability.
 If no request context, retained plan context or saved profile exists, automatic
 adjustment uses the legacy conflict-only rule. The current Android app retains the original creation
 request and therefore resends its plan-specific availability and exam timestamp
@@ -854,8 +1166,10 @@ All paths below use the existing `/api/v1` prefix.
 files. After confirmation, resend the same input with `commit: true`; it returns
 `action: "reassessed"` and atomically updates only the selected owner's CSV.
 Both responses include `schedules`, `schedule_csv`, the same `schedule_csv_file`,
-`availability_snapshot`, `agent_summary` and `preview_token`. Preview also returns
-the accepted proposal in `tool_calls`; commit returns an empty tool trace.
+`exam_date`, `preparation_start`, `availability_snapshot`, `agent_summary` and
+`preview_token`. The preview returns the current saved `revision` and the accepted
+proposal in `tool_calls`. The commit returns the saved result's `revision` and an
+empty tool trace. Use the commit revision as the base for later edits.
 
 Preview is model-generated and read-only. The server validates the proposed
 pieces and signs their rows plus the current plan, progress and diagnostic context.
@@ -964,7 +1278,7 @@ Errors use the existing error envelope:
 | 401 | `INVALID_DEVICE_TOKEN` | Missing/invalid owner credential |
 | 404 | `PLAN_NOT_FOUND` | No selected plan owned by this device |
 | 409 | `PLAN_CONFLICT` | Client snapshot or stored metadata changed |
-| 422 | `REASSESSMENT_PREVIEW_EXPIRED` | A revisable row now starts before the current Seoul minute, or the commit's result differs from `previewed_schedules` |
+| 422 | `REASSESSMENT_PREVIEW_EXPIRED` | A revisable row started, the preview token expired or failed verification, or the confirmed rows or signed context changed |
 | 422 | `INVALID_INPUT` | Malformed/incomplete quiz, invalid IDs, missing retained context, or no revisable rows |
 | 422 | `INVALID_INPUT` with message starting `NOT_ENOUGH_TIME` | Remaining minutes cannot give every assessed topic one minute |
 | 429 | `RATE_LIMITED` | The applicable preview or adjustment quota is full |

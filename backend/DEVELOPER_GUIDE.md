@@ -49,7 +49,7 @@ OpenRouter API 키(`OPENROUTER_API_KEY`)만 둡니다. `GEMINI_API_KEY`는 더 �
 | `GET /api/v1/study-plans` | 저장된 계획의 파일 식별자와 일정 목록 | 선택적 쿼리 `schedule_csv_file`: 해당 계획 파일만 읽어 0~1개 항목 반환 |
 | `GET /api/v1/study-plans/{filename}` | 생성된 CSV 다운로드 | 서버가 반환한 파일명 |
 | `DELETE /api/v1/study-plans/{filename}` | 토큰 소유자의 계획과 메타데이터 삭제 | 서버가 반환한 파일명. 요청 본문 없음 |
-| `POST /api/v1/schedules/adjust` | 공부 일정 이동 또는 취소 외부 일정 제거 | 대상 `schedule_id`, 전체 `schedules`; 선택적 `schedule_csv_file`, `weekly_availability`, `availability_overrides`, `exam_date` (저장 계획은 저장된 시험일 사용, 비저장 공부 이동에는 `exam_date` 필수). `mode: "manual"`이면 모델 없이 `new_start_date`로 이동하고 `confirm_outside_availability`, `confirm_external_overlap`, `preparation_start`를 받습니다. 두 boolean은 기본 false이며 각각 시간 밖·외부 일정 겹침만 허용합니다. 외부 겹침 확인은 manual 전용이며 공부 겹침·기간·저장 검사는 항상 적용합니다. `mode: "remaining"`이면 모델 없이 `remaining_sessions`의 남은 분을 한 번에 재배치합니다(필수 필드와 규칙은 [FRONTEND_INTEGRATION_GUIDE.md](FRONTEND_INTEGRATION_GUIDE.md#remaining-work-re-planning)) |
+| `POST /api/v1/schedules/adjust` | 일정 조정, 남은 공부 배치, 재진단 | 기존 모드는 전체 `schedules`를 보냅니다. `batch`와 `remaining_preview`는 `schedule_csv_file`과 `base_revision`을 사용합니다. [필드 표와 예시](FRONTEND_INTEGRATION_GUIDE.md#revisioned-saved-plan-edits) |
 
 계획 생성·목록·다운로드·삭제와 일정 조정에는 `Authorization: Bearer <token>` 헤더가 필요합니다. 토큰은 64자리 소문자 16진수이며, 서버는 SHA-256 해시를 소유자 디렉터리명으로 사용합니다. 토큰이 없거나 잘못되면 HTTP 401을 반환합니다. 공개 모드(`APP_SHARED_AVAILABILITY_ENABLED=0`)에서는 공용 가능 시간 프로필 경로가 HTTP 404를 반환합니다.
 
@@ -435,6 +435,8 @@ Schedule Adjuster는 기존 일정 CSV와 변경 대상 `schedule_id`를 받아 
 - 대상 ID가 입력 CSV에 없거나 ID 접두어/번호 형식이 잘못되면 오류를 반환합니다. 일정 ID는 중복될 수 없습니다.
 - 자동 이동과 목적지를 지정하지 않은 남은 공부 배치는 이동한 블록이 연속 30분 이상의 공부 세션에 들어가고, 영향을 받는 이후 세션도 최소 길이를 유지할 때만 허용합니다. 학습자가 직접 선택한 이동 시간이나 확인한 남은 공부 배치 시간은 이 제한을 적용하지 않습니다.
 - API `mode: "remaining"`은 Agent 없이 `remaining_study.py`로 여러 공부 일정의 남은 분을 한 번에 재배치하고, 전체가 들어갈 때만 저장합니다. 규칙은 `schedule_adjuster/README.md`에 있습니다.
+- `batch`는 이동, 추가, 삭제와 변경된 시험일·공부 시간을 최종 일정 전체 기준으로 검증합니다. 오류가 발생한 목적지 행은 `error.schedule_id`로 식별합니다. `remaining_preview`는 모델 없이 남은 공부를 제안하고, 확인한 배치는 `batch`로 저장합니다. 두 모드와 `manual`, `remaining`은 기기·IP·서버 기준 시간당 60/240/600개 요청 한도를 공유합니다.
+- 행과 메타데이터를 함께 저장할 때는 잠금 안에서 `base_revision`을 재검사하고, 두 임시 파일을 동기화한 뒤 커밋 의도 파일을 먼저 발행합니다. 다음 접근에서 남은 교체를 복구합니다. 응답을 받지 못한 클라이언트는 같은 계획의 행, 날짜와 `revision`을 조회합니다. 복구할 수 없는 의도 파일은 [운영 복구 안내](FRONTEND_INTEGRATION_GUIDE.md#recover-a-revisioned-edit)를 따릅니다.
 - 현재 Agent는 `inspect_schedule`을 먼저 호출합니다. 주제가 있는 공부 일정이면 `inspect_topic_schedule`로 같은 주제의 세션을 확인한 뒤, 일정 유형에 맞는 변경 도구를 호출합니다.
 
 ### 입력 및 출력

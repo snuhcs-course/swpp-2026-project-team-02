@@ -25,6 +25,10 @@ PLAN_PREFIX = "license_planner/output/"
 STUDY_PLAN_FILENAME = re.compile(r"study_plan_[0-9A-Fa-fT+_-]+\.csv")
 MAX_STUDY_PLAN_CSV_FILES = 100
 METADATA_SUFFIX = ".meta.json"
+# A pending two-file publication; neither name ever matches STUDY_PLAN_FILENAME.
+INTENT_SUFFIX = ".commit.json"
+STAGE_SUFFIX = ".stage"
+_INTENT_KEYS = {"version", "plan", "csv", "metadata"}
 EXAM_DATE_FORMAT = "%Y/%m/%d/%H/%M"
 CONTEXT_METADATA_VERSION = 2
 _CONTEXT_METADATA_KEYS = {"version", "exam_date", "preparation_start", "availability_snapshot"}
@@ -32,6 +36,30 @@ _CERTIFIED_CONTEXT_METADATA_KEYS = _CONTEXT_METADATA_KEYS | {"certification_id"}
 STUDY_PLAN_OUTPUT_LOCK = Lock()
 DEVICE_TOKEN = re.compile(r"[0-9a-f]{64}")
 MISSING_PLAN_MESSAGE = "The selected study plan was not found."
+CONFLICT_MESSAGE = "The selected plan has changed. Reload it before adjusting."
+UNRECOVERABLE_UPDATE_MESSAGE = "Stored study plan has an unfinished update that cannot be recovered"
+
+
+def plan_revision(content: bytes, metadata: bytes | None) -> str:
+    """Opaque content revision over the CSV bytes and the sidecar bytes or their absence."""
+    digest = hashlib.sha256(content)
+    digest.update(b"\x00sidecar\x00")
+    digest.update(b"\x00" if metadata is None else b"\x01" + metadata)
+    return digest.hexdigest()
+
+
+def metadata_record(exam_date: datetime, preparation_start: datetime | None = None,
+                    availability: AvailabilityContext | None = None,
+                    certification_id: str | None = None) -> str:
+    """Serialized sidecar: exam-only, or version 2 with the retained context."""
+    record: dict = {"exam_date": exam_date.strftime(EXAM_DATE_FORMAT)}
+    if availability is not None:
+        record = {"version": CONTEXT_METADATA_VERSION, **record,
+                  "preparation_start": preparation_start.strftime(EXAM_DATE_FORMAT),
+                  "availability_snapshot": context_payload(availability, include_end=False)}
+    if certification_id is not None:
+        record["certification_id"] = certification_id
+    return json.dumps(record, ensure_ascii=False, separators=(",", ":"))
 
 
 class PlanNotFoundError(Exception):
@@ -58,6 +86,7 @@ class PlanSnapshot:
     preparation_start: datetime | None = None
     availability: AvailabilityContext | None = None
     certification_id: str | None = None
+    revision: str | None = None
 
 
 @dataclass(frozen=True)
@@ -187,18 +216,105 @@ class StudyPlanStore:
         except (ValueError, UnicodeError) as error:
             raise PlanStorageError("Stored study plan metadata is invalid") from error
 
+    @staticmethod
+    def _fsync_directory(directory: Path) -> None:
+        # Windows cannot open a directory with os.open. Staged files are still
+        # synced and atomically replaced. Linux also syncs the directory entries.
+        if os.name == "nt":
+            return
+        descriptor = os.open(directory, os.O_RDONLY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+
+    def _intent_path(self, path: Path) -> Path:
+        return path.with_name(path.stem + INTENT_SUFFIX)
+
+    def _stage_name(self, path: Path, role: str) -> str:
+        return f"{path.stem}.{role}.{uuid4().hex}{STAGE_SUFFIX}"
+
+    def _plan_stage_paths(self, path: Path) -> list[Path]:
+        prefix = path.stem + "."
+        return [entry for entry in self.directory.iterdir()
+                if entry.name.startswith(prefix) and entry.name.endswith(STAGE_SUFFIX)]
+
+    def _stage_path(self, path: Path, name: object) -> Path:
+        if (not isinstance(name, str) or "/" in name or "\\" in name
+                or not name.startswith(path.stem + ".") or not name.endswith(STAGE_SUFFIX)):
+            raise PlanStorageError(UNRECOVERABLE_UPDATE_MESSAGE)
+        return self.directory / name
+
+    @staticmethod
+    def _matches(path: Path, digest: str) -> bool:
+        try:
+            if path.is_symlink():
+                return False
+            return hashlib.sha256(path.read_bytes()).hexdigest() == digest
+        except FileNotFoundError:
+            return False
+        except OSError as error:
+            raise PlanStorageError("Could not read study plan") from error
+
+    def _resolve_intent(self, path: Path) -> None:
+        """Finish a durable two-file publication for ``path``, or fail closed.
+
+        A target already holding its intended bytes is complete; otherwise its
+        stage must hold them.  Both targets are checked before any rename.
+        """
+        intent = self._intent_path(path)
+        try:
+            if not os.path.lexists(intent):
+                return  # The common case: no unfinished publication.
+            if intent.is_symlink():
+                raise PlanStorageError(UNRECOVERABLE_UPDATE_MESSAGE)
+            raw = intent.read_bytes()
+        except FileNotFoundError:
+            return
+        except OSError as error:
+            raise PlanStorageError("Could not read study plan") from error
+        try:
+            data = json.loads(raw.decode("utf-8"))
+            valid = (isinstance(data, dict) and data.keys() == _INTENT_KEYS and data["version"] == 1
+                     and data["plan"] == path.name
+                     and all(isinstance(data[key], dict) and data[key].keys() == {"stage", "sha256"}
+                             and isinstance(data[key]["sha256"], str) for key in ("csv", "metadata")))
+        except (ValueError, UnicodeError):
+            valid = False
+        if not valid:
+            raise PlanStorageError(UNRECOVERABLE_UPDATE_MESSAGE)
+        pending = []
+        for target, record in ((self._metadata_path(path), data["metadata"]), (path, data["csv"])):
+            stage = self._stage_path(path, record["stage"])
+            if self._matches(target, record["sha256"]):
+                continue
+            if not self._matches(stage, record["sha256"]):
+                raise PlanStorageError(UNRECOVERABLE_UPDATE_MESSAGE)
+            pending.append((stage, target))
+        try:
+            for stage, target in pending:
+                os.replace(stage, target)
+            self._fsync_directory(self.directory)
+            intent.unlink()
+            self._fsync_directory(self.directory)
+        except OSError as error:
+            raise PlanStorageError("Could not finish saving study plan") from error
+
     def snapshot(self, identifier: str) -> PlanSnapshot:
         with STUDY_PLAN_OUTPUT_LOCK:
             path = self._resolve(identifier)
+            self._resolve_intent(path)
             content = self._read(path)
             entries = self._parse(content)
             metadata = self._read_metadata(path)
+            revision = plan_revision(content, metadata)
             if metadata is None:
-                return PlanSnapshot(identifier, hashlib.sha256(content).digest(), entries)
+                return PlanSnapshot(identifier, hashlib.sha256(content).digest(), entries, revision=revision)
             parsed = self._parse_metadata(metadata)
             return PlanSnapshot(identifier, hashlib.sha256(content).digest(), entries,
                                 parsed.exam_date, hashlib.sha256(metadata).digest(),
-                                parsed.preparation_start, parsed.availability, parsed.certification_id)
+                                parsed.preparation_start, parsed.availability, parsed.certification_id,
+                                revision)
 
     def download(self, filename: str) -> tuple[str, str]:
         with STUDY_PLAN_OUTPUT_LOCK:
@@ -206,6 +322,7 @@ class StudyPlanStore:
                 path = self._resolve(PLAN_PREFIX + filename)
             except ValueError as error:
                 raise FileNotFoundError("Study plan CSV not found") from error
+            self._resolve_intent(path)
             try:
                 return self._read(path).decode("utf-8"), filename
             except UnicodeError as error:
@@ -219,6 +336,7 @@ class StudyPlanStore:
             except ValueError as error:
                 raise FileNotFoundError("Study plan CSV not found") from error
             metadata = self._metadata_path(path)
+            self._resolve_intent(path)
             try:
                 found = True
                 try:
@@ -227,32 +345,35 @@ class StudyPlanStore:
                     found = False
                 # A retry can finish cleaning up metadata left by a failed unlink.
                 metadata.unlink(missing_ok=True)
+                if self.directory.exists():
+                    for stage in self._plan_stage_paths(path):
+                        stage.unlink(missing_ok=True)
             except OSError as error:
                 raise PlanStorageError("Could not delete study plan") from error
             if not found:
                 raise PlanNotFoundError(MISSING_PLAN_MESSAGE)
 
-    def _retained_availability(self, path: Path) -> dict | None:
-        """Response form of a plan's retained context; None when absent or unreadable.
+    def _plan_item(self, identifier: str, path: Path, content: bytes) -> dict:
+        """One listed plan; CSV-only, exam-only and damaged sidecars stay listable.
 
-        Listing stays usable for CSV-only, exam-only and damaged sidecars.
+        A damaged sidecar omits the revision, dates and context rather than
+        fabricating them.
         """
+        self._parse(content)
+        item = {**plan_fields(identifier),
+                "schedules": list(csv.DictReader(io.StringIO(content.decode("utf-8"))))}
         try:
             metadata = self._read_metadata(path)
             parsed = None if metadata is None else self._parse_metadata(metadata)
         except PlanStorageError:
-            return None
-        if parsed is None or parsed.availability is None:
-            return None
-        return context_payload(parsed.availability, include_end=True)
-
-    def _plan_item(self, identifier: str, path: Path, content: bytes) -> dict:
-        self._parse(content)
-        item = {**plan_fields(identifier),
-                "schedules": list(csv.DictReader(io.StringIO(content.decode("utf-8"))))}
-        availability = self._retained_availability(path)
-        if availability is not None:
-            item["availability_snapshot"] = availability
+            return item
+        item["revision"] = plan_revision(content, metadata)
+        if parsed is not None:
+            item["exam_date"] = parsed.exam_date.strftime(EXAM_DATE_FORMAT)
+            if parsed.preparation_start is not None:
+                item["preparation_start"] = parsed.preparation_start.strftime(EXAM_DATE_FORMAT)
+            if parsed.availability is not None:
+                item["availability_snapshot"] = context_payload(parsed.availability, include_end=True)
         return item
 
     def list_plans(self, identifier: str | None = None) -> list[dict]:
@@ -261,6 +382,7 @@ class StudyPlanStore:
                 if identifier is not None:
                     # Read only the selected file so damage elsewhere cannot block it.
                     path = self._resolve(identifier)
+                    self._resolve_intent(path)
                     try:
                         content = self._read(path)
                     except PlanNotFoundError:
@@ -276,6 +398,7 @@ class StudyPlanStore:
                 plans = []
                 for path in paths:
                     resolved = self._resolve(PLAN_PREFIX + path.name)
+                    self._resolve_intent(resolved)
                     content = self._read(resolved)
                     plans.append(self._plan_item(PLAN_PREFIX + path.name, resolved, content))
                 return plans
@@ -328,14 +451,8 @@ class StudyPlanStore:
                 path = self.directory / filename
                 if exam_date is not None:
                     metadata = self._metadata_path(path)
-                    record: dict = {"exam_date": exam_date.strftime(EXAM_DATE_FORMAT)}
-                    if availability is not None:
-                        record = {"version": CONTEXT_METADATA_VERSION, **record,
-                                  "preparation_start": preparation_start.strftime(EXAM_DATE_FORMAT),
-                                  "availability_snapshot": context_payload(availability, include_end=False)}
-                    if certification_id is not None:
-                        record["certification_id"] = certification_id
-                    self._atomic_write(metadata, json.dumps(record, ensure_ascii=False, separators=(",", ":")))
+                    self._atomic_write(metadata, metadata_record(exam_date, preparation_start, availability,
+                                                                 certification_id))
                     try:
                         self._atomic_write(path, content)
                     except PlanStorageError:
@@ -359,24 +476,85 @@ class StudyPlanStore:
             paths.sort(key=lambda p: (p.stat().st_mtime_ns, p.name))
             for path in paths[:-MAX_STUDY_PLAN_CSV_FILES]:
                 try:
+                    self._resolve_intent(path)
+                except (PlanStorageError, OSError):
+                    continue  # An unfinished update that cannot be recovered keeps its plan.
+                try:
                     path.unlink()
                 except OSError:
                     continue  # A surviving plan keeps its metadata.
                 try:
                     path.with_name(path.stem + METADATA_SUFFIX).unlink(missing_ok=True)
+                    for stage in self._plan_stage_paths(path):
+                        stage.unlink(missing_ok=True)
                 except OSError:
                     pass
         except OSError:
             pass
 
-    def update(self, snapshot: PlanSnapshot, content: str) -> None:
-        """Replace the CSV only if its bytes and metadata match the snapshot."""
+    def update(self, snapshot: PlanSnapshot, content: str) -> str:
+        """Replace the CSV only if its bytes and metadata match the snapshot; return the new revision."""
         with STUDY_PLAN_OUTPUT_LOCK:
             path = self._resolve(snapshot.identifier)
+            self._resolve_intent(path)
             if hashlib.sha256(self._read(path)).digest() != snapshot.digest:
-                raise PlanConflictError("The selected plan has changed. Reload it before adjusting.")
+                raise PlanConflictError(CONFLICT_MESSAGE)
             metadata = self._read_metadata(path)
             metadata_digest = None if metadata is None else hashlib.sha256(metadata).digest()
             if metadata_digest != snapshot.metadata_digest:
-                raise PlanConflictError("The selected plan has changed. Reload it before adjusting.")
+                raise PlanConflictError(CONFLICT_MESSAGE)
             self._atomic_write(path, content)
+            return plan_revision(content.encode("utf-8"), metadata)
+
+    def _write_stage(self, stage: Path, content: bytes) -> None:
+        with open(stage, "xb") as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+
+    def update_with_context(self, snapshot: PlanSnapshot, content: str, metadata: str) -> str:
+        """Publish new rows and a new sidecar together if the plan is still at the snapshot's revision.
+
+        Both files are staged and synced, then a durable intent names them
+        before either target is replaced.  Every later access under the store
+        lock finishes or refuses an interrupted publication, so readers never
+        see new rows with old metadata or the reverse.
+        """
+        csv_bytes, metadata_bytes = content.encode("utf-8"), metadata.encode("utf-8")
+        with STUDY_PLAN_OUTPUT_LOCK:
+            path = self._resolve(snapshot.identifier)
+            self._resolve_intent(path)
+            current = self._read(path)
+            if plan_revision(current, self._read_metadata(path)) != snapshot.revision:
+                raise PlanConflictError(CONFLICT_MESSAGE)
+            sidecar, intent = self._metadata_path(path), self._intent_path(path)
+            csv_stage = self.directory / self._stage_name(path, "csv")
+            metadata_stage = self.directory / self._stage_name(path, "meta")
+            intent_stage = self.directory / self._stage_name(path, "intent")
+            record = {"version": 1, "plan": path.name,
+                      "csv": {"stage": csv_stage.name, "sha256": hashlib.sha256(csv_bytes).hexdigest()},
+                      "metadata": {"stage": metadata_stage.name,
+                                   "sha256": hashlib.sha256(metadata_bytes).hexdigest()}}
+            published = False
+            try:
+                self._write_stage(csv_stage, csv_bytes)
+                self._write_stage(metadata_stage, metadata_bytes)
+                self._write_stage(intent_stage, json.dumps(record, separators=(",", ":")).encode("utf-8"))
+                os.replace(intent_stage, intent)
+                published = True
+                self._fsync_directory(self.directory)
+                os.replace(metadata_stage, sidecar)
+                os.replace(csv_stage, path)
+                self._fsync_directory(self.directory)
+                intent.unlink()
+                self._fsync_directory(self.directory)
+            except OSError as error:
+                if not published:
+                    for stage in (csv_stage, metadata_stage, intent_stage):
+                        try:
+                            stage.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                # After publication the next access under the lock completes the update.
+                raise PlanStorageError("Could not save study plan") from error
+            return plan_revision(csv_bytes, metadata_bytes)
