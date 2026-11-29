@@ -3,6 +3,8 @@ package com.swpp.licenseplanner.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -253,8 +255,16 @@ private fun MoveStatus(draft: CalendarMoveDraft, problem: CalendarMoveProblem?, 
         CalendarMoveProgress.OutsideWindows -> Text(CalendarMoveText.OUTSIDE, modifier, fontSize = size, lineHeight = lineHeight, color = SheetInk)
         is CalendarMoveProgress.ExternalOverlap -> Text(progress.message, modifier, fontSize = size, lineHeight = lineHeight, color = SheetWarning)
         is CalendarMoveProgress.Rejected -> Text(progress.message, modifier, fontSize = size, lineHeight = lineHeight, color = SheetWarning)
-        is CalendarMoveProgress.Failed -> Text("일정을 옮기지 못했어요. ${progress.message}", modifier, fontSize = size,
-            lineHeight = lineHeight, color = SheetWarning)
+        is CalendarMoveProgress.Failed -> Column(modifier) {
+            var details by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+            Text("일정을 옮기지 못했어요. " + progress.message.replace(" 세부 메시지를 확인해 주세요.", ""), fontSize = size,
+                lineHeight = lineHeight, color = SheetWarning, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (progress.error != null) {
+                Text("세부 메시지 보기", Modifier.clip(RoundedCornerShape(6.dp)).clickable(role = Role.Button) { details = true }
+                    .padding(vertical = 3.dp), fontSize = size, fontWeight = FontWeight.SemiBold, color = SheetGreen)
+                if (details) ErrorDetailsDialog(progress.error) { details = false }
+            }
+        }
         else -> {
             val guidance = calendarMoveGuidance(draft, problem, overlap, dragging)
             // The prototype colors only the leading warning sentence red.

@@ -181,7 +181,8 @@ internal sealed interface CalendarMoveProgress {
     /** The destination was refused; another time must be chosen. */
     data class Rejected(val message: String) : CalendarMoveProgress
     /** The request failed; the same request may be retried. */
-    data class Failed(val message: String) : CalendarMoveProgress
+    /** [error] is kept for the opt-in 세부 메시지. */
+    data class Failed(val message: String, val error: ApiError? = null) : CalendarMoveProgress
     /** The review was cancelled before sending; the draft can be confirmed again. */
     data object Ready : CalendarMoveProgress
     /** The move is no longer open, so the preview closes. */
@@ -212,7 +213,7 @@ internal fun calendarMoveProgress(
             ApiError.ManualMoveRejected(ManualMoveRejection.ExternalEventOverlap) ->
                 CalendarMoveProgress.ExternalOverlap(ManualMoveRejection.ExternalEventOverlap.message())
             is ApiError.ManualMoveRejected -> CalendarMoveProgress.Rejected(error.reason.message())
-            else -> CalendarMoveProgress.Failed(error.adjustmentMessage())
+            else -> CalendarMoveProgress.Failed(error.adjustmentMessage(), error)
         }
         selection.manual?.newStart == submission.start -> CalendarMoveProgress.Ready
         else -> CalendarMoveProgress.Closed

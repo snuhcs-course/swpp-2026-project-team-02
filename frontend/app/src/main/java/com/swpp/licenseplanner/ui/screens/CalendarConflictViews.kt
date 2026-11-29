@@ -20,6 +20,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -101,5 +103,32 @@ internal fun ConflictReturnNotice(
         }
         Box(Modifier.size(44.dp).clickable(onClick = onDismiss).semantics { contentDescription = "돌아가기 안내 닫기" },
             contentAlignment = Alignment.Center) { Text("×", fontSize = 20.sp, color = Color(0xFF357548)) }
+    }
+}
+
+/**
+ * The calendar home's one-line phone-calendar notice: why conflicts could not be checked and the
+ * one action that fixes it, in the prototype's soft banner style. × hides it until the app restarts.
+ */
+@Composable
+internal fun HomeCalendarNotice(failure: com.swpp.licenseplanner.data.CalendarReadOutcome?, enabled: Boolean, onCheck: () -> Unit) {
+    var dismissed by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    val (text, action) = when (failure) {
+        com.swpp.licenseplanner.data.CalendarReadOutcome.PermissionMissing -> "휴대폰 일정과 겹치는지 확인하려면 캘린더 권한이 필요해요." to "허용"
+        com.swpp.licenseplanner.data.CalendarReadOutcome.Unavailable -> "휴대폰 캘린더를 불러오지 못했어요." to "다시 확인"
+        else -> return
+    }
+    if (dismissed) return
+    Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp))
+        .background(Color(0xFFF0F6F2)).border(1.dp, Color(0xFFDDE8E0), RoundedCornerShape(12.dp))
+        .padding(start = 12.dp).testTag("calendar-permission-notice"), verticalAlignment = Alignment.CenterVertically) {
+        CalendarIconGlyph(CalendarIcon.Calendar, Color(0xFF52685A), 17.dp)
+        Text(text, Modifier.weight(1f).padding(horizontal = 9.dp, vertical = 10.dp), fontSize = 12.sp, lineHeight = 17.sp,
+            color = Color(0xFF3F5546))
+        Text(action, Modifier.clip(RoundedCornerShape(8.dp)).background(if (enabled) Color(0xFF2B8A57) else Color(0xFFE5E5E8))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onCheck).padding(horizontal = 11.dp, vertical = 6.dp),
+            fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (enabled) Color.White else Color(0xFFA0A0A6))
+        Box(Modifier.size(40.dp).clickable { dismissed = true }.semantics { contentDescription = "안내 닫기" },
+            contentAlignment = Alignment.Center) { Text("×", fontSize = 18.sp, color = Color(0xFF52685A)) }
     }
 }

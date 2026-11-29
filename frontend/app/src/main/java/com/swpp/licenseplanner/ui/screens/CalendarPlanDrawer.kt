@@ -81,14 +81,18 @@ internal fun CalendarPlanDrawer(
             }
             LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 30.dp)) {
                 item {
-                    Column(Modifier.padding(bottom = 19.dp)) {
+                    Column(Modifier.padding(bottom = 16.dp)) {
                         DrawerSectionLabel("달력 보기")
-                        CalendarView.entries.forEach { option ->
-                            ViewChoice(option, selected = view == option) { close { onView(option) } }
+                        // One segmented row, so the view choice takes a single line.
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFFEFF1F0)).padding(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                            CalendarView.entries.forEach { option ->
+                                ViewChoice(option, selected = view == option) { close { onView(option) } }
+                            }
                         }
                     }
                     HorizontalDivider(color = Color(0xFFE6E7E9))
-                    Spacer(Modifier.height(22.dp))
+                    Spacer(Modifier.height(16.dp))
                 }
                 item { DrawerConflictButton(conflictCount) { close(onConflicts) }; Spacer(Modifier.height(24.dp)) }
                 item {
@@ -186,43 +190,41 @@ private fun DrawerSectionLabel(text: String) {
     Text(text, Modifier.padding(bottom = 10.dp), fontSize = 12.sp, color = Color(0xFF888888), fontWeight = FontWeight.Medium)
 }
 
-/** The prototype's view choice: a small grid glyph, the label and a check when selected. */
+/** One segment of the view choice: a small grid glyph above its label, green when selected. */
 @Composable
-private fun ViewChoice(view: CalendarView, selected: Boolean, onClick: () -> Unit) {
-    val tint = if (selected) Color(0xFF267348) else Color(0xFF202124)
-    Row(Modifier.padding(vertical = 3.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp))
-        .background(if (selected) Color(0xFFE8F1EB) else Color.Transparent).clickable(onClick = onClick)
-        .padding(horizontal = 14.dp, vertical = 12.dp).semantics { contentDescription = "${view.label} 보기" + if (selected) ", 선택됨" else "" },
-        verticalAlignment = Alignment.CenterVertically) {
-        Canvas(Modifier.size(20.dp, 19.dp)) {
-            val line = tint.copy(alpha = 0.7f)
-            val stroke = 1.5.dp.toPx()
-            drawRoundRect(line, cornerRadius = CornerRadius(3.dp.toPx()), style = Stroke(stroke))
-            val step = 5.dp.toPx()
+private fun RowScope.ViewChoice(view: CalendarView, selected: Boolean, onClick: () -> Unit) {
+    val tint = if (selected) Color(0xFF267348) else Color(0xFF5F6368)
+    Column(Modifier.weight(1f).clip(RoundedCornerShape(9.dp)).background(if (selected) Color.White else Color.Transparent)
+        .clickable(onClick = onClick).padding(vertical = 7.dp)
+        .semantics { contentDescription = "${view.label} 보기" + if (selected) ", 선택됨" else "" },
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Canvas(Modifier.size(16.dp, 15.dp)) {
+            val line = tint.copy(alpha = 0.75f)
+            drawRoundRect(line, cornerRadius = CornerRadius(2.5.dp.toPx()), style = Stroke(1.3.dp.toPx()))
+            val step = 4.dp.toPx()
             when (view) {
                 CalendarView.Year -> {
-                    var y = step / 1.5f
-                    while (y < size.height) {
-                        var x = step / 1.5f
-                        while (x < size.width) { drawCircle(line, 1.2.dp.toPx(), Offset(x, y)); x += step * 1.2f }
-                        y += step * 1.2f
+                    var y = step * 0.9f
+                    while (y < size.height - 1f) {
+                        var x = step * 0.9f
+                        while (x < size.width - 1f) { drawCircle(line, 1.dp.toPx(), Offset(x, y)); x += step }
+                        y += step
                     }
                 }
                 CalendarView.Month -> {
-                    var x = step; while (x < size.width) { drawLine(line, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx()); x += step + 1.dp.toPx() }
-                    var y = step; while (y < size.height) { drawLine(line, Offset(0f, y), Offset(size.width, y), 1.dp.toPx()); y += step }
+                    var x = step; while (x < size.width) { drawLine(line, Offset(x, 0f), Offset(x, size.height), 0.9.dp.toPx()); x += step }
+                    var y = step; while (y < size.height) { drawLine(line, Offset(0f, y), Offset(size.width, y), 0.9.dp.toPx()); y += step }
                 }
                 CalendarView.Week -> {
-                    var x = step; while (x < size.width) { drawLine(line, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx()); x += step }
+                    var x = step; while (x < size.width) { drawLine(line, Offset(x, 0f), Offset(x, size.height), 0.9.dp.toPx()); x += step }
                 }
                 CalendarView.Day -> {
-                    var y = step; while (y < size.height) { drawLine(line, Offset(0f, y), Offset(size.width, y), 1.dp.toPx()); y += step }
+                    var y = step; while (y < size.height) { drawLine(line, Offset(0f, y), Offset(size.width, y), 0.9.dp.toPx()); y += step }
                 }
             }
         }
-        Text(view.label, Modifier.padding(start = 17.dp).weight(1f), fontSize = 16.sp,
+        Text(view.label, Modifier.padding(top = 4.dp), fontSize = 12.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, color = tint)
-        if (selected) Text("✓", fontSize = 16.sp, color = tint)
     }
 }
 

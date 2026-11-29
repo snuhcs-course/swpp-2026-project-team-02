@@ -69,6 +69,7 @@ import com.swpp.licenseplanner.domain.PlanStats
 import com.swpp.licenseplanner.domain.PlanStudy
 import com.swpp.licenseplanner.ui.screens.PlanDetailActions
 import com.swpp.licenseplanner.ui.screens.CalendarExamPreview
+import com.swpp.licenseplanner.ui.screens.HomeCalendarNotice
 import com.swpp.licenseplanner.ui.screens.AddSessionDialog
 import com.swpp.licenseplanner.ui.screens.CalendarNewPlanPreview
 import com.swpp.licenseplanner.ui.screens.ExamDateDialog
@@ -640,7 +641,11 @@ fun AppNavigation(
                 },
                 onRetryLoad = viewModel::retryLoad,
                 onRetrySave = viewModel::retrySave,
-                conflictNotices = noticeCounts,
+                conflictNotices = {
+                    val failures = notices.values.mapNotNull { it.recovery }
+                    HomeCalendarNotice(failures.firstOrNull { it == CalendarReadOutcome.PermissionMissing } ?: failures.firstOrNull(),
+                        storage == PlanStorage.Ready) { viewModel.requestNoticeCheck() }
+                },
                 phoneDisplay = phoneDisplay,
                 notices = notices,
                 onEvaluator = evaluatorPanel?.let { { evaluatorOpen = true } },

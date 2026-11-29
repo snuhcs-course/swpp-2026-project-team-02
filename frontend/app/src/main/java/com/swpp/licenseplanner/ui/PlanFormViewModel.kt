@@ -2096,7 +2096,11 @@ class PlanFormViewModel(
             error.message?.startsWith("NOT_ENOUGH_TIME") == true -> "시험일 전까지 남은 공부를 배치할 시간이 부족해요."
             else -> error.message ?: error.userMessage()
         }
-        else -> error.adjustmentMessage()
+        else -> error.adjustmentMessage().let { message ->
+            // These dialogs have no details control, so the original diagnostic goes inline.
+            if ("세부 메시지" in message) message.replace(" 세부 메시지를 확인해 주세요.", "") + "\n세부 메시지: " + error.developerMessage()
+            else message
+        }
     }
 
     private val _sessionDeletion = MutableStateFlow<PendingSessionDeletion?>(null)
