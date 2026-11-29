@@ -36,9 +36,18 @@ class AgentReassessmentTests(unittest.TestCase):
             return result, transport
 
     def test_actual_progress_and_unmet_work_are_sent_to_the_model(self):
+        self.context.update(plan_identifier="private-plan", plan_metadata_digest="private-digest",
+                            preparation_start="private-start", exam_date="private-exam",
+                            availability={"private": "weekly-availability"})
         (rows, rationale, trace), transport = self.run_agent([self.reply(self.proposal)])
         sent = json.loads(transport.call_args.kwargs["input_items"][0]["content"])
+        self.assertTrue({"plan_identifier", "plan_metadata_digest", "study_reports", "schedules",
+                         "availability", "preparation_start", "exam_date", "replan_from",
+                         "protected_schedule_ids", "first_new_study_id"}.isdisjoint(sent))
+        self.assertEqual(sent["revisable_intervals"],
+                         [{"schedule_id": "study-2", "topic": "B", "minutes": 60}])
         by_topic = {t["topic"]: t for t in sent["topics"]}
+        self.assertEqual([by_topic[name]["topic_id"] for name in ("A", "B")], ["t1", "t2"])
         self.assertEqual((by_topic["A"]["planned_minutes"], by_topic["A"]["actual_study_minutes"],
                           by_topic["A"]["completed_planned_minutes"], by_topic["A"]["unmet_planned_minutes"]), (60, 45, 60, 0))
         self.assertEqual(by_topic["B"]["unmet_planned_minutes"], 60)

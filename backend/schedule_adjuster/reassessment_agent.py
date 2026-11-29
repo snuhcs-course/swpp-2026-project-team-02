@@ -484,8 +484,18 @@ class ReassessmentAgent:
         active = reduction_context(context) if context.get("time_exception_required") else context
         names = [t["topic"] for t in context["topics"]]
         topic_ids = {name: f"t{i+1}" for i, name in enumerate(names)}
-        wire_context = active | {"topics": [t | {"topic_id": topic_ids[t["topic"]]} for t in active["topics"]]}
-        history = [{"role": "user", "content": json.dumps(wire_context, ensure_ascii=False)}]
+        # Keep the full context for placement, validation and preview signatures only.
+        model_context = {key: active[key] for key in (
+            "total_remaining_minutes", "revisable_schedule_ids", "required_topic_names",
+            "weak_addition_policy", "certification_passing_score", "high_score_threshold_percent",
+            "score_group", "time_preservation_mode",
+        )}
+        model_context["topics"] = [topic | {"topic_id": topic_ids[topic["topic"]]} for topic in active["topics"]]
+        model_context["revisable_intervals"] = [
+            {key: interval[key] for key in ("schedule_id", "topic", "minutes")}
+            for interval in active["revisable_intervals"]
+        ]
+        history = [{"role": "user", "content": json.dumps(model_context, ensure_ascii=False)}]
         seen, trace = set(), []
         key = load_api_key()
         self.model = load_model()

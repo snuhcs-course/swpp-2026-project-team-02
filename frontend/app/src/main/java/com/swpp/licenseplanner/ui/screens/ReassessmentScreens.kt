@@ -7,10 +7,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.swpp.licenseplanner.data.ApiError
@@ -131,11 +137,15 @@ fun ReassessmentScreen(
     onShowPlan: () -> Unit = onClose,
 ) {
     val locked = state.holdsCommit
+    var showDataNotice by rememberSaveable { mutableStateOf(false) }
+    val requestPreview: () -> Unit = {
+        if (state.source.isDemo) onApply() else showDataNotice = true
+    }
     BackHandler(enabled = locked) {}
     BackHandler(enabled = !locked, onBack = onClose)
     when (state) {
         is ReassessmentState.Quiz -> ReassessmentQuiz(state, onAnswer, onShowQuestion, onFinishQuiz, onClose)
-        is ReassessmentState.Results -> ReassessmentResults(state, onApply, onClose)
+        is ReassessmentState.Results -> ReassessmentResults(state, requestPreview, onClose)
         is ReassessmentState.Preview -> if (state.preview.hasChanges) {
             ReassessmentPreviewScreen(state, storage, onConfirm, onClose)
         } else ReassessmentShell(state, "남은 공부에 반영해 보기", onClose) {
@@ -157,7 +167,7 @@ fun ReassessmentScreen(
             AlertCard(title, body)
             state.error?.let { ErrorDetails(it) }
             if (state.canPreviewAgain) {
-                PrimaryButton("다시 미리 보기", onApply, enabled = storage == PlanStorage.Ready)
+                PrimaryButton("다시 미리 보기", requestPreview, enabled = storage == PlanStorage.Ready)
                 SecondaryButton("계획으로 돌아가기", onClose)
             } else PrimaryButton("계획으로 돌아가기", onClose)
         }
@@ -185,6 +195,26 @@ fun ReassessmentScreen(
                 else -> Unit
             }
         }
+    }
+    if (showDataNotice) {
+        AlertDialog(
+            onDismissRequest = { showDataNotice = false },
+            title = { Text("AI로 변경 내용을 미리 볼까요?") },
+            text = {
+                Text("남은 공부를 다시 나누기 위해 진단 응답과 학습 기록을 서버에 보내요. " +
+                    "서버는 주제별 점수와 학습량, 변경할 공부 구간의 길이와 주제를 OpenRouter 모델에 보내요. " +
+                    "미리 보기만으로는 계획이 저장되거나 바뀌지 않아요.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDataNotice = false
+                    onApply()
+                }) { Text("동의하고 미리 보기") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDataNotice = false }) { Text("취소") }
+            },
+        )
     }
 }
 

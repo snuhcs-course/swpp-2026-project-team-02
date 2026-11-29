@@ -901,8 +901,12 @@ to avoid provider-dependent rewriting of topic names used as JSON property keys.
 The server maps only exact IDs (or legacy exact names), rejects duplicates and
 unknown IDs, and never repairs the model's arithmetic or changes its chosen budgets.
 
+Before requesting a live preview, the app explains what will be sent and lets the learner cancel.
 The model receives each topic's current planned minutes, reported actual study minutes,
-completed planned work, unmet planned work, revisable minutes and new score.
+completed planned work, unmet planned work, revisable minutes and new score. It sees
+the study row IDs, topics and durations for revisable intervals. Exact dates and times,
+availability, external events, raw study reports and preview-signature metadata stay
+in the backend's validation context.
 Done credits the row's planned work, partly credits up to its scheduled minutes;
 unreported past rows are not inferred to be completed. The model chooses pieces
 inside each revisable interval and records its explanation in the proposal trace.
