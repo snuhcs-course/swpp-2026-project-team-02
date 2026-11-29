@@ -69,6 +69,7 @@ import com.swpp.licenseplanner.domain.PlanStats
 import com.swpp.licenseplanner.domain.PlanStudy
 import com.swpp.licenseplanner.ui.screens.PlanDetailActions
 import com.swpp.licenseplanner.ui.screens.CalendarExamPreview
+import com.swpp.licenseplanner.ui.screens.AddSessionDialog
 import com.swpp.licenseplanner.ui.screens.CalendarNewPlanPreview
 import com.swpp.licenseplanner.ui.screens.ExamDateDialog
 import com.swpp.licenseplanner.ui.screens.RemainingReplanDialog
@@ -522,6 +523,24 @@ fun AppNavigation(
         )
     }
     val examChange by viewModel.examChange.collectAsStateWithLifecycle()
+    val sessionDeletion by viewModel.sessionDeletion.collectAsStateWithLifecycle()
+    val sessionEditNotice by viewModel.sessionEditNotice.collectAsStateWithLifecycle()
+    val sessionAdd by viewModel.sessionAdd.collectAsStateWithLifecycle()
+    var addSessionDay by rememberSaveable { mutableStateOf<Long?>(null) }
+    LaunchedEffect(sessionAdd) {
+        val done = sessionAdd as? SessionAddState.Done ?: return@LaunchedEffect
+        addSessionDay = null
+        viewModel.closeSessionAdd()
+        viewModel.calendarHome.show(CalendarView.Week, done.start.toLocalDate())
+        viewModel.calendarHome.spotlight = done.ordinal to done.scheduleId
+    }
+    addSessionDay?.let { day ->
+        val editable = viewModel.sessionEditablePlans()
+        if (editable.isEmpty()) addSessionDay = null
+        else AddSessionDialog(editable, java.time.LocalDate.ofEpochDay(day), sessionAdd,
+            onSubmit = { draft, outside, overlap -> viewModel.addSession(draft, outside, overlap) },
+            onDismiss = { addSessionDay = null; viewModel.closeSessionAdd() })
+    }
     // A new plan deleted from its calendar preview leaves the preview and its deletion notice.
     LaunchedEffect(deletion) {
         val done = deletion?.takeIf { it.status == PlanDeletionStatus.Deleted } ?: return@LaunchedEffect
@@ -637,6 +656,11 @@ fun AppNavigation(
                 onMoveCancel = viewModel::cancelManualMove,
                 onReturnToSession = { ordinal, id -> nav.go("session/$ordinal/${Uri.encode(id)}") },
                 onReturnToPlan = { routes -> routes.forEach { nav.go(it) } },
+                deletedSession = sessionDeletion?.let { it.ordinal to it.scheduleId },
+                onUndoDelete = viewModel::undoSessionDeletion,
+                editNotice = sessionEditNotice,
+                onDismissEditNotice = viewModel::dismissSessionEditNotice,
+                onAddSession = if (viewModel.sessionEditablePlans().isNotEmpty()) ({ date -> addSessionDay = date.toEpochDay() }) else null,
                 newPlan = viewModel.calendarHome.newPlan?.let { ordinal ->
                     plans.firstOrNull { it.ordinal == ordinal }?.let { plan ->
                         val sessions = com.swpp.licenseplanner.domain.PlanGrouping.sessions(plan.current.schedules).filterNot { it.isExternal }
@@ -799,6 +823,10 @@ fun AppNavigation(
                     onRetryLoad = viewModel::retryLoad,
                     onRetrySave = viewModel::retrySave,
                     onBack = { nav.goBack(entry) },
+                    onDelete = if (viewModel.canDeleteSession(ordinal, scheduleId)) ({
+                        val title = sessions.firstOrNull { it.scheduleId == scheduleId }?.topic?.ifBlank { null } ?: "학습 일정"
+                        if (viewModel.deleteSession(ordinal, scheduleId, title)) nav.goBack(entry)
+                    }) else null,
                 )
             }
         }

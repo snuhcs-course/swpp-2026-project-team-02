@@ -2099,6 +2099,127 @@ class PlanFormViewModel(
         else -> error.adjustmentMessage()
     }
 
+    private val _sessionDeletion = MutableStateFlow<PendingSessionDeletion?>(null)
+    /** A study session hidden on the calendar whose deletion is sent once its undo time is over. */
+    val sessionDeletion: StateFlow<PendingSessionDeletion?> = _sessionDeletion.asStateFlow()
+    private var sessionDeletionJob: kotlinx.coroutines.Job? = null
+
+    private val _sessionEditNotice = MutableStateFlow<String?>(null)
+    /** Why the last session addition or deletion was not saved, until it is dismissed. */
+    val sessionEditNotice: StateFlow<String?> = _sessionEditNotice.asStateFlow()
+
+    private val _sessionAdd = MutableStateFlow<SessionAddState?>(null)
+    val sessionAdd: StateFlow<SessionAddState?> = _sessionAdd.asStateFlow()
+
+    /** Live plans that may get a new or deleted study session now. */
+    fun sessionEditablePlans(): List<SessionPlan> = _plans.value.filter { !it.isDemo && it.canAdjust }
+
+    fun canDeleteSession(ordinal: Int, scheduleId: String): Boolean =
+        plan(ordinal)?.let { !it.isDemo && it.canAdjust && it.isStudy(scheduleId) } == true && storageReady && !busy
+
+    /**
+     * Hides the session at once and offers undo for [SESSION_UNDO_MS]; only then is the deletion
+     * sent, so undo never needs the server. A second deletion sends the first one right away.
+     */
+    fun deleteSession(ordinal: Int, scheduleId: String, title: String): Boolean {
+        if (!canDeleteSession(ordinal, scheduleId)) return false
+        _sessionDeletion.value?.let { flushSessionDeletion(it) }
+        val pending = PendingSessionDeletion(ordinal, scheduleId, title)
+        _sessionDeletion.value = pending
+        _sessionEditNotice.value = null
+        sessionDeletionJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(SESSION_UNDO_MS)
+            flushSessionDeletion(pending)
+        }
+        return true
+    }
+
+    fun undoSessionDeletion() {
+        sessionDeletionJob?.cancel()
+        sessionDeletionJob = null
+        _sessionDeletion.value = null
+    }
+
+    private fun flushSessionDeletion(pending: PendingSessionDeletion) {
+        if (_sessionDeletion.value != pending) return
+        sessionDeletionJob?.cancel()
+        sessionDeletionJob = null
+        viewModelScope.launch {
+            val saved = sendSessionEdit(pending.ordinal, emptyList(), listOf(pending.scheduleId), false, false)
+            if (_sessionDeletion.value == pending) _sessionDeletion.value = null
+            if (saved is SessionEditResult.Failed) _sessionEditNotice.value = "‘${pending.title}’ 일정을 삭제하지 못했어요. ${saved.message}"
+        }
+    }
+
+    fun dismissSessionEditNotice() { _sessionEditNotice.value = null }
+
+    /** Adds one study session; a refused time asks for consent through [sessionAdd]. */
+    fun addSession(draft: SessionDraft, confirmOutside: Boolean = false, confirmOverlap: Boolean = false): Boolean {
+        val plan = plan(draft.ordinal)?.takeIf { !it.isDemo && it.canAdjust } ?: return false
+        if (!storageReady || busy || _sessionAdd.value is SessionAddState.Sending || !draft.end.isAfter(draft.start) ||
+            draft.topic.isBlank()) return false
+        _sessionAdd.value = SessionAddState.Sending(draft)
+        viewModelScope.launch {
+            val id = "study-${com.swpp.licenseplanner.data.highestReservedStudyId(plan) + 1}"
+            val addition = com.swpp.licenseplanner.data.PlanEditPlacement(id, id, draft.start, draft.end, draft.topic.trim())
+            _sessionAdd.value = when (val result = sendSessionEdit(draft.ordinal, listOf(addition), emptyList(), confirmOutside, confirmOverlap)) {
+                SessionEditResult.Saved -> SessionAddState.Done(draft.ordinal, id, draft.start)
+                is SessionEditResult.Consent -> SessionAddState.NeedsConsent(draft,
+                    outside = confirmOutside || result.outside, overlap = confirmOverlap || result.overlap, message = result.message)
+                is SessionEditResult.Failed -> SessionAddState.Failed(draft, result.message)
+            }
+        }
+        return true
+    }
+
+    fun closeSessionAdd() { if (_sessionAdd.value !is SessionAddState.Sending) _sessionAdd.value = null }
+
+    private suspend fun sendSessionEdit(
+        ordinal: Int, additions: List<com.swpp.licenseplanner.data.PlanEditPlacement>, deletions: List<String>,
+        confirmOutside: Boolean, confirmOverlap: Boolean,
+    ): SessionEditResult {
+        val plan = plan(ordinal) ?: return SessionEditResult.Failed("계획을 찾을 수 없어요.")
+        if (!commit(unresolved(ordinal, null), inFlightAdjustment = ordinal)) {
+            pendingWrite = PendingLocalWrite(committedSnapshot)
+            return SessionEditResult.Failed("이 기기에 저장하지 못해 요청을 보내지 않았어요.")
+        }
+        val now = currentMinute()
+        val until = WireDateTime.parseOrNull(plan.original.examDate) ?: now.plusDays(1)
+        val busyTimes = if (additions.isEmpty()) emptyList() else examChangeBusy(ordinal, now, until)
+        return when (val outcome = planEditRepository.editSessions(plan, additions, deletions, confirmOutside, confirmOverlap, busyTimes)) {
+            is PlanEditOutcome.Success -> {
+                updatePlan(ordinal) { it.copy(current = outcome.value, recovery = PlanRecovery.Ready, recoveryScheduleId = null) }
+                if (_adjustment.value.planOrdinal == ordinal) _adjustment.value = AdjustmentSelection(planOrdinal = ordinal)
+                pendingAdjustment = null
+                acceptedManualReview = null
+                write(PendingLocalWrite(PlanSnapshot(_plans.value, creationDraft = _committedDraft.value, nextOrdinal = nextOrdinal)))
+                SessionEditResult.Saved
+            }
+            is PlanEditOutcome.Failure -> {
+                val error = outcome.error
+                val reason = (error as? ApiError.ManualMoveRejected)?.reason
+                val recovery = when {
+                    error == ApiError.PlanNotFound -> PlanRecovery.Missing
+                    error.requiresReload() || error is ApiError.ServerFailure || error is ApiError.ServerUnavailable -> PlanRecovery.ReloadRequired
+                    else -> PlanRecovery.Ready
+                }
+                updatePlan(ordinal) { it.copy(recovery = recovery, recoveryScheduleId = null) }
+                commit(_plans.value)
+                when (reason) {
+                    ManualMoveRejection.OutsideStudyWindows -> SessionEditResult.Consent(outside = true, overlap = false,
+                        message = "설정한 공부 시간 밖이에요. 그래도 이 시간에 추가할까요?")
+                    ManualMoveRejection.ExternalEventOverlap -> SessionEditResult.Consent(outside = false, overlap = true,
+                        message = "휴대폰 캘린더나 다른 계획의 일정과 겹쳐요. 그래도 추가할까요?")
+                    ManualMoveRejection.StudySessionOverlap -> SessionEditResult.Failed("이 계획의 다른 학습 일정과 겹쳐요.")
+                    ManualMoveRejection.InPast -> SessionEditResult.Failed("이미 지난 시간에는 추가할 수 없어요.")
+                    ManualMoveRejection.BeforePreparationStart -> SessionEditResult.Failed("준비 시작일보다 이른 시간이에요.")
+                    ManualMoveRejection.ExamBoundExceeded -> SessionEditResult.Failed("시험일 뒤로 넘어가는 시간이에요.")
+                    null -> SessionEditResult.Failed(examChangeMessage(error))
+                }
+            }
+        }
+    }
+
     /** Opens a chosen-time move for the selected study row. Nothing is sent until [submitManualMove]. */
     fun startManualMove(): Boolean {
         if (generating || busy || !regenerationSaveReady()) return false
@@ -3192,3 +3313,24 @@ enum class PlanEditKind { ExamDate, Remaining }
 
 /** The remaining study a replan would place again, for the confirmation before its preview. */
 data class RemainingReplanSummary(val sources: Int, val minutes: Long, val unreportedPast: Int)
+
+private const val SESSION_UNDO_MS = 8_000L
+
+data class PendingSessionDeletion(val ordinal: Int, val scheduleId: String, val title: String)
+
+/** A study session to add to [ordinal]'s plan. */
+data class SessionDraft(val ordinal: Int, val topic: String, val start: LocalDateTime, val end: LocalDateTime)
+
+sealed interface SessionAddState {
+    data class Sending(val draft: SessionDraft) : SessionAddState
+    /** The server asked for consent; [outside] and [overlap] are the consents to send on retry. */
+    data class NeedsConsent(val draft: SessionDraft, val outside: Boolean, val overlap: Boolean, val message: String) : SessionAddState
+    data class Failed(val draft: SessionDraft, val message: String) : SessionAddState
+    data class Done(val ordinal: Int, val scheduleId: String, val start: LocalDateTime) : SessionAddState
+}
+
+private sealed interface SessionEditResult {
+    data object Saved : SessionEditResult
+    data class Consent(val outside: Boolean, val overlap: Boolean, val message: String) : SessionEditResult
+    data class Failed(val message: String) : SessionEditResult
+}

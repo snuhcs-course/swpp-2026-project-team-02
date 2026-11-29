@@ -69,6 +69,15 @@ interface PlanEditRepository {
         busy: List<BusyInterval>,
     ): PlanEditOutcome<PlanEditPreview>
 
+    /**
+     * Adds [additions] and deletes [deletions] (current study row IDs) in one revisioned batch.
+     * [confirmOutside] and [confirmOverlap] are the learner's consents for the additions.
+     */
+    suspend fun editSessions(
+        plan: SessionPlan, additions: List<PlanEditPlacement>, deletions: List<String>, confirmOutside: Boolean,
+        confirmOverlap: Boolean, busy: List<BusyInterval>,
+    ): PlanEditOutcome<StudyPlanResponse>
+
     /** Saves [preview]'s placements with the new [examDate] (null keeps it); a null preview changes only the date. */
     suspend fun applyExamChange(
         plan: SessionPlan, examDate: String?, preview: PlanEditPreview?, busy: List<BusyInterval>,
@@ -84,7 +93,22 @@ object UnavailablePlanEdit : PlanEditRepository {
 
     override suspend fun applyExamChange(plan: SessionPlan, examDate: String?, preview: PlanEditPreview?, busy: List<BusyInterval>) =
         unsupported
+
+    override suspend fun editSessions(
+        plan: SessionPlan, additions: List<PlanEditPlacement>, deletions: List<String>, confirmOutside: Boolean,
+        confirmOverlap: Boolean, busy: List<BusyInterval>,
+    ) = PlanEditOutcome.Failure(ApiError.InvalidInput("데모 계획에서는 일정을 추가하거나 삭제할 수 없어요."))
 }
+
+@Serializable
+private data class AdditionWire(
+    @SerialName("schedule_id") val scheduleId: String,
+    @SerialName("start_date") val startDate: String,
+    @SerialName("end_date") val endDate: String,
+    val topic: String,
+    @SerialName("confirm_outside_availability") val confirmOutsideAvailability: Boolean? = null,
+    @SerialName("confirm_external_overlap") val confirmExternalOverlap: Boolean? = null,
+)
 
 @Serializable
 private data class RevisionedPlanList(val plans: List<RevisionedPlan>)
@@ -161,6 +185,8 @@ private data class BatchRequest(
     @SerialName("base_revision") val baseRevision: String,
     @SerialName("exam_date") val examDate: String? = null,
     val remaining: RemainingWire? = null,
+    val additions: List<AdditionWire>? = null,
+    val deletions: List<String>? = null,
     @SerialName("busy_intervals") val busyIntervals: List<BusyWire>,
     @SerialName("confirm_shortened_sessions") val confirmShortenedSessions: List<ShortenedWire>? = null,
 )
@@ -181,10 +207,7 @@ class LivePlanEditRepository(
             is PlanEditOutcome.Failure -> return read
             is PlanEditOutcome.Success -> read.value
         }
-        // Reports and kept conflicts reserve the IDs of rows no longer shown, so new rows skip them too.
-        val ids = plan.current.schedules.map { it.scheduleId } + plan.checkIns.keys + plan.legacyReportMinutes.keys +
-            plan.keptConflicts.keys
-        val highest = ids.filter { it.startsWith("study-") }.mapNotNull { it.removePrefix("study-").toIntOrNull() }.maxOrNull() ?: 0
+        val highest = highestReservedStudyId(plan)
         val request = PreviewRequest(scheduleCsvFile = file, baseRevision = revision,
             sources = sources.map { SourceWire(it.scheduleId, it.minutes) }, replanFrom = WireDateTime.format(replanFrom),
             firstNewStudyId = "study-${highest + 1}", examDate = examDate, busyIntervals = busy.map(::wire))
@@ -235,6 +258,32 @@ class LivePlanEditRepository(
             response.scheduleCsvFile, response.availabilitySnapshot))
     }
 
+    override suspend fun editSessions(
+        plan: SessionPlan, additions: List<PlanEditPlacement>, deletions: List<String>, confirmOutside: Boolean,
+        confirmOverlap: Boolean, busy: List<BusyInterval>,
+    ): PlanEditOutcome<StudyPlanResponse> {
+        val file = plan.scheduleCsvFile ?: return missingIdentity
+        val revision = when (val read = revision(plan, file)) {
+            is PlanEditOutcome.Failure -> return read
+            is PlanEditOutcome.Success -> read.value
+        }
+        val request = BatchRequest(scheduleCsvFile = file, baseRevision = revision,
+            additions = additions.map {
+                AdditionWire(it.scheduleId, WireDateTime.format(it.start), WireDateTime.format(it.end), it.topic,
+                    confirmOutside.takeIf { c -> c }, confirmOverlap.takeIf { c -> c })
+            }.takeIf { it.isNotEmpty() },
+            deletions = deletions.takeIf { it.isNotEmpty() }, busyIntervals = busy.map(::wire))
+        val response = when (val sent = post(ApiJson.encodeToString(BatchRequest.serializer(), request), ApiOperation.PlanEditApply)) {
+            is PlanEditOutcome.Failure -> return sent
+            is PlanEditOutcome.Success -> sent.value
+        }
+        responseProblem(response, file, plan.original.examDate, "edited_schedule")?.let { return invalid(it) }
+        val expected = plan.current.schedules.map { it.scheduleId }.toSet() - deletions.toSet() + additions.map { it.scheduleId }
+        if (response.schedules.map { it.scheduleId }.toSet() != expected) return invalid("saved rows differ from the edit")
+        return PlanEditOutcome.Success(StudyPlanResponse(response.schedules, response.scheduleCsv, response.agentSummary,
+            response.scheduleCsvFile, response.availabilitySnapshot))
+    }
+
     /** The server's revision of [plan], refused when its stored rows are not the rows shown here. */
     private suspend fun revision(plan: SessionPlan, file: String): PlanEditOutcome<String> {
         val url = apiUrl(baseUrl, "/study-plans").toHttpUrl().newBuilder().addQueryParameter("schedule_csv_file", file).build()
@@ -281,4 +330,10 @@ class LivePlanEditRepository(
         override fun writeTo(sink: BufferedSink) = delegate.writeTo(sink)
         override fun isOneShot() = true
     }
+}
+
+/** The highest study number in use; reports and kept conflicts reserve the IDs of rows no longer shown. */
+fun highestReservedStudyId(plan: SessionPlan): Int {
+    val ids = plan.current.schedules.map { it.scheduleId } + plan.checkIns.keys + plan.legacyReportMinutes.keys + plan.keptConflicts.keys
+    return ids.filter { it.startsWith("study-") }.mapNotNull { it.removePrefix("study-").toIntOrNull() }.maxOrNull() ?: 0
 }

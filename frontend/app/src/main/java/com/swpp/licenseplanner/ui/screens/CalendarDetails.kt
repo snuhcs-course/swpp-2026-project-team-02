@@ -15,6 +15,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,7 +63,12 @@ internal fun SessionDetailScreen(
     onBack: () -> Unit,
     conflict: CalendarConflict? = null,
     conflictFix: ConflictFixUi = ConflictFixUi(),
+    /** Deletes the session with undo; null where it cannot be deleted. */
+    onDelete: (() -> Unit)? = null,
 ) {
+    var confirmDelete by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    if (confirmDelete && session != null && onDelete != null) DeleteSessionDialog(session.topic.ifBlank { "학습 일정" },
+        onCancel = { confirmDelete = false }, onDelete = { confirmDelete = false; onDelete() })
     AppScreen("학습 일정", onNav = onBack) {
         StorageAlert(storage, onRetryLoad, onRetrySave)
         when {
@@ -81,6 +88,9 @@ internal fun SessionDetailScreen(
                         enabled = storage == PlanStorage.Ready)
                 } else if (report == null) {
                     Note("${monthDay(session.start.toLocalDate())}부터 기록할 수 있어요.")
+                }
+                if (onDelete != null) androidx.compose.material3.TextButton(onClick = { confirmDelete = true }) {
+                    Text("이 학습 일정 삭제", color = androidx.compose.ui.graphics.Color(0xFFC23039))
                 }
             }
         }

@@ -130,6 +130,14 @@ internal fun HomeScreen(
     examPreview: CalendarExamPreview? = null,
     /** A plan just generated, shown blinking on the calendar until it is kept or deleted. */
     newPlan: CalendarNewPlanPreview? = null,
+    /** The session hidden until its deletion is sent, with undo meanwhile. */
+    deletedSession: Pair<Int, String>? = null,
+    onUndoDelete: () -> Unit = {},
+    /** Why the last session addition or deletion was not saved. */
+    editNotice: String? = null,
+    onDismissEditNotice: () -> Unit = {},
+    /** Opens the 학습 일정 추가 dialog for the shown date; null hides the menu item. */
+    onAddSession: ((LocalDate) -> Unit)? = null,
 ) {
     val today = currentDate()
     val selectedDate = calendar.selectedDate
@@ -137,7 +145,7 @@ internal fun HomeScreen(
     val activePlans = remember(plans, hidden) { plans.filter { it.ordinal !in hidden } }
     val phone = (phoneDisplay as? CalendarDisplay.Ready)?.events.orEmpty()
     val located = calendar.spotlight?.first?.takeIf { it in hidden }
-    val listed = remember(activePlans, notices, phone, located, calendar.spotlight, examPreview, newPlan?.ordinal) {
+    val listed = remember(activePlans, notices, phone, located, calendar.spotlight, examPreview, newPlan?.ordinal, deletedSession) {
         // An unsaved exam change shows its proposed rows; a new plan blinks whole until it is confirmed.
         val previewPlan = examPreview?.let { preview -> plans.firstOrNull { it.ordinal == preview.ordinal } }
             ?.let { it.copy(current = it.current.copy(schedules = examPreview.rows)) }
@@ -154,7 +162,8 @@ internal fun HomeScreen(
         val extra = plans.firstOrNull { it.ordinal == located }?.let { plan ->
             calendarEntries(listOf(plan), notices).filter { it.id == calendar.spotlight?.second }
         }.orEmpty()
-        (shown + extra).sortedWith(compareBy({ it.start }, { it.planOrdinal }, { it.id }))
+        (shown + extra).filterNot { it.planOrdinal != null && it.planOrdinal to it.id == deletedSession }
+            .sortedWith(compareBy({ it.start }, { it.planOrdinal }, { it.id }))
     }
     val conflicts = remember(listed) { calendarConflicts(listed, currentMinute()).sortedBy { it.entry.start } }
     val spotlight = calendar.spotlight
@@ -376,6 +385,11 @@ internal fun HomeScreen(
                             createMenuOpen = false
                             onResume()
                         })
+                        if (onAddSession != null) DropdownMenuItem(text = { Text("학습 일정 추가") }, enabled = storage == PlanStorage.Ready,
+                            onClick = {
+                                createMenuOpen = false
+                                onAddSession(calendar.selectedDate)
+                            })
                     }
                 }
             }
@@ -420,6 +434,10 @@ internal fun HomeScreen(
                 Modifier.align(Alignment.BottomCenter).padding(horizontal = 20.dp, vertical = 16.dp),
                 onReturn = { calendar.conflictReturn = false; calendar.conflictListOpen = true },
                 onDismiss = { calendar.conflictReturn = false })
+            if (deletedSession != null && !move.active) SessionUndoNotice(
+                Modifier.align(Alignment.BottomCenter).padding(horizontal = 20.dp, vertical = 16.dp), onUndoDelete)
+            else if (editNotice != null && !move.active) SessionEditNotice(
+                Modifier.align(Alignment.BottomCenter).padding(horizontal = 20.dp, vertical = 16.dp), editNotice, onDismissEditNotice)
             val planReturn = calendar.planReturn
             if (planReturn != null && !calendar.conflictReturn && !move.active) ConflictReturnNotice(
                 Modifier.align(Alignment.BottomCenter).padding(horizontal = 20.dp, vertical = 16.dp),

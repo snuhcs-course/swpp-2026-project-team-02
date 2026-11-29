@@ -37,6 +37,13 @@ keeps only its rest, done stays) again from now until the exam, shows the
 proposal on the calendar and saves it with 적용하기. Demo plans keep the
 previous remaining-study screen.
 
+`+` → 학습 일정 추가 adds one study session to a live plan: plan, topic (one of
+the plan's or typed), date, start and length. A time outside the study windows or
+over another calendar entry asks first (그래도 추가). 이 학습 일정 삭제 on a
+session's detail hides it at once with 실행 취소 for 8 s; only after that is the
+deletion sent, so undo needs no request and keeps the session's ID and report.
+Both use the revisioned `batch` mode (`additions`, `deletions`).
+
 Long-press a future study session of an adjustable plan and drag it to move it.
 Month view proposes the date under the finger and keeps the time; week and day
 views move it in 15-minute steps from its own time, also across days. Resting
