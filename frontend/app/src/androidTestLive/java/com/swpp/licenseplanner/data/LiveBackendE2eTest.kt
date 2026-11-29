@@ -31,7 +31,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.time.DayOfWeek
+import java.time.Duration
 import java.time.LocalDateTime
+import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
 /**
@@ -78,7 +81,8 @@ class LiveBackendE2eTest {
         }
         assertEquals((1..18).toList(), questions.map { it.id })
 
-        val request = fixtureRequest(questions)
+        // Three available dates preserve the no-buffer case under the P9 policy.
+        val request = fixtureRequest(questions).copy(examDate = "2026/10/24/18/00")
         val plan = generate(tokens, request)
         assertTrue(plan.schedules.isNotEmpty())
         // The backend's reviewed topics for both written subjects.
@@ -131,6 +135,43 @@ class LiveBackendE2eTest {
         } finally {
             otherCredential.delete()
         }
+    }
+
+    @Test
+    fun generatedBufferLetsLiveAdjustmentMoveAMissedSessionAndPersistTheResult() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val tokens = DeviceTokenSource { DeviceTokenStore.open(context).token() }
+        val questions = (FlavorRepositories.questionRepository(tokens).load(CERTIFICATION_ID) as QuestionOutcome.Loaded).questions
+        val request = fixtureRequest(questions)
+        val plan = generate(tokens, request)
+        val identity = requireNotNull(plan.scheduleCsvFile) { "fixture must return a saved-plan identity" }
+        val adjustments = FlavorRepositories.adjustmentRepository(tokens)
+        val target = plan.schedules.first { it.scheduleId.startsWith("study-") }
+        val input = AdjustmentInput(request, identity, plan.schedules, target.scheduleId)
+
+        val outcome = adjustments.adjust(input)
+        assertTrue("expected automatic adjustment into a recovery slot", outcome is AdjustmentOutcome.Success)
+        val adjusted = (outcome as AdjustmentOutcome.Success).response.schedules
+        val moved = adjusted.single { it.scheduleId == target.scheduleId }
+        val start = LocalDateTime.parse(moved.startDate, wire)
+        val end = LocalDateTime.parse(moved.endDate, wire)
+        val originalTopicEnd = plan.schedules.filter { it.topic == target.topic }
+            .maxOf { LocalDateTime.parse(it.endDate, wire) }
+        val originalDuration = Duration.between(
+            LocalDateTime.parse(target.startDate, wire), LocalDateTime.parse(target.endDate, wire),
+        )
+        assertFalse("the missed session keeps its topic order", start.isBefore(originalTopicEnd))
+        assertTrue(start.dayOfWeek in setOf(DayOfWeek.MONDAY, DayOfWeek.WEDNESDAY, DayOfWeek.FRIDAY))
+        assertFalse(start.toLocalTime().isBefore(LocalTime.of(18, 0)))
+        assertFalse(end.isAfter(start.toLocalDate().atTime(20, 0)))
+        assertFalse(end.isAfter(LocalDateTime.parse(request.examDate, wire)))
+        assertEquals(originalDuration, Duration.between(start, end))
+        assertEquals(target.topic, moved.topic)
+        assertEquals(
+            plan.schedules.filter { it.scheduleId != target.scheduleId },
+            adjusted.filter { it.scheduleId != target.scheduleId },
+        )
+        assertEquals(adjusted, readBack(adjustments, identity))
     }
 
     @Test
