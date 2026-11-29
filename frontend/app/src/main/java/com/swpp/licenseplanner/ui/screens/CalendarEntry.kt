@@ -1,6 +1,14 @@
 package com.swpp.licenseplanner.ui.screens
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -9,10 +17,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -45,6 +55,10 @@ internal data class CalendarEntry(
     val status: StudyCheckInStatus? = null,
     val conflict: Boolean = false,
     val allDay: Boolean = false,
+    /** The session at its proposed place while a calendar move is previewed. */
+    val preview: Boolean = false,
+    /** Overlaps the interval of the calendar move being previewed. */
+    val moveOverlap: Boolean = false,
 ) {
     val phone: Boolean get() = planOrdinal == null
 
@@ -95,7 +109,12 @@ internal fun entryColor(entry: CalendarEntry): Color = when {
 @Composable
 internal fun CalendarEntryChip(entry: CalendarEntry, date: LocalDate, today: LocalDate,
                                modifier: Modifier, onClick: () -> Unit, lines: Int = 1) {
-    Box(modifier.clip(RoundedCornerShape(3.dp))
+    val pulse = if (entry.preview && calendarAnimationsEnabled(LocalContext.current.contentResolver)) {
+        val transition = rememberInfiniteTransition(label = "move preview")
+        transition.animateFloat(1f, 0.45f, infiniteRepeatable(tween(560), RepeatMode.Reverse), label = "move preview alpha").value
+    } else 1f
+    Box(modifier.alpha(pulse).clip(RoundedCornerShape(3.dp))
+        .then(if (entry.preview) Modifier.border(2.dp, Color(0xFF202124), RoundedCornerShape(3.dp)) else Modifier)
         .drawWithContent {
             drawRect(entryColor(entry))
             if (entry.phone) {
@@ -107,7 +126,13 @@ internal fun CalendarEntryChip(entry: CalendarEntry, date: LocalDate, today: Loc
             }
             drawContent()
             if (!entry.phone && date < today) drawRect(CalendarPastShade)
-        }.clickable(onClick = onClick).semantics { contentDescription = entry.accessibilityLabel() }
+        }.clickable(onClick = onClick).semantics {
+            contentDescription = entry.accessibilityLabel() + when {
+                entry.preview -> ", 이동 예정" + if (entry.moveOverlap) ", 다른 일정과 시간 겹침" else ""
+                entry.moveOverlap -> ", 이동 예정 일정과 시간 겹침"
+                else -> ""
+            }
+        }
         .padding(horizontal = 3.dp)) {
         Text(entry.title, Modifier.fillMaxWidth().padding(start = if (entry.conflict) 9.dp else 0.dp),
             fontSize = 10.sp, lineHeight = 15.sp, maxLines = lines, overflow = TextOverflow.Ellipsis,
@@ -118,5 +143,7 @@ internal fun CalendarEntryChip(entry: CalendarEntry, date: LocalDate, today: Loc
             })
         if (entry.conflict) Text("!", Modifier.align(Alignment.TopStart), fontSize = 10.sp,
             color = CalendarWarning, fontWeight = FontWeight.Bold)
+        if (entry.moveOverlap) Text("!", Modifier.align(Alignment.TopEnd).background(Color.White, CircleShape)
+            .padding(horizontal = 3.dp), fontSize = 9.sp, color = CalendarWarning, fontWeight = FontWeight.Bold)
     }
 }

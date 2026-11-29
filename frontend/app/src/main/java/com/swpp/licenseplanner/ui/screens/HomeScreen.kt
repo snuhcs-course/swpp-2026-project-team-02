@@ -1,5 +1,6 @@
 package com.swpp.licenseplanner.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
@@ -9,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,19 +36,27 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -57,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.swpp.licenseplanner.domain.SessionPlan
 import com.swpp.licenseplanner.domain.WireDateTime
+import com.swpp.licenseplanner.ui.AdjustmentSelection
 import com.swpp.licenseplanner.ui.PlanConflictNotice
 import com.swpp.licenseplanner.ui.PlanStorage
 import com.swpp.licenseplanner.ui.components.AlertCard
@@ -66,9 +77,12 @@ import com.swpp.licenseplanner.ui.components.LoadingBlock
 import com.swpp.licenseplanner.ui.components.PrimaryButton
 import com.swpp.licenseplanner.ui.components.SecondaryButton
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.YearMonth
 import java.time.format.TextStyle
 import java.util.Locale
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Calendar-first home adapted from calendar-prototype. Every displayed session comes from the
@@ -94,6 +108,15 @@ internal fun HomeScreen(
     notices: Map<Int, PlanConflictNotice> = emptyMap(),
     onOpenEntry: (CalendarEntry) -> Unit = { it.planOrdinal?.let(onOpenPlan) },
     onSearch: () -> Unit = {},
+    currentMinute: () -> LocalDateTime = { currentDate().atStartOfDay() },
+    adjustment: AdjustmentSelection = AdjustmentSelection(),
+    reviewingMove: Boolean = false,
+    /** Sends a confirmed calendar move through the adjustment flow; null disables dragging. */
+    onMoveSubmit: ((ordinal: Int, scheduleId: String, start: LocalDateTime) -> Boolean)? = null,
+    onMoveConfirmOutside: () -> Unit = {},
+    onMoveRecheck: () -> Unit = {},
+    onMoveRetry: () -> Unit = {},
+    onMoveCancel: () -> Unit = {},
 ) {
     val today = currentDate()
     val selectedDate = calendar.selectedDate
@@ -105,6 +128,74 @@ internal fun HomeScreen(
         activePlans.mapNotNull { WireDateTime.parseOrNull(it.original.examDate)?.toLocalDate() }.toSet()
     }
     var createMenuOpen by remember { mutableStateOf(false) }
+    val move = rememberCalendarMoveState()
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val plansByOrdinal = remember(plans) { plans.associateBy { it.ordinal } }
+    val draft = move.draft
+    val shownEntries = remember(entries, draft) { draft?.let { calendarMovePreviewEntries(entries, it) } ?: entries }
+    val problem = draft?.let { current -> plansByOrdinal[current.entry.planOrdinal]?.let { calendarMoveProblem(current, it, currentMinute()) } }
+    val progress = move.submission?.let { calendarMoveProgress(it, adjustment, reviewingMove) }
+    val movesEnabled = onMoveSubmit != null && storage == PlanStorage.Ready
+    val canMove: (CalendarEntry) -> Boolean = { entry ->
+        movesEnabled && move.submission == null &&
+            (entry.preview || (draft == null && canStartCalendarMove(entry, plansByOrdinal[entry.planOrdinal], currentMinute())))
+    }
+    val openEntry: (CalendarEntry) -> Unit = { entry -> if (!move.active) onOpenEntry(entry) }
+    fun closeMove() {
+        if (move.submission != null) onMoveCancel()
+        move.cancel()
+    }
+    LaunchedEffect(progress) {
+        when (move.follow(progress)) {
+            CalendarMoveFollow.Moved -> {
+                val moved = move.draft
+                move.cancel()
+                if (moved != null) snackbar.showSnackbar("일정을 옮겼어요 · ${calendarMoveHeading(moved.start.toLocalDate())} " +
+                    calendarMoveTimes(moved.start, moved.end))
+            }
+            CalendarMoveFollow.Close -> move.cancel()
+            CalendarMoveFollow.Reopen -> move.reopen()
+            CalendarMoveFollow.Stay -> Unit
+        }
+    }
+    // A page change or scroll moves the drop targets under a still finger.
+    LaunchedEffect(move) {
+        snapshotFlow { Triple(move.dateCells.toMap(), move.timeColumns.toMap(), move.dragging) }.collect { move.retarget() }
+    }
+    LaunchedEffect(move.dragging, move.edge) {
+        if (!move.dragging || move.edge == 0) return@LaunchedEffect
+        while (true) {
+            delay(CALENDAR_EDGE_DWELL_MS)
+            calendar.page(move.edge.toLong())
+        }
+    }
+    val timedScroll = when (calendar.view) {
+        CalendarView.Week -> calendar.weekScroll
+        CalendarView.Day -> calendar.dayScroll
+        else -> null
+    }
+    val density = LocalDensity.current
+    move.edgeWidth = with(density) { 28.dp.toPx() }
+    LaunchedEffect(move.dragging, timedScroll) {
+        val scroll = timedScroll ?: return@LaunchedEffect
+        if (!move.dragging) return@LaunchedEffect
+        val zone = with(density) { 44.dp.toPx() }
+        val speed = with(density) { 9.dp.toPx() }
+        while (true) {
+            withFrameNanos { }
+            val viewport = move.timeViewport
+            val y = move.pointer.y
+            if (viewport.isEmpty || move.pointer == Offset.Unspecified) continue
+            val delta = when {
+                y < viewport.top + zone -> -speed
+                y > viewport.bottom - zone -> speed
+                else -> 0f
+            }
+            if (delta != 0f) scroll.scrollBy(delta)
+        }
+    }
+    BackHandler(enabled = move.active && progress != CalendarMoveProgress.Sending) { closeMove() }
     CalendarPlanDrawer(plans, savedPlans.size, hidden, storage, calendar.view, currentDate, phoneDisplay.drawerNote(),
         { calendar.show(it, selectedDate) },
         onOpenPlan, onCreate, onAdjust, onToggle = calendar::setPlanVisible) { openList ->
@@ -112,6 +203,7 @@ internal fun HomeScreen(
         modifier = Modifier.testTag("calendar-home"),
         containerColor = Color.White,
         contentWindowInsets = WindowInsets.safeDrawing,
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             Row(
                 Modifier.fillMaxWidth()
@@ -136,9 +228,33 @@ internal fun HomeScreen(
             }
         },
         bottomBar = {
-            Box(Modifier.fillMaxWidth().navigationBarsPadding()) {
+            if (draft != null) Box(Modifier.fillMaxWidth().navigationBarsPadding()) {
+                CalendarMoveSheet(
+                    state = move,
+                    draft = draft,
+                    entries = entries,
+                    problem = problem,
+                    progress = progress,
+                    onConfirm = {
+                        val ordinal = draft.entry.planOrdinal
+                        if (ordinal != null && onMoveSubmit?.invoke(ordinal, draft.entry.id, draft.start) == true) {
+                            move.submitted(CalendarMoveSubmission(ordinal, draft.entry.id, draft.start))
+                        } else if (ordinal != null) {
+                            scope.launch { snackbar.showSnackbar("지금은 옮길 수 없어요. 진행 중인 작업이 끝난 뒤 다시 확인해 주세요.") }
+                        }
+                    },
+                    onCancel = ::closeMove,
+                    onConfirmOutside = onMoveConfirmOutside,
+                    onRecheck = onMoveRecheck,
+                    onRetry = onMoveRetry,
+                    onChooseAgain = {
+                        onMoveCancel()
+                        move.reopen()
+                    },
+                )
+            } else Box(Modifier.fillMaxWidth().navigationBarsPadding()) {
                 if (calendar.view == CalendarView.Month) {
-                    CalendarAgenda(calendar, entries, plans.size, storage, onOpenEntry)
+                    CalendarAgenda(calendar, entries, plans.size, storage, openEntry)
                 }
                 Box(Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = 16.dp)) {
                     Surface(
@@ -161,7 +277,7 @@ internal fun HomeScreen(
             }
         },
     ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize()) {
+        Column(Modifier.padding(padding).fillMaxSize().calendarMoveTracking(move)) {
             conflictNotices()
             if (storage == PlanStorage.Loading) LoadingBlock(LOADING_SAVED_PLANS)
             if (storage == PlanStorage.LoadFailure || storage == PlanStorage.SaveFailure) {
@@ -169,8 +285,11 @@ internal fun HomeScreen(
                     StorageAlert(storage, onRetryLoad, onRetrySave)
                 }
             }
-            CalendarSwipePager(calendar.view, calendar.anchor, Modifier.weight(1f), calendar::page,
-                onEmptyTap = { if (calendar.view == CalendarView.Month) calendar.expandAgenda(false) }) { anchor, adjacent ->
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+            CalendarSwipePager(calendar.view, calendar.anchor, Modifier.fillMaxSize().calendarMovePager(move), calendar::page,
+                onEmptyTap = { if (calendar.view == CalendarView.Month) calendar.expandAgenda(false) },
+                enabled = !move.active) { anchor, adjacent ->
+                val pageMove = if (adjacent) null else move
                 val page = Modifier.fillMaxSize()
                 val scroll = when (calendar.view) {
                     CalendarView.Year -> calendar.yearScroll
@@ -180,14 +299,19 @@ internal fun HomeScreen(
                 }
                 val pageScroll = if (adjacent) remember(anchor) { ScrollState(scroll.value) } else scroll
                 when (calendar.view) {
-                    CalendarView.Year -> CalendarYear(anchor.year, today, entries, exams, pageScroll,
+                    CalendarView.Year -> CalendarYear(anchor.year, today, shownEntries, exams, pageScroll,
                         page, onMonth = { calendar.show(CalendarView.Month, it.atDay(1)) },
                         onDay = { calendar.show(CalendarView.Day, it) })
-                    CalendarView.Month -> CalendarMonth(YearMonth.from(anchor), anchor, today, entries, exams, page,
-                        onSelect = { date -> calendar.show(CalendarView.Month, date) }, onEntry = onOpenEntry)
+                    CalendarView.Month -> CalendarMonth(YearMonth.from(anchor), anchor, today, shownEntries, exams, page,
+                        onSelect = { date ->
+                            if (move.active) move.pickDate(date) else calendar.show(CalendarView.Month, date)
+                        }, onEntry = openEntry, move = pageMove, canMove = canMove)
                     CalendarView.Week, CalendarView.Day -> TimedCalendar(calendar.view.range(anchor), today,
-                        entries, exams, pageScroll, page, onDay = { calendar.show(CalendarView.Day, it) }, onEntry = onOpenEntry)
+                        shownEntries, exams, pageScroll, page, onDay = { if (!move.active) calendar.show(CalendarView.Day, it) },
+                        onEntry = openEntry, move = pageMove, canMove = canMove)
                 }
+            }
+            if (move.dragging) CalendarEdgeZones(move.edge, Modifier.matchParentSize())
             }
             // Evaluator builds only; ordinary builds pass no handler and show no entry.
             onEvaluator?.let { open ->
@@ -218,6 +342,8 @@ private fun CalendarMonth(
     modifier: Modifier = Modifier,
     onSelect: (LocalDate) -> Unit,
     onEntry: (CalendarEntry) -> Unit,
+    move: CalendarMoveState? = null,
+    canMove: (CalendarEntry) -> Boolean = { false },
 ) {
     val dates = remember(month) { calendarDays(month) }
     val byDate = remember(dates, entries) { dates.associateWith { date -> entries.filter { it.covers(date) } } }
@@ -234,8 +360,11 @@ private fun CalendarMonth(
                 week.forEach { date ->
                     val dayEntries = byDate[date].orEmpty()
                     val inMonth = YearMonth.from(date) == month
+                    val target = move?.draft?.takeIf { it.start.toLocalDate() == date } != null
                     Column(
-                        Modifier.weight(1f).fillMaxHeight().padding(horizontal = 2.dp),
+                        Modifier.weight(1f).fillMaxHeight().calendarDropTarget(move, date, timed = false)
+                            .then(if (target) Modifier.background(Color(0xFFEFF6F1), RoundedCornerShape(8.dp)) else Modifier)
+                            .padding(horizontal = 2.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Box(
@@ -252,8 +381,10 @@ private fun CalendarMonth(
                         if (date in examDates) {
                             ExamDateTag(Modifier.clickable { onSelect(date) })
                         }
-                        dayEntries.take(3).forEach { entry ->
-                            CalendarEntryChip(entry, date, today, Modifier.fillMaxWidth().padding(bottom = 3.dp),
+                        val visible = dayEntries.sortedByDescending { it.preview }.take(3).sortedBy { it.start }
+                        visible.forEach { entry ->
+                            CalendarEntryChip(entry, date, today, Modifier.fillMaxWidth().padding(bottom = 3.dp)
+                                .calendarMoveHandle(move, entry, timed = false, enabled = canMove(entry)),
                                 onClick = { onEntry(entry) })
                         }
                         if (dayEntries.size > 3) Text("+${dayEntries.size - 3}개 더", fontSize = 8.sp, color = CalendarMuted, maxLines = 1)
@@ -344,6 +475,21 @@ private fun CalendarAgenda(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/** The side zones that page the calendar after a drag rests in them, as in calendar-prototype. */
+@Composable
+private fun CalendarEdgeZones(edge: Int, modifier: Modifier) {
+    Row(modifier, horizontalArrangement = Arrangement.SpaceBetween) {
+        listOf(-1 to ("‹" to "이전"), 1 to ("›" to "다음")).forEach { (side, label) ->
+            Column(Modifier.width(28.dp).fillMaxHeight()
+                .background(if (edge == side) Color(0x332B8A57) else Color(0x14000000)),
+                verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(label.first, fontSize = 18.sp, color = Color(0xFF34373A))
+                Text(label.second, fontSize = 9.sp, color = Color(0xFF34373A))
             }
         }
     }

@@ -22,6 +22,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -102,6 +105,8 @@ internal fun TimedCalendar(
     modifier: Modifier,
     onDay: (LocalDate) -> Unit,
     onEntry: (CalendarEntry) -> Unit,
+    move: CalendarMoveState? = null,
+    canMove: (CalendarEntry) -> Boolean = { false },
 ) {
     val dates = remember(range) {
         generateSequence(range.start) { it.plusDays(1).takeIf { next -> next <= range.endInclusive } }.toList()
@@ -133,7 +138,11 @@ internal fun TimedCalendar(
                 }
             }
         }
-        Row(Modifier.weight(1f).fillMaxWidth().testTag("calendar-time-grid").verticalScroll(scroll)) {
+        val density = LocalDensity.current
+        if (move != null) move.minutePx = with(density) { hourHeight.toPx() } / 60f
+        Row(Modifier.weight(1f).fillMaxWidth().testTag("calendar-time-grid")
+            .then(if (move != null) Modifier.onGloballyPositioned { move.timeViewport = it.boundsInRoot() } else Modifier)
+            .verticalScroll(scroll)) {
             Column(Modifier.width(rail)) {
                 repeat(24) { hour ->
                     Text(hour.toString().padStart(2, '0') + ":00", Modifier.height(hourHeight).padding(start = 3.dp),
@@ -145,7 +154,7 @@ internal fun TimedCalendar(
                 val endOfDay = date.plusDays(1).atStartOfDay()
                 val onDate = datedEntries[date].orEmpty().filterNot(CalendarEntry::allDay)
                 val intervals = onDate.map { maxOf(startOfDay, it.start) to minOf(endOfDay, it.end) }
-                BoxWithConstraints(Modifier.weight(1f).height(hourHeight * 24)) {
+                BoxWithConstraints(Modifier.weight(1f).height(hourHeight * 24).calendarDropTarget(move, date, timed = true)) {
                     val width = maxWidth
                     Column(Modifier.fillMaxWidth()) {
                         repeat(24) {
@@ -161,7 +170,9 @@ internal fun TimedCalendar(
                         val height = ChronoUnit.MINUTES.between(start, end).toInt().dp
                         val laneWidth = width / laneCount
                         CalendarEntryChip(entry, date, today, Modifier.offset(x = laneWidth * laneIndex, y = top)
-                            .width(laneWidth).height(height).padding(end = 1.dp), onClick = { onEntry(entry) }, lines = 2)
+                            .width(laneWidth).height(height).padding(end = 1.dp)
+                            .calendarMoveHandle(move, entry, timed = true, enabled = canMove(entry)),
+                            onClick = { onEntry(entry) }, lines = 2)
                     }
                 }
             }

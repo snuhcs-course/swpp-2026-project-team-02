@@ -515,6 +515,7 @@ fun AppNavigation(
             val phoneDisplay by viewModel.calendarDisplay.display.collectAsStateWithLifecycle()
             val evaluatorPanel = evaluator?.panel?.collectAsStateWithLifecycle()?.value
             var evaluatorOpen by rememberSaveable { mutableStateOf(false) }
+            val homeAdjustment by viewModel.adjustment.collectAsStateWithLifecycle()
             HomeScreen(
                 calendar = viewModel.calendarHome,
                 currentDate = viewModel::currentLocalDate,
@@ -537,6 +538,14 @@ fun AppNavigation(
                 onEvaluator = evaluatorPanel?.let { { evaluatorOpen = true } },
                 onOpenEntry = ::openCalendarEntry,
                 onSearch = { nav.go(Routes.CALENDAR_SEARCH) },
+                currentMinute = viewModel::currentLocalDateTime,
+                adjustment = homeAdjustment,
+                reviewingMove = manualReview != null,
+                onMoveSubmit = viewModel::moveFromCalendar,
+                onMoveConfirmOutside = { viewModel.confirmOutsideAvailability() },
+                onMoveRecheck = { viewModel.submitManualMove() },
+                onMoveRetry = viewModel::retryAdjustment,
+                onMoveCancel = viewModel::cancelManualMove,
             )
             val reportPrompt = evaluator?.reportPrompt?.collectAsStateWithLifecycle()?.value == true
             if (evaluator != null && evaluatorOpen && evaluatorPanel != null) {

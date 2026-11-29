@@ -1,0 +1,203 @@
+package com.swpp.licenseplanner.ui.screens
+
+import com.swpp.licenseplanner.data.ApiError
+import com.swpp.licenseplanner.domain.ManualMoveRejection
+import com.swpp.licenseplanner.domain.SessionPlan
+import com.swpp.licenseplanner.domain.WireDateTime
+import com.swpp.licenseplanner.ui.AdjustmentSelection
+import com.swpp.licenseplanner.ui.AdjustmentState
+import com.swpp.licenseplanner.ui.adjustmentMessage
+import com.swpp.licenseplanner.ui.message
+import java.time.Duration
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.format.TextStyle
+import java.util.Locale
+import kotlin.math.roundToInt
+
+/** Calendar drags move study sessions in steps of this many minutes, as in calendar-prototype. */
+internal const val CALENDAR_MOVE_STEP_MINUTES = 15
+
+private const val MINUTES_PER_DAY = 24 * 60
+
+/**
+ * A study session being moved on the calendar and its proposed start. [timed] is true when the
+ * proposal came from the week or day timetable, so its time may differ from the original.
+ * Nothing is sent until the learner confirms it.
+ */
+internal data class CalendarMoveDraft(val entry: CalendarEntry, val start: LocalDateTime, val timed: Boolean) {
+    val duration: Duration get() = Duration.between(entry.start, entry.end)
+    val end: LocalDateTime get() = start.plus(duration)
+    val unchanged: Boolean get() = start == entry.start
+}
+
+/** Why a proposed destination cannot be confirmed; the server refuses the same destinations. */
+internal enum class CalendarMoveProblem(val message: String) {
+    Past("오늘·미래 일정은 지난 시간으로 옮길 수 없어요."),
+    BeforePreparation("준비 시작일 이전으로는 학습 일정을 옮길 수 없어요."),
+    AfterExam("시험일 이후로는 학습 일정을 옮길 수 없어요."),
+    StudyOverlap("같은 계획의 다른 공부 일정과 겹쳐요."),
+}
+
+/**
+ * Whether [entry] can be picked up: an untimed or phone event never can, and a study session only
+ * when its plan is adjustable and the session has not started yet.
+ */
+internal fun canStartCalendarMove(entry: CalendarEntry, plan: SessionPlan?, now: LocalDateTime): Boolean =
+    !entry.phone && !entry.allDay && plan != null && plan.ordinal == entry.planOrdinal && plan.canAdjust &&
+        plan.isStudy(entry.id) && entry.start > now
+
+/** A month-view drop keeps the session's time and changes only its date. */
+internal fun monthMoveStart(entry: CalendarEntry, date: LocalDate): LocalDateTime = LocalDateTime.of(date, entry.start.toLocalTime())
+
+/**
+ * The start a timetable drop proposes on [date]: the pointer's minute of day less the minute
+ * offset at which the session was grabbed. It moves from [original]'s time of day in whole steps,
+ * so a session starting off the quarter hour keeps its minutes, and stays within the day.
+ */
+internal fun timedMoveStart(date: LocalDate, pointerMinute: Float, grabMinute: Float, original: LocalDateTime): LocalDateTime {
+    val base = original.hour * 60 + original.minute
+    val steps = ((pointerMinute - grabMinute - base) / CALENDAR_MOVE_STEP_MINUTES).roundToInt()
+    var minute = base + steps * CALENDAR_MOVE_STEP_MINUTES
+    while (minute < 0) minute += CALENDAR_MOVE_STEP_MINUTES
+    while (minute > MINUTES_PER_DAY - CALENDAR_MOVE_STEP_MINUTES) minute -= CALENDAR_MOVE_STEP_MINUTES
+    return date.atStartOfDay().plusMinutes(minute.toLong())
+}
+
+/**
+ * The first rule [draft] breaks, checked in the server's order: not before now, not before the
+ * preparation start, ending by the exam date, and no overlap with the plan's other study rows.
+ */
+internal fun calendarMoveProblem(draft: CalendarMoveDraft, plan: SessionPlan, now: LocalDateTime): CalendarMoveProblem? {
+    if (draft.start < now) return CalendarMoveProblem.Past
+    val preparation = WireDateTime.parseOrNull(plan.original.preparationStart)
+    if (preparation != null && draft.start < preparation) return CalendarMoveProblem.BeforePreparation
+    val exam = WireDateTime.parseOrNull(plan.original.examDate)
+    if (exam != null && draft.end > exam) return CalendarMoveProblem.AfterExam
+    val overlapsStudy = plan.current.schedules.any { row ->
+        row.scheduleId != draft.entry.id && plan.isStudy(row.scheduleId) && run {
+            val start = WireDateTime.parseOrNull(row.startDate) ?: return@run false
+            val end = WireDateTime.parseOrNull(row.endDate) ?: return@run false
+            start < draft.end && end > draft.start
+        }
+    }
+    return if (overlapsStudy) CalendarMoveProblem.StudyOverlap else null
+}
+
+/** Timed entries other than the moved session that overlap its proposed interval. */
+internal fun calendarMoveOverlaps(draft: CalendarMoveDraft, entries: List<CalendarEntry>): List<CalendarEntry> =
+    entries.filter { other ->
+        !other.allDay && !(other.id == draft.entry.id && other.planOrdinal == draft.entry.planOrdinal) &&
+            other.start < draft.end && other.end > draft.start
+    }
+
+/**
+ * What the calendar shows while [draft] is previewed: the session only at its proposed time,
+ * marked as a preview, and every overlapping entry marked as well. The original place is hidden.
+ */
+internal fun calendarMovePreviewEntries(entries: List<CalendarEntry>, draft: CalendarMoveDraft): List<CalendarEntry> {
+    val overlapping = calendarMoveOverlaps(draft, entries).map { it.planOrdinal to it.id }.toSet()
+    return entries.map { entry ->
+        when {
+            entry.id == draft.entry.id && entry.planOrdinal == draft.entry.planOrdinal ->
+                entry.copy(start = draft.start, end = draft.end, preview = true, moveOverlap = overlapping.isNotEmpty())
+            (entry.planOrdinal to entry.id) in overlapping -> entry.copy(moveOverlap = true)
+            else -> entry
+        }
+    }.sortedWith(compareBy({ it.start }, { it.planOrdinal }, { it.id }))
+}
+
+/** `11월 27일 금요일`, the preview sheet's heading. */
+internal fun calendarMoveHeading(date: LocalDate): String =
+    "${date.monthValue}월 ${date.dayOfMonth}일 ${date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.KOREAN)}"
+
+/** `14:00–15:00`, with `다음 날` when the interval ends after midnight. */
+internal fun calendarMoveTimes(start: LocalDateTime, end: LocalDateTime): String {
+    val endText = WireDateTime.formatTime(end.toLocalTime())
+    val nextDay = end.toLocalDate() > start.toLocalDate() && end.toLocalTime() != LocalTime.MIDNIGHT
+    return "${WireDateTime.formatTime(start.toLocalTime())}–" + if (nextDay) "다음 날 $endText" else endText
+}
+
+/** `2026.11.27`, the date line of the before/after comparison. */
+internal fun calendarMoveDate(date: LocalDate): String =
+    "${date.year}.${date.monthValue.toString().padStart(2, '0')}.${date.dayOfMonth.toString().padStart(2, '0')}"
+
+/** The line under the heading, following calendar-prototype's wording. */
+internal fun calendarMoveSummary(draft: CalendarMoveDraft, problem: CalendarMoveProblem?, dragging: Boolean): String {
+    val title = draft.entry.title
+    return when {
+        problem != null -> "$title · 옮길 수 없는 시간 미리보기"
+        draft.timed -> "$title · " + if (dragging) calendarMoveTimes(draft.start, draft.end) else "변경 내용을 확인해주세요"
+        draft.start.toLocalDate() == draft.entry.start.toLocalDate() -> "$title · 원래 날짜에 유지 예정"
+        else -> "$title · ${draft.entry.start.monthValue}월 ${draft.entry.start.dayOfMonth}일에서 이동 예정"
+    }
+}
+
+/** The guidance above the buttons, following calendar-prototype's wording. */
+internal fun calendarMoveGuidance(draft: CalendarMoveDraft, problem: CalendarMoveProblem?, overlap: Boolean, dragging: Boolean): String = when {
+    problem != null -> "${problem.message} 다른 날짜나 시간으로 다시 옮겨주세요."
+    overlap -> "같은 시간에 다른 일정이 있어요. " + when {
+        dragging -> "손을 놓으면 이동 여부를 선택할 수 있어요."
+        draft.timed -> "확인하면 이 날짜와 시간으로 이동합니다."
+        else -> "확인하면 이 날짜로 이동합니다."
+    }
+    dragging -> if (draft.timed) "15분 단위로 시간을 조절해요. 손을 놓으면 변경 내용을 확인해요."
+    else "다른 날짜 위로 움직여보세요. 손을 놓으면 취소·확인을 선택해요."
+    draft.timed -> "학습 길이와 결과는 유지됩니다. 확인할 때 이동해요."
+    else -> "시간과 학습 결과는 유지됩니다. 확인할 때 이동해요."
+}
+
+/** A confirmed calendar move of one session, while its outcome is followed on the calendar. */
+internal data class CalendarMoveSubmission(val ordinal: Int, val scheduleId: String, val start: LocalDateTime)
+
+/** Where a confirmed calendar move stands, read from the shared adjustment selection. */
+internal sealed interface CalendarMoveProgress {
+    /** The calendar review or the request is running. */
+    data object Sending : CalendarMoveProgress
+    /** The session moved and the plan was replaced. */
+    data object Moved : CalendarMoveProgress
+    /** Outside the study windows: this exact time may be confirmed once. */
+    data object OutsideWindows : CalendarMoveProgress
+    /** An imported calendar event overlaps; checking the overlap again may send it with consent. */
+    data class ExternalOverlap(val message: String) : CalendarMoveProgress
+    /** The destination was refused; another time must be chosen. */
+    data class Rejected(val message: String) : CalendarMoveProgress
+    /** The request failed; the same request may be retried. */
+    data class Failed(val message: String) : CalendarMoveProgress
+    /** The review was cancelled before sending; the draft can be confirmed again. */
+    data object Ready : CalendarMoveProgress
+    /** The move is no longer open, so the preview closes. */
+    data object Closed : CalendarMoveProgress
+}
+
+/**
+ * The progress of [submission] in [selection]. [reviewing] is true while the calendar overlap
+ * review for the chosen time is open.
+ */
+internal fun calendarMoveProgress(
+    submission: CalendarMoveSubmission,
+    selection: AdjustmentSelection,
+    reviewing: Boolean,
+): CalendarMoveProgress {
+    if (selection.planOrdinal != submission.ordinal || selection.failedScheduleId != submission.scheduleId) {
+        return CalendarMoveProgress.Closed
+    }
+    val state = selection.state
+    return when {
+        // An earlier move of the same session may still be shown until this one is under way.
+        state is AdjustmentState.Success -> if (state.targetScheduleId == submission.scheduleId &&
+            (state.move == null || WireDateTime.parseOrNull(state.move.after.startDate) == submission.start)) CalendarMoveProgress.Moved
+        else CalendarMoveProgress.Closed
+        reviewing || state == AdjustmentState.Loading -> CalendarMoveProgress.Sending
+        selection.canConfirmOutsideAvailability -> CalendarMoveProgress.OutsideWindows
+        state is AdjustmentState.Failure -> when (val error = state.error) {
+            ApiError.ManualMoveRejected(ManualMoveRejection.ExternalEventOverlap) ->
+                CalendarMoveProgress.ExternalOverlap(ManualMoveRejection.ExternalEventOverlap.message())
+            is ApiError.ManualMoveRejected -> CalendarMoveProgress.Rejected(error.reason.message())
+            else -> CalendarMoveProgress.Failed(error.adjustmentMessage())
+        }
+        selection.manual?.newStart == submission.start -> CalendarMoveProgress.Ready
+        else -> CalendarMoveProgress.Closed
+    }
+}

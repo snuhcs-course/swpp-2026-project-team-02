@@ -382,6 +382,9 @@ class PlanFormViewModel(
     /** The device's current local date, read on every call. */
     fun currentLocalDate(): LocalDate = currentDate()
 
+    /** The current minute in Seoul, as used to check that a chosen time has not passed. */
+    fun currentLocalDateTime(): LocalDateTime = currentMinute()
+
     internal val calendarHome = CalendarHomeState(currentDate(), calendarVisibility)
     internal val calendarDisplay = CalendarDisplayReader(viewModelScope, calendarReadRepository)
 
@@ -1847,6 +1850,24 @@ class PlanFormViewModel(
             }
         }
         return true
+    }
+
+    /**
+     * Sends a move confirmed on the calendar: [scheduleId] of plan [ordinal] to [start], with its
+     * duration kept. It goes through the same chosen-time flow as 「시간 직접 옮기기」, so the
+     * calendar overlap review, the one-time outside-window question, the server's checks and the
+     * save all apply; the outcome is followed in [adjustment]. Returns whether the move was opened.
+     */
+    fun moveFromCalendar(ordinal: Int, scheduleId: String, start: LocalDateTime): Boolean {
+        if (generating || busy || !regenerationSaveReady()) return false
+        val plan = plan(ordinal)?.takeIf { it.canAdjust && it.isStudy(scheduleId) } ?: return false
+        if (!selectPlan(plan.ordinal)) return false
+        selectFailedSession(scheduleId)
+        if (_adjustment.value.failedScheduleId != scheduleId || !startManualMove()) return false
+        setManualStart(start)
+        if (submitManualMove()) return true
+        cancelManualMove()
+        return false
     }
 
     /** Opens a chosen-time move for the selected study row. Nothing is sent until [submitManualMove]. */

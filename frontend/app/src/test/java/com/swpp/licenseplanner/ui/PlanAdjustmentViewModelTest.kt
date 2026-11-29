@@ -1181,6 +1181,28 @@ class PlanAdjustmentViewModelTest {
         return vm
     }
 
+    @Test fun calendarMoveSendsTheDroppedTimeThroughTheChosenTimeFlow() = runTest(dispatcher) {
+        val adjustment = FakeAdjustment(AdjustmentOutcome.Success(StudyPlanResponse(manualA, "csv", null, null)))
+        val vm = viewModel(FakePlanning(PlanOutcome.Success(planA, false), PlanOutcome.Success(planB, false)), adjustment)
+        generateAB(vm)
+        assertFalse(vm.moveFromCalendar(1, "external-1", chosen)) // imported rows are not study sessions
+        assertFalse(vm.moveFromCalendar(9, "study-1", chosen)) // no such plan
+        assertNull(vm.adjustment.value.manual)
+
+        assertTrue(vm.moveFromCalendar(1, "study-1", chosen))
+        assertFalse(vm.moveFromCalendar(2, "study-1", elsewhere)) // the review of the first move is open
+        vm.onManualPermission(true)
+        advanceUntilIdle()
+
+        val sent = adjustment.inputs.single()
+        assertEquals(ManualMove(chosen), sent.manualMove)
+        assertEquals("study-1", sent.scheduleId)
+        assertEquals(rowsA, sent.schedules)
+        assertEquals(manualA, vm.plan(1).current.schedules)
+        assertEquals(rowsB, vm.plan(2).current.schedules)
+        assertEquals("study-1", (vm.adjustment.value.state as AdjustmentState.Success).targetScheduleId)
+    }
+
     @Test fun manualMoveSendsOnlyTheReviewedDestinationOnce() = runTest(dispatcher) {
         val outside = AdjustmentOutcome.Failure(ApiError.ManualMoveRejected(ManualMoveRejection.OutsideStudyWindows))
         val adjustment = FakeAdjustment(outside, outside, AdjustmentOutcome.Success(StudyPlanResponse(manualA, "csv", null, null)))

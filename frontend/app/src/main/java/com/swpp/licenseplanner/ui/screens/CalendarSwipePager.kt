@@ -46,17 +46,19 @@ internal fun CalendarSwipePager(
     modifier: Modifier,
     onPage: (Long) -> Unit,
     onEmptyTap: () -> Unit,
+    /** False while a calendar move is open: empty space then neither pages nor taps. */
+    enabled: Boolean = true,
     content: @Composable (date: LocalDate, adjacent: Boolean) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val resolver = LocalContext.current.contentResolver
     var offset by remember(view, anchor) { mutableFloatStateOf(0f) }
     var settling by remember(view, anchor) { mutableStateOf(false) }
-    BoxWithConstraints(modifier.clipToBounds().pointerInput(view, anchor) {
+    BoxWithConstraints(modifier.clipToBounds().pointerInput(view, anchor, enabled) {
         awaitEachGesture {
             val first = awaitFirstDown(requireUnconsumed = false)
             // The date and entry controls consume their own down events before the parent.
-            if (first.isConsumed || settling) return@awaitEachGesture
+            if (first.isConsumed || settling || !enabled) return@awaitEachGesture
             var total = Offset.Zero
             var dragging = false
             var released = false
