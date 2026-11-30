@@ -330,8 +330,8 @@ internal fun HomeScreen(
                 ExamPreviewSheet(examPreview)
             } else if (newPlan != null && draft == null) Box(Modifier.fillMaxWidth().navigationBarsPadding()) {
                 NewPlanSheet(newPlan)
-            }
-            if (draft != null) Box(Modifier.fillMaxWidth().navigationBarsPadding()) {
+            // A preview sheet replaces the day agenda and the + button instead of stacking on them.
+            } else if (draft != null) Box(Modifier.fillMaxWidth().navigationBarsPadding()) {
                 CalendarMoveSheet(
                     state = move,
                     draft = draft,
