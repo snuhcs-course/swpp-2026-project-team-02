@@ -77,6 +77,11 @@ internal fun CreationFrame(
     action: CreationAction?,
     trailing: @Composable () -> Unit = {},
     scrollState: ScrollState = rememberScrollState(),
+    /** The toolbar title; 자가 진단 reuses this page outside plan creation. */
+    toolbarTitle: String = "학습 계획 생성하기",
+    /** Shows the three-stage indicator and STEP 0N; [eyebrow] replaces STEP 0N when it is off. */
+    showStages: Boolean = true,
+    eyebrow: String? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(Modifier.fillMaxSize().background(Color(0xFFFAFAFA)).imePadding()) {
@@ -84,19 +89,19 @@ internal fun CreationFrame(
             Row(Modifier.fillMaxWidth().height(62.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 Box(Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onBack)
-                    .semantics { contentDescription = if (stage == CreationStage.Certificate) "학습 계획 생성 취소" else "이전 단계" },
+                    .semantics { contentDescription = if (!showStages) "뒤로" else if (stage == CreationStage.Certificate) "학습 계획 생성 취소" else "이전 단계" },
                     contentAlignment = Alignment.Center) { CalendarIconGlyph(CalendarIcon.Back) }
-                Text("학습 계획 생성하기", Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = CreationInk)
+                Text(toolbarTitle, Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = CreationInk)
                 trailing()
                 if (onClose != null) Box(Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClose)
                     .semantics { contentDescription = "학습 계획 생성 닫기" }, contentAlignment = Alignment.Center) {
                     Text("×", fontSize = 28.sp, fontWeight = FontWeight.Light, color = CreationInk)
                 }
             }
-            StageIndicator(stage)
+            if (showStages) StageIndicator(stage)
         }
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scrollState).padding(horizontal = 22.dp, vertical = 24.dp)) {
-            Text("STEP 0${stage.ordinal + 1}", Modifier.padding(bottom = 10.dp), fontSize = 10.sp, fontWeight = FontWeight.Bold,
+            Text(if (showStages) "STEP 0${stage.ordinal + 1}" else eyebrow.orEmpty(), Modifier.padding(bottom = 10.dp), fontSize = 10.sp, fontWeight = FontWeight.Bold,
                 letterSpacing = 1.5.sp, color = Color(0xFF42875C))
             Text(title, Modifier.padding(bottom = 10.dp).semantics { heading() }, fontSize = 23.sp, fontWeight = FontWeight.SemiBold,
                 letterSpacing = (-0.8).sp, lineHeight = 30.sp, color = CreationInk)

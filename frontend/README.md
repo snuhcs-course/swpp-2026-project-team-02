@@ -99,6 +99,10 @@ to the plan view. See [Plan adjustment](#plan-adjustment).
 Calendar reviews can also lead to a single-session move, opened in 일정 조정
 above the current screen (Back returns there), or a confirmed
 replacement of the selected plan. See [Calendar conflict review](#calendar-conflict-review).
+A study session's page follows calendar-prototype: plan and topic with its
+status, a card with the date and time (날짜·시간 수정 opens the move on the
+calendar while the session can still move), the progress bar and 얼마나
+학습했나요? choices, which save the report at once, and 🗑 in the toolbar.
 Open a study session from the calendar or search to see its plan, topic, time,
 duration, and report. 공부 기록하기 uses the same editor as the plan view.
 Future unreported sessions show their record-from date. After an eligible

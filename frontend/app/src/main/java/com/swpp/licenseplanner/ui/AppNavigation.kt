@@ -839,6 +839,10 @@ fun AppNavigation(
                     onRetryLoad = viewModel::retryLoad,
                     onRetrySave = viewModel::retrySave,
                     onBack = { nav.goBack(entry) },
+                    onRecord = { percent -> viewModel.quickCheckIn(ordinal, scheduleId, percent) },
+                    onEditTime = listed.firstOrNull { it.planOrdinal == ordinal && it.id == scheduleId }
+                        ?.takeIf { canStartCalendarMove(it, plan, viewModel.currentLocalDateTime()) && storage == PlanStorage.Ready }
+                        ?.let { { if (nav.canGoBack(entry)) openOnCalendar(null) } },
                     onDelete = if (viewModel.canDeleteSession(ordinal, scheduleId)) ({
                         val title = sessions.firstOrNull { it.scheduleId == scheduleId }?.topic?.ifBlank { null } ?: "학습 일정"
                         if (viewModel.deleteSession(ordinal, scheduleId, title)) nav.goBack(entry)

@@ -189,7 +189,7 @@ internal fun PlanTopicScreen(plan: SessionPlan, topic: TopicProgress, onBack: ()
 }
 
 @Composable
-private fun DetailPage(
+internal fun DetailPage(
     title: String, onBack: () -> Unit, trailing: @Composable () -> Unit = {}, content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(Modifier.fillMaxSize().background(DetailBackground).statusBarsPadding()) {
@@ -293,6 +293,10 @@ private fun OutlineAction(label: String, enabled: Boolean, onClick: () -> Unit, 
         Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = fg)
     }
 }
+
+/** The prototype's white 20-radius card. */
+@Composable
+internal fun DetailCard(vertical: Dp = 17.dp, content: @Composable ColumnScope.() -> Unit) = Card(vertical, content)
 
 @Composable
 private fun Card(vertical: Dp = 17.dp, content: @Composable ColumnScope.() -> Unit) {
@@ -572,7 +576,7 @@ private fun EmptyNote(text: String) {
 }
 
 @Composable
-private fun ToolbarIcon(icon: CalendarIcon, label: String, onClick: () -> Unit) {
+internal fun ToolbarIcon(icon: CalendarIcon, label: String, onClick: () -> Unit) {
     Box(Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClick)
         .semantics { contentDescription = label }, contentAlignment = Alignment.Center) { CalendarIconGlyph(icon, size = 21.dp) }
 }

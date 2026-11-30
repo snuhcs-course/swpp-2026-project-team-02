@@ -15,6 +15,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -22,7 +34,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -49,6 +60,11 @@ internal fun SessionCertificate(ordinal: Int, name: String? = null) {
     }
 }
 
+/**
+ * calendar-prototype's 학습 일정 page: the plan and topic with its status, a card with the date and
+ * time (날짜·시간 수정 while it can still move), the progress bar and 얼마나 학습했나요? choices,
+ * which record the report at once, and delete in the toolbar.
+ */
 @Composable
 internal fun SessionDetailScreen(
     ordinal: Int,
@@ -67,44 +83,131 @@ internal fun SessionDetailScreen(
     /** Deletes the session with undo; null where it cannot be deleted. */
     onDelete: (() -> Unit)? = null,
     planName: String? = null,
+    /** Records the report at once from the percent; null falls back to [onReport]. */
+    onRecord: ((Int) -> Boolean)? = null,
+    /** Opens the session on the calendar to move it; null when it can no longer move. */
+    onEditTime: (() -> Unit)? = null,
 ) {
     var confirmDelete by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
     if (confirmDelete && session != null && onDelete != null) DeleteSessionDialog(session.topic.ifBlank { "학습 일정" },
         onCancel = { confirmDelete = false }, onDelete = { confirmDelete = false; onDelete() })
-    AppScreen("학습 일정", onNav = onBack) {
+    DetailPage("학습 일정", onBack, trailing = {
+        if (onDelete != null && session != null) ToolbarIcon(CalendarIcon.Trash, "학습 일정 삭제") { confirmDelete = true }
+    }) {
         StorageAlert(storage, onRetryLoad, onRetrySave)
         when {
             storage == PlanStorage.Loading -> LoadingBlock("저장된 계획을 불러오는 중이에요.")
             session == null -> Note("학습 일정을 더 이상 찾을 수 없어요.")
             else -> {
-                if (conflict != null) ConflictBanner(conflict, conflictFix)
-                SessionCertificate(ordinal, planName)
-                Heading(session.topic.ifBlank { "학습 일정" })
-                val status = report?.status
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(9.dp).clip(RoundedCornerShape(5.dp)).background(when (status) {
-                        com.swpp.licenseplanner.domain.StudyCheckInStatus.Done -> com.swpp.licenseplanner.ui.theme.CalendarStudyDone
-                        com.swpp.licenseplanner.domain.StudyCheckInStatus.Partly -> com.swpp.licenseplanner.ui.theme.CalendarStudyPartly
-                        com.swpp.licenseplanner.domain.StudyCheckInStatus.Missed -> com.swpp.licenseplanner.ui.theme.CalendarStudyMissed
-                        null -> com.swpp.licenseplanner.ui.theme.CalendarStudyUnreported
-                    }))
-                    Text(checkInSummary(report), Modifier.padding(start = 7.dp), fontSize = 13.sp, color = Color(0xFF555555))
+                if (conflict != null) { ConflictBanner(conflict, conflictFix); androidx.compose.foundation.layout.Spacer(Modifier.height(16.dp)) }
+                val title = session.topic.ifBlank { "학습 일정" }
+                Column(Modifier.padding(start = 8.dp, end = 8.dp, top = 3.dp, bottom = 20.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                        Box(Modifier.size(31.dp, 33.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFFE6F1E9)),
+                            contentAlignment = Alignment.Center) { CertificateIcon() }
+                        Text("${planName ?: "계획 $ordinal"} · $CERTIFICATION_NAME", fontSize = 12.sp, color = Color(0xFF7C8580))
+                    }
+                    Text(title, Modifier.padding(top = 12.dp, bottom = 9.dp), fontSize = 30.sp, lineHeight = 36.sp,
+                        fontWeight = FontWeight.SemiBold, letterSpacing = (-1).sp, color = Color(0xFF202124))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (replacement != null) "보충 학습 있음" else "학습 계획 일정", fontSize = 12.sp, color = Color(0xFF777777))
+                        val status = report?.status
+                        Text(status?.let(::checkInStatusLabel) ?: "기록 없음", Modifier.padding(start = 7.dp).clip(RoundedCornerShape(5.dp))
+                            .background(statusColor(status)).padding(horizontal = 8.dp, vertical = 2.dp), fontSize = 11.sp,
+                            color = if (status == com.swpp.licenseplanner.domain.StudyCheckInStatus.Partly) Color(0xFF473900) else Color.White)
+                    }
                 }
-                OutlinedCard {
-                    InfoRow("시간", freeTimeLabel(session.start, session.end))
-                    InfoRow("계획한 공부 시간", PlanGrouping.formatDuration(session.durationMinutes))
-                    replacement?.let { InfoRow("추가한 이어서 공부할 시간", freeTimeLabel(it.start, it.end)) }
+                DetailCard {
+                    TimeRow(CalendarIcon.Calendar, calendarLongDate(session.start.toLocalDate()), null)
+                    androidx.compose.foundation.layout.Spacer(Modifier.height(20.dp))
+                    TimeRow(CalendarIcon.Clock, "${calendarTimeLabel(session.start)} – ${calendarTimeLabel(session.end)}",
+                        PlanGrouping.formatDuration(session.durationMinutes))
+                    replacement?.let {
+                        androidx.compose.foundation.layout.Spacer(Modifier.height(16.dp))
+                        Text("이어서 공부할 시간 · ${freeTimeLabel(it.start, it.end)}", fontSize = 12.sp, color = Color(0xFF4F775A))
+                    }
+                    androidx.compose.foundation.layout.Spacer(Modifier.height(16.dp))
+                    if (onEditTime != null) Text("날짜·시간 수정", Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                        .border(1.dp, Color(0xFFDCE3DE), RoundedCornerShape(10.dp)).clickable(role = Role.Button, onClick = onEditTime)
+                        .padding(vertical = 11.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF52685A),
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                    else Text("지난 일정은 기록으로 보관되어 날짜와 시간을 수정할 수 없어요.", fontSize = 11.sp, color = Color(0xFF999999))
                 }
-                if (unsaved) Note(UNSAVED_REPORT)
-                if (canReport) {
-                    PrimaryButton(if (report == null) "공부 기록하기" else "기록 수정하기", onReport,
-                        enabled = storage == PlanStorage.Ready)
-                } else if (report == null) {
-                    Note("${monthDay(session.start.toLocalDate())}부터 기록할 수 있어요.")
+                if (unsaved) Note(UNSAVED_REPORT, Modifier.padding(top = 10.dp, start = 8.dp))
+                if (!canReport) {
+                    Text("${monthDay(session.start.toLocalDate())}부터 학습 결과를 기록할 수 있어요.",
+                        Modifier.padding(start = 8.dp, top = 24.dp), fontSize = 13.sp, color = Color(0xFF888888))
+                } else if (onRecord == null) {
+                    androidx.compose.foundation.layout.Spacer(Modifier.height(20.dp))
+                    PrimaryButton(if (report == null) "공부 기록하기" else "기록 수정하기", onReport, enabled = storage == PlanStorage.Ready)
+                } else SessionResults(report, storage == PlanStorage.Ready, onRecord)
+            }
+        }
+    }
+}
+
+private fun statusColor(status: com.swpp.licenseplanner.domain.StudyCheckInStatus?): Color = when (status) {
+    com.swpp.licenseplanner.domain.StudyCheckInStatus.Done -> com.swpp.licenseplanner.ui.theme.CalendarStudyDone
+    com.swpp.licenseplanner.domain.StudyCheckInStatus.Partly -> com.swpp.licenseplanner.ui.theme.CalendarStudyPartly
+    com.swpp.licenseplanner.domain.StudyCheckInStatus.Missed -> com.swpp.licenseplanner.ui.theme.CalendarStudyMissed
+    null -> com.swpp.licenseplanner.ui.theme.CalendarStudyUnreported
+}
+
+@Composable
+private fun TimeRow(icon: CalendarIcon, text: String, small: String?) {
+    Row(verticalAlignment = Alignment.Top) {
+        CalendarIconGlyph(icon, Color(0xFF202124), 23.dp)
+        Column(Modifier.padding(start = 17.dp)) {
+            Text(text, fontSize = 15.sp, lineHeight = 24.sp, color = Color(0xFF202124))
+            if (small != null) Text(small, Modifier.padding(top = 2.dp), fontSize = 11.sp, color = Color(0xFF888888))
+        }
+    }
+}
+
+/** 학습 진행률 and 얼마나 학습했나요?: both record the report as soon as they change. */
+@Composable
+private fun SessionResults(report: StudyCheckIn?, enabled: Boolean, onRecord: (Int) -> Boolean) {
+    val saved = report?.percent
+    var value by androidx.compose.runtime.remember(saved) { androidx.compose.runtime.mutableFloatStateOf((saved ?: 0).toFloat()) }
+    val percent = value.toInt()
+    androidx.compose.foundation.layout.Spacer(Modifier.height(18.dp))
+    DetailCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("학습 진행률", Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF202124))
+            Text("$percent%", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF2B8A57))
+        }
+        androidx.compose.material3.Slider(value = value, onValueChange = { value = it }, valueRange = 0f..100f, steps = 19,
+            enabled = enabled, onValueChangeFinished = { onRecord(value.toInt()) },
+            modifier = Modifier.semantics { contentDescription = "학습 진행률 막대" },
+            colors = androidx.compose.material3.SliderDefaults.colors(thumbColor = Color(0xFF2B8A57),
+                activeTrackColor = Color(0xFF2B8A57), inactiveTrackColor = Color(0xFFE4EAE6)))
+        Text("막대를 움직이면 바로 기록돼요. 0%는 못 했어요, 100%는 다 했어요예요.", fontSize = 11.sp, lineHeight = 17.sp,
+            color = Color(0xFF999999))
+    }
+    Text("얼마나 학습했나요?", Modifier.padding(start = 8.dp, top = 24.dp, bottom = 7.dp), fontSize = 18.sp,
+        fontWeight = FontWeight.SemiBold, color = Color(0xFF202124))
+    Text(when (report?.status) {
+        com.swpp.licenseplanner.domain.StudyCheckInStatus.Done -> "계획한 학습을 모두 마쳤어요."
+        com.swpp.licenseplanner.domain.StudyCheckInStatus.Partly -> "계획한 학습 중 일부를 진행했어요."
+        com.swpp.licenseplanner.domain.StudyCheckInStatus.Missed -> "이번 학습을 진행하지 못했어요."
+        null -> "학습한 만큼, 결과를 선택해주세요."
+    }, Modifier.padding(start = 8.dp, bottom = 15.dp), fontSize = 12.sp, color = Color(0xFF777777))
+    Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        for (status in com.swpp.licenseplanner.domain.StudyCheckInStatus.entries) {
+            val selected = report?.status == status
+            val accent = statusColor(status)
+            Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).clip(RoundedCornerShape(16.dp)).background(Color.White)
+                .border(1.5.dp, if (selected) accent else Color.Transparent, RoundedCornerShape(16.dp))
+                .selectable(selected, enabled = enabled, role = Role.RadioButton) {
+                    val target = StudyCheckIn.onStatus(status, percent)
+                    value = target.toFloat()
+                    onRecord(target)
+                }.padding(horizontal = 17.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(22.dp).clip(CircleShape).border(1.5.dp, accent, CircleShape), contentAlignment = Alignment.Center) {
+                    if (selected) Box(Modifier.size(12.dp).clip(CircleShape).background(accent))
                 }
-                if (onDelete != null) androidx.compose.material3.TextButton(onClick = { confirmDelete = true }) {
-                    Text("이 학습 일정 삭제", color = androidx.compose.ui.graphics.Color(0xFFC23039))
-                }
+                Text(checkInStatusLabel(status), Modifier.padding(start = 18.dp), fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFF202124))
             }
         }
     }

@@ -144,7 +144,7 @@ fun QuestionsScreen(
 
 /** The prototype's diagnosis question: a numbered legend and radio-style answer rows, ending with 잘 모르겠어요. */
 @Composable
-private fun CreationQuestion(
+internal fun CreationQuestion(
     question: Question, index: Int, count: Int, topic: String, selected: String?, onAnswer: (Int, String) -> Unit,
 ) {
     Row(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
