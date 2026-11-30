@@ -137,14 +137,15 @@ internal fun SessionDetailScreen(
                     if (onEditTime != null) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("날짜·시간 수정", Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
-                                .border(1.dp, Color(0xFFDCE3DE), RoundedCornerShape(10.dp)).clickable(role = Role.Button, onClick = onEditTime)
+                                .border(1.dp, Color(0xFFDCE3DE), RoundedCornerShape(10.dp)).clickable(enabled = !autoMoving, role = Role.Button, onClick = onEditTime)
                                 .padding(vertical = 11.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF52685A),
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                            if (onAutoMove != null) Text(if (autoMoving) "찾는 중…" else "자동으로 옮기기", Modifier.weight(1f)
+                            if (onAutoMove != null) Box(Modifier.weight(1f)
                                 .clip(RoundedCornerShape(10.dp)).border(1.dp, Color(0xFFDCE3DE), RoundedCornerShape(10.dp))
                                 .clickable(enabled = !autoMoving, role = Role.Button, onClick = onAutoMove)
-                                .padding(vertical = 11.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF52685A),
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                                .padding(vertical = 11.dp), contentAlignment = Alignment.Center) {
+                                BusyLabel("자동으로 옮기기", autoMoving, Color(0xFF52685A))
+                            }
                         }
                         if (autoMessage != null) Text(autoMessage, Modifier.padding(top = 8.dp), fontSize = 12.sp, color = Color(0xFFC23039))
                     } else Text("지난 일정은 기록으로 보관되어 날짜와 시간을 수정할 수 없어요.", fontSize = 11.sp, color = Color(0xFF999999))
@@ -298,8 +299,7 @@ internal fun ConflictBanner(conflict: CalendarConflict, fix: ConflictFixUi) {
                 }
                 Box(Modifier.weight(1f).height(44.dp).clip(button).background(Color(0xFFA93944))
                     .clickable(enabled = !fix.searching, role = Role.Button, onClick = fix.onAuto), contentAlignment = Alignment.Center) {
-                    Text(if (fix.searching) "빈 시간 찾는 중…" else "자동 수정하기", fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold, color = Color.White)
+                    BusyLabel("자동 수정하기", fix.searching, Color.White)
                 }
             }
         }
@@ -309,5 +309,14 @@ internal fun ConflictBanner(conflict: CalendarConflict, fix: ConflictFixUi) {
                 Text("×", fontSize = 26.sp, color = Color(0xFF99686D))
             }
         }
+    }
+}
+
+/** A button label that keeps its text while busy and shows a small spinner beside it. */
+@Composable
+private fun BusyLabel(text: String, busy: Boolean, color: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (busy) androidx.compose.material3.CircularProgressIndicator(Modifier.size(13.dp), color = color, strokeWidth = 1.5.dp)
+        Text(text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = color.copy(alpha = if (busy) 0.75f else 1f))
     }
 }

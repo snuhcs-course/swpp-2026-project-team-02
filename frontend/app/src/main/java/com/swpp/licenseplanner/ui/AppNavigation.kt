@@ -162,8 +162,10 @@ private object Routes {
 private fun NavHostController.go(route: String) = navigate(route) { launchSingleTop = true }
 
 private fun NavHostController.canGoBack(entry: NavBackStackEntry?): Boolean =
+    // The entry must still be on top, which already turns a second tap after a navigation into a
+    // no-op. Requiring RESUMED as well dropped taps made while the enter transition was settling.
     entry != null && currentBackStackEntry === entry && entry.destination.route != Routes.HOME &&
-        entry.lifecycle.currentState == Lifecycle.State.RESUMED
+        entry.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
 
 private fun NavHostController.goBack(entry: NavBackStackEntry?, route: String? = null) {
     if (!canGoBack(entry)) return

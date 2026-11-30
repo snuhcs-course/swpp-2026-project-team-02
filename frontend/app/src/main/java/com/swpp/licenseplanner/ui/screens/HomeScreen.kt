@@ -224,8 +224,14 @@ internal fun HomeScreen(
     // 직접 수정하기 and 자동 수정하기 on a session's conflict notice open the move here.
     LaunchedEffect(calendar.pendingMove, listed) {
         val request = calendar.pendingMove ?: return@LaunchedEffect
+        val entry = listed.firstOrNull { it.planOrdinal == request.ordinal && it.id == request.scheduleId }
+        if (entry == null) {
+            // Home may still be loading the plan's rows; wait for them, but drop a request that never matches.
+            kotlinx.coroutines.delay(5_000)
+            if (calendar.pendingMove === request) calendar.pendingMove = null
+            return@LaunchedEffect
+        }
         calendar.pendingMove = null
-        val entry = listed.firstOrNull { it.planOrdinal == request.ordinal && it.id == request.scheduleId } ?: return@LaunchedEffect
         if (!canStartCalendarMove(entry, plansByOrdinal[request.ordinal], currentMinute())) return@LaunchedEffect
         val start = request.start ?: entry.start
         calendar.show(CalendarView.Month, start.toLocalDate())
