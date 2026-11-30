@@ -2559,6 +2559,23 @@ class PlanFormViewModel(
     }
 
     /**
+     * Records [percent] for one study row from 오늘의 일정, with the status that percent implies, through
+     * the same whole-collection save as the report editor. Refused while anything else is editing.
+     */
+    fun quickCheckIn(ordinal: Int, scheduleId: String, percent: Int): Boolean {
+        if (generating || busy || !storageReady || _checkIn.value != null || !canReport(ordinal, scheduleId)) return false
+        val value = percent.coerceIn(0, 100)
+        val report = StudyCheckIn(StudyCheckIn.statusFor(value), value)
+        val updated = plan(ordinal)?.withCheckIn(scheduleId, report) ?: return false
+        if (plan(ordinal)?.checkInFor(scheduleId) == report) return true
+        updatePlan(ordinal) { updated }
+        val candidate = _plans.value
+        _storage.value = PlanStorage.Saving
+        viewModelScope.launch { commit(candidate) }
+        return true
+    }
+
+    /**
      * Closes the editor. Before saving this discards the edit and writes nothing; after a save
      * (confirmed or failed) the shown collection stays as it is. Refused while saving.
      */

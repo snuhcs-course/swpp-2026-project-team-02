@@ -37,6 +37,10 @@ keeps only its rest, done stays) again from now until the exam, shows the
 proposal on the calendar and saves it with 적용하기. Demo plans keep the
 previous remaining-study screen.
 
+`+` → 오늘의 일정 lists today's exam dates and entries; a study session's slider
+(or 못 했어요 / 일부 / 다 했어요) records its progress on release through the same
+local save as 공부 기록하기.
+
 `+` → 학습 일정 추가 adds one study session to a live plan: plan, topic (one of
 the plan's or typed), date, start and length. A time outside the study windows or
 over another calendar entry asks first (그래도 추가). 이 학습 일정 삭제 on a

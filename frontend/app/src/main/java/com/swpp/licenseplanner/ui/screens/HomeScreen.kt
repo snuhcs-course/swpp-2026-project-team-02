@@ -49,6 +49,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -73,6 +74,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.swpp.licenseplanner.domain.SessionPlan
 import com.swpp.licenseplanner.domain.WireDateTime
+import com.swpp.licenseplanner.domain.CERTIFICATION_NAME
 import com.swpp.licenseplanner.ui.AdjustmentSelection
 import com.swpp.licenseplanner.ui.PlanConflictNotice
 import com.swpp.licenseplanner.ui.PlanStorage
@@ -138,6 +140,9 @@ internal fun HomeScreen(
     onDismissEditNotice: () -> Unit = {},
     /** Opens the 학습 일정 추가 dialog for the shown date; null hides the menu item. */
     onAddSession: ((LocalDate) -> Unit)? = null,
+    /** Records a percent from 오늘의 일정; null hides it. */
+    onQuickReport: ((Int, String, Int) -> Boolean)? = null,
+    canReport: (Int, String) -> Boolean = { _, _ -> false },
 ) {
     val today = currentDate()
     val selectedDate = calendar.selectedDate
@@ -176,6 +181,7 @@ internal fun HomeScreen(
             listOfNotNull(examPreview?.after)
     }
     var createMenuOpen by remember { mutableStateOf(false) }
+    var todayOpen by rememberSaveable { mutableStateOf(false) }
     val move = rememberCalendarMoveState()
     // A drag keeps the bottom panel as it was: collapsed stays collapsed, expanded stays expanded.
     LaunchedEffect(calendar.agendaExpanded, move.draft == null) {
@@ -286,6 +292,16 @@ internal fun HomeScreen(
     BackHandler(enabled = move.active && progress != CalendarMoveProgress.Sending) { closeMove() }
     BackHandler(enabled = examPreview != null && !examPreview.saving && !move.active) { examPreview?.onCancel?.invoke() }
     BackHandler(enabled = newPlan != null && examPreview == null && !newPlan.deleting) { newPlan?.onConfirm?.invoke() }
+    if (todayOpen && onQuickReport != null) {
+        val todayEntries = entries.filter { it.covers(today) && !it.preview }.sortedBy { it.start }
+        val todayExams = activePlans.filter { WireDateTime.parseOrNull(it.original.examDate)?.toLocalDate() == today }
+            .map { "$CERTIFICATION_NAME 계획 ${it.ordinal}" }
+        TodaySessionsDialog(today, todayEntries, todayExams, canReport,
+            percentFor = { ordinal, id -> plansByOrdinal[ordinal]?.checkInFor(id)?.percent },
+            onReport = onQuickReport,
+            onOpen = { entry -> todayOpen = false; openEntry(entry) },
+            onClose = { todayOpen = false })
+    }
     if (calendar.conflictListOpen) CalendarConflictList(conflicts, onLocate = calendar::locate,
         onClose = { calendar.conflictListOpen = false })
     CalendarPlanDrawer(plans, savedPlans.size, hidden, storage, calendar.view, currentDate, phoneDisplay.drawerNote(),
@@ -384,6 +400,10 @@ internal fun HomeScreen(
                         if (hasDraft) DropdownMenuItem(text = { Text("이어서 만들기") }, enabled = storage == PlanStorage.Ready, onClick = {
                             createMenuOpen = false
                             onResume()
+                        })
+                        if (onQuickReport != null) DropdownMenuItem(text = { Text("오늘의 일정") }, onClick = {
+                            createMenuOpen = false
+                            todayOpen = true
                         })
                         if (onAddSession != null) DropdownMenuItem(text = { Text("학습 일정 추가") }, enabled = storage == PlanStorage.Ready,
                             onClick = {

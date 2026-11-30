@@ -665,6 +665,8 @@ fun AppNavigation(
                 onUndoDelete = viewModel::undoSessionDeletion,
                 editNotice = sessionEditNotice,
                 onDismissEditNotice = viewModel::dismissSessionEditNotice,
+                onQuickReport = { ordinal, id, percent -> viewModel.quickCheckIn(ordinal, id, percent) },
+                canReport = viewModel::canReport,
                 onAddSession = if (viewModel.sessionEditablePlans().isNotEmpty()) ({ date -> addSessionDay = date.toEpochDay() }) else null,
                 newPlan = viewModel.calendarHome.newPlan?.let { ordinal ->
                     plans.firstOrNull { it.ordinal == ordinal }?.let { plan ->
