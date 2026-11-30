@@ -27,6 +27,8 @@ enum class TrackedTask(val label: String) {
     ReassessPreview("reassess_preview"),
     ReassessApply("reassess_apply"),
     LocalSaveRecovery("local_save_recovery"),
+    ExamChange("exam_change"),
+    SessionEdit("session_edit"),
 }
 
 enum class TaskResult(val label: String) {

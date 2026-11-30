@@ -583,6 +583,12 @@ version-code and signing properties as for a live release:
   -PlicensePlanner.evaluatorPhase=alpha -PlicensePlanner.versionCode=<allocated code>
 ```
 
+Without the release key, `-PlicensePlanner.evaluatorDebugSigning=true` signs the evaluator
+with the building machine's debug key instead (ignored when release signing is set). Such an APK
+installs only as a fresh install: it cannot update a release-signed app, nor a debug APK signed
+on another machine. Keep building later evaluator updates on the same machine so that its debug
+key stays the same.
+
 The Firebase Gradle plugins are applied only when an evaluator config is
 supplied, and the SDKs are evaluator-only dependencies. Demo, live debug and
 live release APKs therefore contain no Firebase classes, providers or collection
@@ -591,7 +597,7 @@ starts with Analytics, advertising ID, SSAID, ad personalization and
 Crashlytics collection off. It removes `AD_ID`, `ACCESS_ADSERVICES_AD_ID` and
 `ACCESS_ADSERVICES_ATTRIBUTION` from the packaged manifest.
 
-Evaluator builds add a `테스트 참여 및 피드백` button at the end of Home. Its
+Evaluator builds add a `테스트 참여 및 피드백` button at the end of the calendar's side panel. Its
 dialog holds the opt-in usage-diagnostics choice and any crash or ANR reports
 waiting for `보내기` or `삭제`. Beta builds also offer `문제 신고`: the dialog
 first shows the app version, build, phone model and Android version, which are

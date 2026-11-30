@@ -54,6 +54,8 @@ internal fun CalendarPlanDrawer(
     onToggle: (Int, Boolean) -> Unit,
     conflictCount: Int = 0,
     onConflicts: () -> Unit = {},
+    /** Evaluator builds only: opens 테스트 참여 및 피드백. */
+    onEvaluator: (() -> Unit)? = null,
     content: @Composable (() -> Unit) -> Unit,
 ) {
     val drawer = rememberDrawerState(DrawerValue.Closed)
@@ -129,6 +131,17 @@ internal fun CalendarPlanDrawer(
                         Text("비활성화한 계획의 학습 일정과 시험일은 숨겨집니다. 다시 활성화하면 학습 기록과 함께 돌아와요.",
                             Modifier.padding(top = 4.dp), fontSize = 12.sp, lineHeight = 21.sp, color = Color(0xFF888888))
 
+                    }
+                }
+                onEvaluator?.let { open ->
+                    item {
+                        HorizontalDivider(Modifier.padding(top = 20.dp, bottom = 16.dp), color = Color(0xFFE6E7E9))
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).border(1.dp, Color(0xFFDCE3DE), RoundedCornerShape(12.dp))
+                            .clickable(role = androidx.compose.ui.semantics.Role.Button) { close(open) }.padding(vertical = 13.dp),
+                            horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                            Text(com.swpp.licenseplanner.ui.components.EVALUATOR_ENTRY, fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold, color = Color(0xFF52685A))
+                        }
                     }
                 }
             }

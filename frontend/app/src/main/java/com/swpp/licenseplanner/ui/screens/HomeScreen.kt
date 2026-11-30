@@ -80,7 +80,6 @@ import com.swpp.licenseplanner.ui.PlanConflictNotice
 import com.swpp.licenseplanner.ui.PlanStorage
 import com.swpp.licenseplanner.ui.components.AlertCard
 import com.swpp.licenseplanner.ui.components.DemoBadge
-import com.swpp.licenseplanner.ui.components.EVALUATOR_ENTRY
 import com.swpp.licenseplanner.ui.components.LoadingBlock
 import com.swpp.licenseplanner.ui.components.PrimaryButton
 import com.swpp.licenseplanner.ui.components.SecondaryButton
@@ -317,7 +316,7 @@ internal fun HomeScreen(
     CalendarPlanDrawer(plans, savedPlans.size, hidden, storage, calendar.view, currentDate, phoneDisplay.drawerNote(),
         { calendar.show(it, selectedDate) },
         onOpenPlan, onCreate, onAdjust, onToggle = calendar::setPlanVisible, conflictCount = conflicts.size,
-        onConflicts = { calendar.conflictListOpen = true }) { openList ->
+        onConflicts = { calendar.conflictListOpen = true }, onEvaluator = onEvaluator) { openList ->
     Scaffold(
         modifier = Modifier.testTag("calendar-home"),
         containerColor = Color.White,
@@ -478,10 +477,7 @@ internal fun HomeScreen(
                 onReturn = { calendar.planReturn = null; onReturnToPlan(planReturn) },
                 onDismiss = { calendar.planReturn = null })
             }
-            // Evaluator builds only; ordinary builds pass no handler and show no entry.
-            onEvaluator?.let { open ->
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { SecondaryButton(EVALUATOR_ENTRY, open) }
-            }
+            // Evaluator builds show 테스트 참여 및 피드백 at the end of the side panel instead.
         }
     }
     }

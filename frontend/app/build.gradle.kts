@@ -137,6 +137,15 @@ val releaseSigningProperties = listOf(
     "licensePlanner.releaseKeyPassword",
 ).associateWith { providers.gradleProperty(it).orNull }
 val hasReleaseSigning = releaseSigningProperties.values.any { it != null }
+// Alpha distribution without the release key: sign the evaluator with this machine's debug key.
+// Ignored when release signing is configured. Such an APK cannot update a release-signed install.
+val evaluatorDebugSigning = providers.gradleProperty("licensePlanner.evaluatorDebugSigning").orNull.let { raw ->
+    when (raw) {
+        null, "false" -> false
+        "true" -> true
+        else -> throw GradleException("licensePlanner.evaluatorDebugSigning must be true or false; got '$raw'.")
+    }
+}
 val invalidReleaseSigningProperties = releaseSigningProperties.filterValues { it.isNullOrBlank() }.keys
 if (hasReleaseSigning && invalidReleaseSigningProperties.isNotEmpty()) {
     throw GradleException(
@@ -301,6 +310,7 @@ android {
         create("evaluator") {
             initWith(getByName("release"))
             matchingFallbacks += "release"
+            if (!hasReleaseSigning && evaluatorDebugSigning) signingConfig = signingConfigs.getByName("debug")
             val phase = evaluatorPhase?.takeIf { it in evaluatorPhases } ?: ""
             buildConfigField("String", "EVALUATOR_PHASE", "\"$phase\"")
             // Checked by validateLiveEvaluatorInputs before packaging; empty when not supplied.

@@ -390,6 +390,8 @@ class PlanFormViewModel(
 
     private fun finishTask(attempt: TaskTelemetry.Attempt?, outcome: TaskOutcome) = finishTask(attempt, outcome.result, outcome.reason)
 
+    private fun finishTask(task: TrackedTask, outcome: TaskOutcome) = finishTask(attempts[task], outcome.result, outcome.reason)
+
     /** Leaves the open attempt of [task] without a result, as an interruption does. */
     private fun abandonTask(task: TrackedTask) {
         attempts.remove(task)
@@ -1966,6 +1968,7 @@ class PlanFormViewModel(
         val exam = date.atTime(WireDateTime.parseOrNull(plan.original.examDate)!!.toLocalTime())
         val wire = WireDateTime.format(exam)
         val beyond = beyondExam(plan, exam)
+        startTask(TrackedTask.ExamChange)
         if (beyond.isEmpty()) {
             saveExamChange(plan, wire, date, null)
             return true
@@ -1978,8 +1981,14 @@ class PlanFormViewModel(
             when (val outcome = planEditRepository.previewExamChange(plan, wire, sources, now, busyTimes)) {
                 is PlanEditOutcome.Success -> if (plan(ordinal) == plan) {
                     _examChange.value = ExamChangeState.Preview(ordinal, date, outcome.value, beyond.map { it.scheduleId }.toSet())
-                } else _examChange.value = ExamChangeState.Failed(ordinal, date, "계획이 바뀌었어요. 다시 시도해주세요.")
-                is PlanEditOutcome.Failure -> _examChange.value = ExamChangeState.Failed(ordinal, date, examChangeMessage(outcome.error))
+                } else {
+                    finishTask(TrackedTask.ExamChange, TaskResult.ExpectedRejection, TaskReason.StalePlan)
+                    _examChange.value = ExamChangeState.Failed(ordinal, date, "계획이 바뀌었어요. 다시 시도해주세요.")
+                }
+                is PlanEditOutcome.Failure -> {
+                    finishTask(TrackedTask.ExamChange, taskOutcome(outcome.error))
+                    _examChange.value = ExamChangeState.Failed(ordinal, date, examChangeMessage(outcome.error))
+                }
             }
         }
         return true
@@ -1996,9 +2005,15 @@ class PlanFormViewModel(
     }
 
     fun closeExamChange() {
-        if (_examChange.value.let { it is ExamChangeState.Loading || it is ExamChangeState.Saving }) return
+        val state = _examChange.value
+        if (state is ExamChangeState.Loading || state is ExamChangeState.Saving) return
+        // Closing an unapplied preview cancels the attempt; Done and Failed already finished it.
+        if (state is ExamChangeState.Preview) finishTask(editTask(state.kind), TaskResult.Cancelled)
         _examChange.value = null
     }
+
+    private fun editTask(kind: PlanEditKind) =
+        if (kind == PlanEditKind.Remaining) TrackedTask.RemainingStudy else TrackedTask.ExamChange
 
     private fun saveExamChange(plan: SessionPlan, wire: String?, date: LocalDate, preview: ExamChangeState.Preview?) {
         val ordinal = plan.ordinal
@@ -2007,6 +2022,7 @@ class PlanFormViewModel(
         viewModelScope.launch {
             if (!commit(unresolved(ordinal, null), inFlightAdjustment = ordinal)) {
                 pendingWrite = PendingLocalWrite(committedSnapshot)
+                finishTask(editTask(kind), TaskResult.Failure, TaskReason.LocalStorage)
                 _examChange.value = ExamChangeState.Failed(ordinal, date, "이 기기에 저장하지 못해 요청을 보내지 않았어요.", kind)
                 return@launch
             }
@@ -2022,6 +2038,7 @@ class PlanFormViewModel(
                     if (_adjustment.value.planOrdinal == ordinal) _adjustment.value = AdjustmentSelection(planOrdinal = ordinal)
                     pendingAdjustment = null
                     acceptedManualReview = null
+                    finishTask(editTask(kind), TaskResult.Success)
                     _examChange.value = ExamChangeState.Done(ordinal, date, preview?.preview?.placements?.size ?: 0, kind)
                     write(PendingLocalWrite(PlanSnapshot(_plans.value, creationDraft = _committedDraft.value, nextOrdinal = nextOrdinal)))
                 }
@@ -2035,6 +2052,7 @@ class PlanFormViewModel(
                     }
                     updatePlan(ordinal) { it.copy(recovery = recovery, recoveryScheduleId = null) }
                     commit(_plans.value)
+                    finishTask(editTask(kind), taskOutcome(error))
                     _examChange.value = ExamChangeState.Failed(ordinal, date, examChangeMessage(error), kind)
                 }
             }
@@ -2066,6 +2084,7 @@ class PlanFormViewModel(
         val work = runCatching { RemainingStudy.calculate(plan) }.getOrNull() ?: return false
         val pending = work.contributions.filter { it.remainingMinutes > 0 }
         if (pending.isEmpty()) return false
+        startTask(TrackedTask.RemainingStudy)
         _examChange.value = ExamChangeState.Loading(ordinal, exam, PlanEditKind.Remaining)
         viewModelScope.launch {
             val now = currentMinute()
@@ -2074,9 +2093,14 @@ class PlanFormViewModel(
             when (val outcome = planEditRepository.previewExamChange(plan, null, sources, now, examChangeBusy(ordinal, now, examTime))) {
                 is PlanEditOutcome.Success -> _examChange.value = if (plan(ordinal) == plan) {
                     ExamChangeState.Preview(ordinal, exam, outcome.value, sources.map { it.scheduleId }.toSet(), PlanEditKind.Remaining)
-                } else ExamChangeState.Failed(ordinal, exam, "계획이 바뀌었어요. 다시 시도해주세요.", PlanEditKind.Remaining)
-                is PlanEditOutcome.Failure ->
+                } else {
+                    finishTask(TrackedTask.RemainingStudy, TaskResult.ExpectedRejection, TaskReason.StalePlan)
+                    ExamChangeState.Failed(ordinal, exam, "계획이 바뀌었어요. 다시 시도해주세요.", PlanEditKind.Remaining)
+                }
+                is PlanEditOutcome.Failure -> {
+                    finishTask(TrackedTask.RemainingStudy, taskOutcome(outcome.error))
                     _examChange.value = ExamChangeState.Failed(ordinal, exam, examChangeMessage(outcome.error), PlanEditKind.Remaining)
+                }
             }
         }
         return true
@@ -2221,8 +2245,10 @@ class PlanFormViewModel(
         confirmOutside: Boolean, confirmOverlap: Boolean,
     ): SessionEditResult {
         val plan = plan(ordinal) ?: return SessionEditResult.Failed("계획을 찾을 수 없어요.")
+        val attempt = startTask(TrackedTask.SessionEdit)
         if (!commit(unresolved(ordinal, null), inFlightAdjustment = ordinal)) {
             pendingWrite = PendingLocalWrite(committedSnapshot)
+            finishTask(attempt, TaskResult.Failure, TaskReason.LocalStorage)
             return SessionEditResult.Failed("이 기기에 저장하지 못해 요청을 보내지 않았어요.")
         }
         val now = currentMinute()
@@ -2235,11 +2261,13 @@ class PlanFormViewModel(
                 pendingAdjustment = null
                 acceptedManualReview = null
                 write(PendingLocalWrite(PlanSnapshot(_plans.value, creationDraft = _committedDraft.value, nextOrdinal = nextOrdinal)))
+                finishTask(attempt, TaskResult.Success)
                 SessionEditResult.Saved
             }
             is PlanEditOutcome.Failure -> {
                 val error = outcome.error
                 val reason = (error as? ApiError.ManualMoveRejected)?.reason
+                finishTask(attempt, taskOutcome(error))
                 val recovery = when {
                     error == ApiError.PlanNotFound -> PlanRecovery.Missing
                     error.requiresReload() || error is ApiError.ServerFailure || error is ApiError.ServerUnavailable -> PlanRecovery.ReloadRequired
@@ -2609,7 +2637,8 @@ class PlanFormViewModel(
         updatePlan(ordinal) { updated }
         val candidate = _plans.value
         _storage.value = PlanStorage.Saving
-        viewModelScope.launch { commit(candidate) }
+        val attempt = startTask(TrackedTask.StudyCheckIn)
+        viewModelScope.launch { commit(candidate, attempt = attempt) }
         return true
     }
 
