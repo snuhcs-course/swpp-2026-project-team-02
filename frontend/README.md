@@ -465,9 +465,9 @@ the live variant with:
 
 For a USB-connected device, run `adb reverse tcp:8000 tcp:8000` and set the
 build property to `http://127.0.0.1:8000/api/v1`. Debug builds allow cleartext
-HTTP to `10.0.2.2`, `127.0.0.1`, `localhost`, and the assigned deployment host
-`swpp26t02.147-46-242-174.sslip.io`. Release builds allow cleartext HTTP only
-to that deployment host. API keys stay in the backend; the app never calls the
+HTTP to `10.0.2.2`, `127.0.0.1`, `localhost`, and the legacy deployment host
+`swpp26t02.147-46-242-174.sslip.io`. Release builds allow no cleartext HTTP;
+the public API is `https://team2.swpp-2026-b.snu.ac.kr/api/v1`. API keys stay in the backend; the app never calls the
 model provider directly. The live API contract is unchanged by the model choice.
 
 The signed release APK for the public endpoint is built by the `Prod APK`
@@ -480,7 +480,7 @@ source commit with any result, since a local debug build is a different APK.
 A live debug build can target the public server directly:
 
 ```bash
-./gradlew :app:assembleLiveDebug -PlicensePlanner.apiBaseUrl=http://swpp26t02.147-46-242-174.sslip.io/api/v1 --no-daemon
+./gradlew :app:assembleLiveDebug -PlicensePlanner.apiBaseUrl=https://team2.swpp-2026-b.snu.ac.kr/api/v1 --no-daemon
 adb install -r app/build/outputs/apk/live/debug/app-live-debug.apk
 ```
 
@@ -497,17 +497,17 @@ guide](../deploy/README.md) for whether the public server enforces device tokens
 ### Live release builds
 
 Before packaging, `assembleLiveRelease` and `bundleLiveRelease` check
-`licensePlanner.apiBaseUrl`. It must be an absolute `http://` or `https://` URL
-with a host. HTTP is accepted only for a host that
-`app/src/release/res/xml/network_security_config.xml` permits for cleartext
-(currently `swpp26t02.147-46-242-174.sslip.io`). Host case, port, and a trailing
+`licensePlanner.apiBaseUrl`. It must be an absolute `https://` URL with a host;
+HTTP would be accepted only for a host that
+`app/src/release/res/xml/network_security_config.xml` permits for cleartext,
+and it currently permits none. Host case, port, and a trailing
 slash do not matter. Any HTTPS host is accepted; the build does not contact it,
 so passing does not prove that the server is reachable or its certificate valid.
-The default emulator URL, `localhost`, the raw server IP, and other HTTP hosts fail
-the build with the allowed host named. Debug and demo builds are not checked.
+The default emulator URL, `localhost`, the raw server IP, and every other HTTP URL
+fail the build. Debug and demo builds are not checked.
 
 ```bash
-./gradlew assembleLiveRelease -PlicensePlanner.apiBaseUrl=http://swpp26t02.147-46-242-174.sslip.io/api/v1
+./gradlew assembleLiveRelease -PlicensePlanner.apiBaseUrl=https://team2.swpp-2026-b.snu.ac.kr/api/v1
 ```
 
 Release signing uses four properties: `licensePlanner.releaseStoreFile`,
@@ -529,7 +529,7 @@ before building a candidate, and confirm the result with
 `aapt2 dump badging <apk>`:
 
 ```bash
-./gradlew assembleLiveRelease -PlicensePlanner.apiBaseUrl=http://swpp26t02.147-46-242-174.sslip.io/api/v1 -PlicensePlanner.versionCode=7
+./gradlew assembleLiveRelease -PlicensePlanner.apiBaseUrl=https://team2.swpp-2026-b.snu.ac.kr/api/v1 -PlicensePlanner.versionCode=7
 ```
 
 The `Prod APK` workflow passes `GITHUB_RUN_NUMBER` plus the repository variable
@@ -578,7 +578,7 @@ version-code and signing properties as for a live release:
 
 ```bash
 ./gradlew assembleLiveEvaluator \
-  -PlicensePlanner.apiBaseUrl=http://swpp26t02.147-46-242-174.sslip.io/api/v1 \
+  -PlicensePlanner.apiBaseUrl=https://team2.swpp-2026-b.snu.ac.kr/api/v1 \
   -PlicensePlanner.evaluatorFirebaseConfig=/path/outside/repo/google-services.json \
   -PlicensePlanner.evaluatorPhase=alpha -PlicensePlanner.versionCode=<allocated code>
 ```
@@ -604,7 +604,7 @@ sheet. A Beta build looks like this:
 
 ```bash
 ./gradlew assembleLiveEvaluator \
-  -PlicensePlanner.apiBaseUrl=http://swpp26t02.147-46-242-174.sslip.io/api/v1 \
+  -PlicensePlanner.apiBaseUrl=https://team2.swpp-2026-b.snu.ac.kr/api/v1 \
   -PlicensePlanner.evaluatorFirebaseConfig=/path/outside/repo/google-services.json \
   -PlicensePlanner.evaluatorPhase=beta -PlicensePlanner.versionCode=<allocated code> \
   -PlicensePlanner.evaluatorFeedbackUrl='<form prefill URL>' \

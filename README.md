@@ -87,8 +87,8 @@ verifies live model planning, production activity wiring or physical devices.
 
 ## Deployment
 
-The public API is `http://swpp26t02.147-46-242-174.sslip.io/api/v1`, served by
-the shared CPU server through Nginx. Its systemd and Nginx templates, how to
+The public API is `https://team2.swpp-2026-b.snu.ac.kr/api/v1` (HTTPS, terminated by the
+school gateway), served by the shared CPU server through Nginx. Its systemd and Nginx templates, how to
 inspect the installed revision before an update, plan backups, the read-only
 public check and the signed release APK are documented in
 [`deploy/README.md`](deploy/README.md). This checkout does not establish which

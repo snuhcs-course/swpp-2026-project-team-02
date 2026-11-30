@@ -6,7 +6,7 @@ import json
 from urllib.request import urlopen
 
 
-DEFAULT_BASE_URL = "http://swpp26t02.147-46-242-174.sslip.io/api/v1"
+DEFAULT_BASE_URL = "https://team2.swpp-2026-b.snu.ac.kr/api/v1"
 CERTIFICATION_ID = "computer_specialist_level_2"
 
 

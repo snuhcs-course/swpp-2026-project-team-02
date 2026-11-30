@@ -210,8 +210,8 @@ abstract class ValidateLiveReleaseApiBaseUrl : DefaultTask() {
                 val allowed = cleartextDomains.joinToString { it.first }
                 throw GradleException(
                     "$name uses HTTP host '$host', which the release network policy blocks. Use " +
-                        "an allowed HTTP host ($allowed), for example " +
-                        "http://${cleartextDomains.firstOrNull()?.first}/api/v1, or an https:// endpoint.",
+                        (if (allowed.isEmpty()) "an https:// endpoint, for example https://team2.swpp-2026-b.snu.ac.kr/api/v1."
+                        else "an allowed HTTP host ($allowed) or an https:// endpoint."),
                 )
             }
         }
