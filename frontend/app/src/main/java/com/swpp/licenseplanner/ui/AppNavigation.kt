@@ -71,6 +71,8 @@ import com.swpp.licenseplanner.ui.screens.PlanDetailActions
 import com.swpp.licenseplanner.ui.screens.CalendarExamPreview
 import com.swpp.licenseplanner.ui.screens.HomeCalendarNotice
 import com.swpp.licenseplanner.ui.screens.RenamePlanDialog
+import com.swpp.licenseplanner.ui.screens.reassessmentChangedText
+import com.swpp.licenseplanner.ui.screens.reassessmentStopText
 import com.swpp.licenseplanner.ui.screens.DeletePlanDialog
 import com.swpp.licenseplanner.ui.screens.AddSessionDialog
 import com.swpp.licenseplanner.ui.screens.CalendarNewPlanPreview
@@ -532,6 +534,45 @@ fun AppNavigation(
         )
     }
     val examChange by viewModel.examChange.collectAsStateWithLifecycle()
+    // The plan whose 자가 진단 preview is shown on the calendar, to return to afterwards.
+    var reassessReturn by rememberSaveable { mutableStateOf<Int?>(null) }
+    fun finishReassessPreview() {
+        val ordinal = reassessReturn
+        if (viewModel.closeReassessment() || reassessment == null) {
+            reassessReturn = null
+            if (ordinal != null && viewModel.plans.value.any { it.ordinal == ordinal }) nav.go(Routes.planDetail(ordinal))
+        }
+    }
+    if (reassessReturn != null) when (val state = reassessment) {
+        is ReassessmentState.Done -> AlertDialog(
+            onDismissRequest = {},
+            confirmButton = { TextButton(onClick = ::finishReassessPreview, enabled = state.save != MoveSave.Saving) { Text("확인") } },
+            dismissButton = if (state.save == MoveSave.Unsaved) ({ TextButton(onClick = viewModel::retrySave) { Text("다시 저장하기") } }) else null,
+            title = { Text("자가 진단을 반영했어요") },
+            text = {
+                Text((if (state.preview.timeAdjustment == null) reassessmentChangedText(changedPieces(state.preview).size)
+                    else "남은 공부 시간을 ${state.preview.totalMinutes}분으로 줄였어요") + ". " + when (state.save) {
+                    MoveSave.Saving -> "기기에 저장하는 중이에요."
+                    MoveSave.Saved -> "기기에 저장했어요."
+                    MoveSave.Unsaved -> "기기에 저장하지 못했어요. 다시 저장해 주세요."
+                })
+            },
+        )
+        is ReassessmentState.Stopped, is ReassessmentState.Invalid -> AlertDialog(
+            onDismissRequest = ::finishReassessPreview,
+            confirmButton = { TextButton(onClick = ::finishReassessPreview) { Text("확인") } },
+            title = { Text("자가 진단을 반영하지 못했어요") },
+            text = {
+                Text(when (state) {
+                    is ReassessmentState.Stopped -> reassessmentStopText(state).let { "${it.first}. ${it.second}" }
+                    is ReassessmentState.Invalid -> state.message
+                    else -> ""
+                })
+            },
+        )
+        null -> LaunchedEffect(Unit) { reassessReturn = null }
+        else -> Unit
+    }
     val sessionDeletion by viewModel.sessionDeletion.collectAsStateWithLifecycle()
     val pendingPlanDeletion by viewModel.pendingPlanDeletion.collectAsStateWithLifecycle()
     val sessionEditNotice by viewModel.sessionEditNotice.collectAsStateWithLifecycle()
@@ -701,7 +742,23 @@ fun AppNavigation(
                             name = plan.displayName)
                     }
                 },
-                examPreview = examPreviewState?.let { shown ->
+                examPreview = reassessReturn?.let { ordinal ->
+                    val state = reassessment
+                    val preview = (state as? ReassessmentState.Preview)?.preview ?: (state as? ReassessmentState.Committing)?.preview
+                    preview?.let {
+                        val changed = changedPieces(it)
+                        val exam = viewModel.plans.value.firstOrNull { plan -> plan.ordinal == ordinal }
+                            ?.let { plan -> WireDateTime.parseOrNull(plan.original.examDate)?.toLocalDate() } ?: viewModel.currentLocalDate()
+                        CalendarExamPreview(ordinal, it.rows, changed.map { piece -> piece.second.scheduleId }.toSet(), exam, exam,
+                            changed.size, 0, saving = state is ReassessmentState.Committing,
+                            onApply = { viewModel.confirmReassessment() }, onCancel = ::finishReassessPreview, remaining = true,
+                            eyebrow = "자가 진단 반영 미리보기",
+                            summary = (if (it.timeAdjustment == null) "새 진단 점수에 맞춰 남은 공부 일정 ${changed.size}개의 주제를 바꿔요."
+                                else "새 진단 점수에 맞춰 남은 공부를 ${it.totalMinutes}분으로 줄이고 주제를 바꿔요.") +
+                                (it.rationale?.takeIf { r -> r.isNotBlank() }?.let { r -> " $r" } ?: ""),
+                            applyLabel = "이대로 바꾸기", cancelLabel = "바꾸지 않기")
+                    }
+                } ?: examPreviewState?.let { shown ->
                     val before = viewModel.plans.value.firstOrNull { it.ordinal == shown.ordinal }
                         ?.let { WireDateTime.parseOrNull(it.original.examDate)?.toLocalDate() } ?: shown.examDate
                     CalendarExamPreview(shown.ordinal, shown.preview.rows, shown.preview.placements.map { it.scheduleId }.toSet(),
@@ -1260,6 +1317,18 @@ fun AppNavigation(
             val current = reassessment
             fun close() {
                 if (nav.canGoBack(entry) && viewModel.closeReassessment()) nav.goBack(entry)
+            }
+            // A preview with changes is shown on the calendar, like the other plan previews.
+            LaunchedEffect(current) {
+                val shown = current as? ReassessmentState.Preview ?: return@LaunchedEffect
+                if (!shown.preview.hasChanges || !nav.canGoBack(entry)) return@LaunchedEffect
+                reassessReturn = shown.source.ordinal
+                val changed = changedPieces(shown.preview).map { it.second }
+                val first = changed.mapNotNull { WireDateTime.parseOrNull(it.startDate) }.minOrNull()?.toLocalDate()
+                viewModel.calendarHome.planReturn = null
+                viewModel.calendarHome.conflictReturn = false
+                viewModel.calendarHome.show(CalendarView.Month, first ?: viewModel.currentLocalDate())
+                nav.popBackStack(Routes.HOME, false)
             }
             if (current == null) {
                 LaunchedEffect(entry) { nav.goBackAfterResume(entry) }

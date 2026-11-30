@@ -144,6 +144,11 @@ internal class CalendarExamPreview(
     val onCancel: () -> Unit,
     /** Only the remaining study moves; the exam date stays. */
     val remaining: Boolean = false,
+    /** Texts for other previews on the same sheet (자가 진단); null keeps the exam or replan texts. */
+    val eyebrow: String? = null,
+    val summary: String? = null,
+    val applyLabel: String = "적용하기",
+    val cancelLabel: String = "취소",
 )
 
 @Composable
@@ -151,7 +156,7 @@ internal fun ExamPreviewSheet(preview: CalendarExamPreview) {
     Surface(Modifier.fillMaxWidth().testTag("exam-preview-sheet"), shape = RoundedCornerShape(topStart = 25.dp, topEnd = 25.dp),
         color = Color.White, shadowElevation = 14.dp) {
         Column(Modifier.padding(start = 23.dp, end = 23.dp, top = 18.dp, bottom = 14.dp)) {
-            Text(if (preview.remaining) "남은 공부 다시 배치 미리보기" else "시험일 변경 미리보기", fontSize = 11.sp,
+            Text(preview.eyebrow ?: if (preview.remaining) "남은 공부 다시 배치 미리보기" else "시험일 변경 미리보기", fontSize = 11.sp,
                 color = ExamGreen, fontWeight = FontWeight.SemiBold)
             if (!preview.remaining) Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 ExamDateBox("변경 전 시험일", preview.before, Modifier.weight(1f), Color(0xFFF5F5F7), Color(0xFFE8E8EB))
@@ -160,15 +165,15 @@ internal fun ExamPreviewSheet(preview: CalendarExamPreview) {
             } else Text("시험일 ${calendarLongDate(preview.after)}까지", Modifier.padding(top = 6.dp), fontSize = 17.sp,
                 fontWeight = FontWeight.SemiBold, color = ExamInk)
             val pieces = if (preview.placed.size != preview.moved) " 일정 ${preview.placed.size}개로" else ""
-            Text((if (preview.remaining) "남은 공부가 있는 일정 ${preview.moved}개를$pieces 지금부터 다시 배치해요."
+            Text((preview.summary ?: if (preview.remaining) "남은 공부가 있는 일정 ${preview.moved}개를$pieces 지금부터 다시 배치해요."
                 else "새 시험일 뒤의 학습 일정 ${preview.moved}개를$pieces 다시 배치해요.") +
                 (if (preview.shortened > 0) " 30분보다 짧아지는 일정 ${preview.shortened}개가 있어요." else ""),
                 Modifier.padding(top = 12.dp), fontSize = 12.sp, lineHeight = 19.sp, color = Color(0xFF555555))
-            Text("깜빡이는 일정이 바뀔 자리예요. 적용하기를 눌러야 실제 일정이 바뀝니다.", Modifier.padding(top = 4.dp),
+            Text("깜빡이는 일정이 바뀔 자리예요. ${preview.applyLabel}를 눌러야 실제 일정이 바뀝니다.", Modifier.padding(top = 4.dp),
                 fontSize = 11.sp, lineHeight = 18.sp, color = Color(0xFF999999))
             Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                FlatButton("취소", Modifier.weight(1f), Color(0xFFEEEEF1), ExamInk, enabled = !preview.saving, onClick = preview.onCancel)
-                FlatButton(if (preview.saving) "적용하는 중…" else "적용하기", Modifier.weight(1f), ExamGreen, Color.White,
+                FlatButton(preview.cancelLabel, Modifier.weight(1f), Color(0xFFEEEEF1), ExamInk, enabled = !preview.saving, onClick = preview.onCancel)
+                FlatButton(if (preview.saving) "적용하는 중…" else preview.applyLabel, Modifier.weight(1f), ExamGreen, Color.White,
                     enabled = !preview.saving, busy = preview.saving, onClick = preview.onApply)
             }
         }
