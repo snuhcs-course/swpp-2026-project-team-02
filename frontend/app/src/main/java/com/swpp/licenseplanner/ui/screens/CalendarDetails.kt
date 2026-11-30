@@ -87,6 +87,10 @@ internal fun SessionDetailScreen(
     onRecord: ((Int) -> Boolean)? = null,
     /** Opens the session on the calendar to move it; null when it can no longer move. */
     onEditTime: (() -> Unit)? = null,
+    /** Finds a free time and opens it as a move proposal on the calendar. */
+    onAutoMove: (() -> Unit)? = null,
+    autoMoving: Boolean = false,
+    autoMessage: String? = null,
 ) {
     var confirmDelete by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
     if (confirmDelete && session != null && onDelete != null) DeleteSessionDialog(session.topic.ifBlank { "학습 일정" },
@@ -127,11 +131,20 @@ internal fun SessionDetailScreen(
                         Text("이어서 공부할 시간 · ${freeTimeLabel(it.start, it.end)}", fontSize = 12.sp, color = Color(0xFF4F775A))
                     }
                     androidx.compose.foundation.layout.Spacer(Modifier.height(16.dp))
-                    if (onEditTime != null) Text("날짜·시간 수정", Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                        .border(1.dp, Color(0xFFDCE3DE), RoundedCornerShape(10.dp)).clickable(role = Role.Button, onClick = onEditTime)
-                        .padding(vertical = 11.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF52685A),
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                    else Text("지난 일정은 기록으로 보관되어 날짜와 시간을 수정할 수 없어요.", fontSize = 11.sp, color = Color(0xFF999999))
+                    if (onEditTime != null) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("날짜·시간 수정", Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
+                                .border(1.dp, Color(0xFFDCE3DE), RoundedCornerShape(10.dp)).clickable(role = Role.Button, onClick = onEditTime)
+                                .padding(vertical = 11.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF52685A),
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                            if (onAutoMove != null) Text(if (autoMoving) "찾는 중…" else "자동으로 옮기기", Modifier.weight(1f)
+                                .clip(RoundedCornerShape(10.dp)).border(1.dp, Color(0xFFDCE3DE), RoundedCornerShape(10.dp))
+                                .clickable(enabled = !autoMoving, role = Role.Button, onClick = onAutoMove)
+                                .padding(vertical = 11.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF52685A),
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        }
+                        if (autoMessage != null) Text(autoMessage, Modifier.padding(top = 8.dp), fontSize = 12.sp, color = Color(0xFFC23039))
+                    } else Text("지난 일정은 기록으로 보관되어 날짜와 시간을 수정할 수 없어요.", fontSize = 11.sp, color = Color(0xFF999999))
                 }
                 if (unsaved) Note(UNSAVED_REPORT, Modifier.padding(top = 10.dp, start = 8.dp))
                 if (!canReport) {

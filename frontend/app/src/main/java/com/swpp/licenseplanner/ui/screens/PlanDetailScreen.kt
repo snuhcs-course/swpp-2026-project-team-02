@@ -81,6 +81,10 @@ internal class PlanDetailActions(
     val onEditExam: (() -> Unit)? = null,
     val onRename: (() -> Unit)? = null,
     val onDelete: (() -> Unit)? = null,
+    val onRegenerate: (() -> Unit)? = null,
+    val regenerationReason: String? = null,
+    /** Reopens this plan's inputs to make another plan; only for the plan the form still holds. */
+    val onEditInputs: (() -> Unit)? = null,
 )
 
 private val DetailBackground = Color(0xFFF7F7F8)
@@ -123,8 +127,6 @@ internal fun PlanDetailScreen(plan: SessionPlan, stats: PlanStatistics, today: L
         OutlineAction("자가 진단", actions.reassessmentReason == null, actions.onReassess)
         Spacer(Modifier.height(10.dp))
         OutlineAction("캘린더로 내보내기", actions.exportEnabled, actions.onExport, icon = CalendarIcon.Calendar)
-        Spacer(Modifier.height(10.dp))
-        OutlineAction("주별 일정 · 계획 관리", true, actions.onManage)
         Spacer(Modifier.height(22.dp))
         Card {
             ProgressComparison(overall, "전체 학습 진행률")
@@ -143,6 +145,17 @@ internal fun PlanDetailScreen(plan: SessionPlan, stats: PlanStatistics, today: L
         ScheduleSection(overall.studies, filter, expanded, onToggle = { expanded = !expanded }, onLocate = actions.onLocate,
             note = if (filter != null) "선택한 상태를 다시 누르면 전체 일정을 보여줘요. 일정을 누르면 해당 주 보기로 이동해요."
             else "상태별 개수를 누르면 상태별 일정을 볼 수 있어요. 일정을 누르면 해당 주 보기로 이동해요.")
+        if (actions.onRegenerate != null || actions.onEditInputs != null) {
+            SectionHeading("계획 관리")
+            Card {
+                actions.onRegenerate?.let {
+                    ManageRow("이 계획 다시 만들기", actions.regenerationReason ?: "같은 입력으로 계획을 새로 만들어 지금 계획을 바꿔요.",
+                        actions.regenerationReason == null, it)
+                }
+                if (actions.onRegenerate != null && actions.onEditInputs != null) HorizontalDivider(color = Color(0xFFEEEEEE))
+                actions.onEditInputs?.let { ManageRow("입력 바꿔 새 계획 만들기", "이 계획의 날짜와 공부 시간을 불러와 고친 뒤 새 계획을 만들어요.", true, it) }
+            }
+        }
     }
 }
 
@@ -579,4 +592,16 @@ private fun EmptyNote(text: String) {
 internal fun ToolbarIcon(icon: CalendarIcon, label: String, onClick: () -> Unit) {
     Box(Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClick)
         .semantics { contentDescription = label }, contentAlignment = Alignment.Center) { CalendarIconGlyph(icon, size = 21.dp) }
+}
+
+@Composable
+private fun ManageRow(title: String, body: String, enabled: Boolean, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(vertical = 13.dp)
+        .semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (enabled) Color(0xFF202124) else Color(0xFFAAAAAA))
+            Text(body, Modifier.padding(top = 4.dp), fontSize = 11.sp, lineHeight = 17.sp, color = NoteGray)
+        }
+        Text("›", Modifier.padding(start = 10.dp), fontSize = 18.sp, color = Color(0xFFAAAAAA))
+    }
 }

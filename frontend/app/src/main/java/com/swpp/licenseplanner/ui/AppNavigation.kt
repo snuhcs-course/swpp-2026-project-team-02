@@ -824,6 +824,8 @@ fun AppNavigation(
                     onKeep = conflict?.takeIf { notices[ordinal]?.conflicts?.matches?.any { match -> match.target.scheduleId == scheduleId } == true }
                         ?.let { { viewModel.keepCurrentConflict(ordinal, scheduleId); Unit } },
                 )
+                val movable = listed.firstOrNull { it.planOrdinal == ordinal && it.id == scheduleId }
+                    ?.let { canStartCalendarMove(it, plan, viewModel.currentLocalDateTime()) && storage == PlanStorage.Ready } == true
                 SessionDetailScreen(
                     conflict = conflict,
                     conflictFix = fix,
@@ -840,9 +842,10 @@ fun AppNavigation(
                     onRetrySave = viewModel::retrySave,
                     onBack = { nav.goBack(entry) },
                     onRecord = { percent -> viewModel.quickCheckIn(ordinal, scheduleId, percent) },
-                    onEditTime = listed.firstOrNull { it.planOrdinal == ordinal && it.id == scheduleId }
-                        ?.takeIf { canStartCalendarMove(it, plan, viewModel.currentLocalDateTime()) && storage == PlanStorage.Ready }
-                        ?.let { { if (nav.canGoBack(entry)) openOnCalendar(null) } },
+                    onEditTime = if (movable) ({ if (nav.canGoBack(entry)) openOnCalendar(null) }) else null,
+                    onAutoMove = if (movable) fix.onAuto else null,
+                    autoMoving = fixSearching,
+                    autoMessage = fixMessage.takeIf { conflict == null },
                     onDelete = if (viewModel.canDeleteSession(ordinal, scheduleId)) ({
                         val title = sessions.firstOrNull { it.scheduleId == scheduleId }?.topic?.ifBlank { null } ?: "학습 일정"
                         if (viewModel.deleteSession(ordinal, scheduleId, title)) nav.goBack(entry)
@@ -1077,6 +1080,11 @@ fun AppNavigation(
                     onTopic = { nav.go(Routes.planTopic(plan.ordinal, it)) },
                     onLocate = { locateFromPlan(plan.ordinal, it, listOf(route)) },
                     onEditExam = if (plan.isDemo) null else ({ examDialog = true }),
+                    onRegenerate = { viewModel.startRegeneration(plan.ordinal) },
+                    regenerationReason = viewModel.regenerationBlockReason(plan.ordinal),
+                    onEditInputs = if (viewModel.generatedPlan.value == plan.ordinal) ({
+                        if (viewModel.startInputEdit(plan.ordinal)) nav.resumeCreation(CreationStep.AVAILABILITY)
+                    }) else null,
                     onRename = { renameDialog = true },
                     onDelete = { deleteDialog = true },
                 ))

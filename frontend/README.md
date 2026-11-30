@@ -20,7 +20,7 @@ start and exam date with D-N, overall progress against the expected progress
 counts by report status, time per topic, and the collapsible session list. A
 status filters the list; a session opens its week outlined, with a button back
 to the detail. Topics open their own progress and sessions. 주별 일정 · 계획 관리
-opens the previous plan screen (adjust, reports, delete). The drawer marks a
+is gone; the plan management box at the bottom offers 이 계획 다시 만들기 and, for the plan just made, 입력 바꿔 새 계획 만들기. The drawer marks a
 plan that is behind with a red dot.
 
 The detail's ✎ renames the plan (1–40 characters, kept only on this device;
