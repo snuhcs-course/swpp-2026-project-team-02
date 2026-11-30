@@ -35,9 +35,10 @@ class DemoRemainingStudyRepositoryTest {
         val source = fixture.plan().copy(original = fixture.original.copy(preparationStart = "2026/11/16/00/00", examDate = "2026/11/16/18/00",
             weeklyAvailability = mapOf("sunday" to listOf(TimeWindow("23:00", durationMinutes = 1200))),
             availabilityOverrides = mapOf("2026/11/16" to emptyMap())),
-            current = StudyPlanResponse(listOf(fixture.row(1, end = "2026/11/16/18/59"))), checkIns = emptyMap())
+            current = StudyPlanResponse(listOf(fixture.row(1, end = "2026/11/16/18/55"))), checkIns = emptyMap())
         val rows = (replan(source) as AdjustmentOutcome.Success).response.schedules
-        assertEquals("2026/11/16/17/01", rows.single().startDate)
+        // The minute after now (17:01) moves to the 5-minute grid, and the 55 minutes end exactly at the exam.
+        assertEquals("2026/11/16/17/05", rows.single().startDate)
         assertEquals("2026/11/16/18/00", rows.single().endDate)
     }
 

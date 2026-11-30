@@ -133,9 +133,10 @@ class RemainingPlacementTests(unittest.TestCase):
         self.assertEqual(as_rows(forward)["study-10"][0], "2026/11/18/23/00")
 
     def test_lower_bound_is_the_latest_of_preparation_replan_from_and_next_minute(self):
+        # The next minute after now (18:11) then moves to the next 5-minute mark.
         rows = [row("study-1", "2026/11/16/18/00", "2026/11/16/18/30", "함수")]
         cases = [
-            (datetime(2026, 11, 16, 18, 10), datetime(2026, 11, 16, 18, 0), PREPARATION, "2026/11/16/18/11"),
+            (datetime(2026, 11, 16, 18, 10), datetime(2026, 11, 16, 18, 0), PREPARATION, "2026/11/16/18/15"),
             (datetime(2026, 11, 16, 17, 0), datetime(2026, 11, 16, 18, 20), PREPARATION, "2026/11/16/18/20"),
             (datetime(2026, 11, 16, 17, 0), datetime(2026, 11, 16, 17, 0), datetime(2026, 11, 16, 19, 0),
              "2026/11/16/19/00"),
@@ -149,7 +150,7 @@ class RemainingPlacementTests(unittest.TestCase):
     def test_previous_day_overnight_window_is_used_after_midnight(self):
         after_midnight = datetime(2026, 11, 19, 0, 10)
         result = place(entries(), ("study-4", 30, "study-4"), now=after_midnight, replan_from=after_midnight)
-        self.assertEqual(as_rows(result)["study-4"][:2], ("2026/11/19/00/11", "2026/11/19/00/41"))
+        self.assertEqual(as_rows(result)["study-4"][:2], ("2026/11/19/00/15", "2026/11/19/00/45"))
 
     def test_empty_override_week_is_skipped_and_exam_end_is_inclusive(self):
         late = datetime(2026, 11, 19, 2, 0)

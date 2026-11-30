@@ -16,7 +16,8 @@ from study_availability import AvailabilityContext
 from .models import ScheduleEntry
 from .schedule_logic import ManualMoveError, classify_schedule_id, fits_one_window, intervals_overlap
 from .settings import STUDY_ID_PREFIX
-from .study_sessions import MIN_STUDY_SESSION_MINUTES, keeps_study_sessions, next_placement_start
+from .study_sessions import (MIN_STUDY_SESSION_MINUTES, PLACEMENT_STEP_MINUTES, floor_to_step, keeps_study_sessions,
+                             next_placement_start, placement_start)
 
 NEXT_MINUTE = timedelta(minutes=1)
 
@@ -79,26 +80,27 @@ def _earliest_fit(lower_bound: datetime, duration: timedelta, busy: list[Schedul
     """Earliest start at or after ``lower_bound`` whose whole interval lies in one window before the exam.
 
     After rejecting a free start, try the next row end or a start immediately
-    before a study row.
+    before a study row. Candidates are snapped to the placement grid unless
+    they continue a study row back to back.
     """
     day = lower_bound.date()
     while datetime.combine(day, time()) < exam_date:
         for window_start, window_end in availability.windows_for(day):
             window_end = min(window_end, exam_date)
-            start = max(lower_bound, window_start)
+            start = placement_start(max(lower_bound, window_start), busy)
             while start + duration <= window_end:
                 conflict = next((entry for entry in busy if intervals_overlap(
                     start, start + duration, entry.start_datetime, entry.end_datetime)), None)
                 if conflict is not None:
                     # Any start before this busy row's end would still overlap it.
-                    start = conflict.end_datetime
+                    start = placement_start(conflict.end_datetime, busy)
                     continue
                 if accept is None or accept(start):
                     return start
                 next_start = next_placement_start(start, duration, busy)
                 if next_start is None:
                     break
-                start = next_start
+                start = placement_start(next_start, busy)
         day += timedelta(days=1)
     return None
 
@@ -186,6 +188,15 @@ class RemainingPlacement:
     source_schedule_id: str
 
 
+def _on_grid(start: datetime, end: datetime, busy: list[ScheduleEntry]):
+    """The part of a free interval from its snapped start to the last grid mark (or a study row start)."""
+    start = placement_start(start, busy)
+    if not any(entry.schedule_type == "study" and entry.start_datetime == end for entry in busy):
+        end = floor_to_step(end)
+    if start < end:
+        yield start, end
+
+
 def _free_segments(lower_bound: datetime, busy: list[ScheduleEntry], availability: AvailabilityContext,
                    exam_date: datetime):
     """Yield free (start, end) intervals inside the effective windows, in time order, before the exam."""
@@ -203,19 +214,19 @@ def _free_segments(lower_bound: datetime, busy: list[ScheduleEntry], availabilit
                     break
                 if intervals_overlap(start, end, entry.start_datetime, entry.end_datetime):
                     if entry.start_datetime > start:
-                        yield start, entry.start_datetime
+                        yield from _on_grid(start, entry.start_datetime, busy)
                     start = max(start, entry.end_datetime)
             if start < end:
-                yield start, end
+                yield from _on_grid(start, end, busy)
         day += timedelta(days=1)
 
 
-def _reachable_totals(previous: bytearray, capacity: int) -> bytearray:
-    """Add a window that can be skipped or used for any length from 30 minutes to capacity."""
+def _reachable_totals(previous: bytearray, capacity: int, piece: int = SPLIT_PIECE_MINUTES) -> bytearray:
+    """Add a window that can be skipped or used for any length from ``piece`` to capacity (in one unit)."""
     reachable = previous[:]
     reachable_choices = 0
-    for total in range(SPLIT_PIECE_MINUTES, len(previous)):
-        reachable_choices += previous[total - SPLIT_PIECE_MINUTES]
+    for total in range(piece, len(previous)):
+        reachable_choices += previous[total - piece]
         expired = total - capacity - 1
         if expired >= 0:
             reachable_choices -= previous[expired]
@@ -226,18 +237,24 @@ def _reachable_totals(previous: bytearray, capacity: int) -> bytearray:
 
 def _split_placement(minutes: int, lower_bound: datetime, busy: list[ScheduleEntry],
                      availability: AvailabilityContext, exam_date: datetime) -> list[tuple[datetime, datetime]] | None:
-    """Use the earliest set of windows that can fit the exact workload."""
-    empty = bytearray(minutes + 1)
+    """Use the earliest set of windows that can fit the exact workload.
+
+    A workload of whole placement steps is split into pieces of whole steps;
+    any other workload keeps minute pieces.
+    """
+    unit = PLACEMENT_STEP_MINUTES if minutes % PLACEMENT_STEP_MINUTES == 0 else 1
+    units, smallest = minutes // unit, -(-SPLIT_PIECE_MINUTES // unit)
+    empty = bytearray(units + 1)
     empty[0] = 1
     reachable = empty
     windows = []
     for start, end in _free_segments(lower_bound, busy, availability, exam_date):
-        capacity = int((end - start).total_seconds() // 60)
-        if capacity < SPLIT_PIECE_MINUTES:
+        capacity = int((end - start).total_seconds() // 60) // unit
+        if capacity < smallest:
             continue
         windows.append((start, capacity))
-        reachable = _reachable_totals(reachable, capacity)
-        if reachable[minutes]:
+        reachable = _reachable_totals(reachable, capacity, smallest)
+        if reachable[units]:
             break
     else:
         return None
@@ -245,15 +262,15 @@ def _split_placement(minutes: int, lower_bound: datetime, busy: list[ScheduleEnt
     # For each window, know what the later windows can still hold before committing to a piece.
     suffix = [empty]
     for _, capacity in reversed(windows[1:]):
-        suffix.append(_reachable_totals(suffix[-1], capacity))
+        suffix.append(_reachable_totals(suffix[-1], capacity, smallest))
     pieces = []
-    remaining = minutes
+    remaining = units
     for (start, capacity), later in zip(windows, reversed(suffix)):
-        piece = next((size for size in range(min(capacity, remaining), SPLIT_PIECE_MINUTES - 1, -1)
+        piece = next((size for size in range(min(capacity, remaining), smallest - 1, -1)
                       if later[remaining - size]), 0)
         if not piece:
             continue
-        pieces.append((start, start + timedelta(minutes=piece)))
+        pieces.append((start, start + timedelta(minutes=piece * unit)))
         remaining -= piece
         if remaining == 0:
             break

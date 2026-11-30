@@ -10,7 +10,7 @@ from study_availability import AvailabilityContext, as_context
 
 from .models import ScheduleEntry, WeeklyAvailability
 from .settings import EXTERNAL_ID_PREFIX, FIRST_STUDY_ID, STUDY_ID_PREFIX
-from .study_sessions import keeps_study_sessions, next_placement_start, session_containing
+from .study_sessions import keeps_study_sessions, next_placement_start, placement_start, session_containing
 
 NOT_ENOUGH_TIME_MESSAGE = "NOT_ENOUGH_TIME: no available study slot remains before the exam date."
 
@@ -147,20 +147,20 @@ def _find_available_start(candidate_start: datetime, duration: timedelta,
         for window_start, window_end in context.windows_for(current_date):
             if exam_date is not None:
                 window_end = min(window_end, exam_date)
-            slot_start = max(candidate_start, window_start)
+            slot_start = placement_start(max(candidate_start, window_start), other_entries)
             while slot_start + duration <= window_end:
                 conflict = next((entry for entry in other_entries
                                  if intervals_overlap(slot_start, slot_start + duration,
                                                       entry.start_datetime, entry.end_datetime)), None)
                 if conflict is not None:
-                    slot_start = max(slot_start, conflict.end_datetime)
+                    slot_start = placement_start(max(slot_start, conflict.end_datetime), other_entries)
                     continue
                 if accept is None or accept(slot_start):
                     return slot_start
                 next_start = next_placement_start(slot_start, duration, other_entries)
                 if next_start is None:
                     break
-                slot_start = next_start
+                slot_start = placement_start(next_start, other_entries)
         current_date += timedelta(days=1)
         candidate_start = max(candidate_start, datetime.combine(current_date, time()))
     if exam_date is not None:
@@ -207,6 +207,7 @@ def move_study_entry(schedule: tuple[ScheduleEntry, ...], schedule_id: str,
         candidate_start = _find_available_start(candidate_start, duration, other_entries, availability, exam_date,
                                                 accept=keeps_sessions)
     else:
+        candidate_start = placement_start(candidate_start, other_entries)
         while True:
             candidate_end = candidate_start + duration
             if exam_date is not None and candidate_end > exam_date:
@@ -215,14 +216,14 @@ def move_study_entry(schedule: tuple[ScheduleEntry, ...], schedule_id: str,
                              if intervals_overlap(candidate_start, candidate_end,
                                                   entry.start_datetime, entry.end_datetime)), None)
             if conflict is not None:
-                candidate_start = conflict.end_datetime
+                candidate_start = placement_start(conflict.end_datetime, other_entries)
                 continue
             if keeps_sessions(candidate_start):
                 break
             next_start = next_placement_start(candidate_start, duration, other_entries)
             if next_start is None:
                 raise ValueError(NOT_ENOUGH_TIME_MESSAGE)
-            candidate_start = next_start
+            candidate_start = placement_start(next_start, other_entries)
 
     # Both searches only return a slot whose full duration ends by the exam date.
     moved = ScheduleEntry(target.schedule_id, candidate_start, candidate_start + duration, target.topic)

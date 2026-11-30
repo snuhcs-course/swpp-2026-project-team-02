@@ -81,14 +81,14 @@ object RemainingStudy {
             var placed: ScheduleRow? = null
             while (date.atStartOfDay() < exam && placed == null) {
                 for (window in context.windowsFor(date)) {
-                    var start = maxOf(lower, window.start)
+                    var start = gridStart(maxOf(lower, window.start), candidate)
                     val until = minOf(exam, window.end)
                     while (start.plusMinutes(contribution.remainingMinutes.toLong()) <= until) {
                         val end = start.plusMinutes(contribution.remainingMinutes.toLong())
                         val busy = PlanGrouping.sessions(candidate)
                         val blockers = busy.filter { it.start < end && start < it.end }
                         if (blockers.isNotEmpty()) {
-                            start = blockers.maxOf { it.end }
+                            start = gridStart(blockers.maxOf { it.end }, candidate)
                             continue
                         }
                         val row = contribution.source.copy(scheduleId = contribution.replacementId,
@@ -97,7 +97,7 @@ object RemainingStudy {
                             placed = row
                             break
                         }
-                        start = StudySessions.nextEnd(start, busy) ?: break
+                        start = gridStart(StudySessions.nextEnd(start, busy) ?: break, candidate)
                     }
                     if (placed != null) break
                 }
@@ -106,5 +106,19 @@ object RemainingStudy {
             candidate += placed ?: return null
         }
         return candidate.sortedWith(compareBy<ScheduleRow> { it.startDate }.thenBy { it.endDate }.thenBy { it.scheduleId })
+    }
+
+    /** Minutes of the grid the backend places on (schedule_adjuster.study_sessions.PLACEMENT_STEP_MINUTES). */
+    const val PLACEMENT_STEP_MINUTES = 5
+
+    /**
+     * Matches the backend's placement_start: a start exactly at a study row's end stays, so a
+     * remainder can continue a session back to back; any other start moves to the next 5-minute mark.
+     */
+    internal fun gridStart(value: LocalDateTime, rows: List<ScheduleRow>): LocalDateTime {
+        val wire = WireDateTime.format(value)
+        if (rows.any { !it.scheduleId.startsWith("external-") && it.endDate == wire }) return value
+        val floor = value.withSecond(0).withNano(0).minusMinutes((value.minute % PLACEMENT_STEP_MINUTES).toLong())
+        return if (floor == value) floor else floor.plusMinutes(PLACEMENT_STEP_MINUTES.toLong())
     }
 }

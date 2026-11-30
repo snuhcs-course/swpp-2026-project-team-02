@@ -11,7 +11,7 @@ from schedule_adjuster.study_sessions import MIN_STUDY_SESSION, study_sessions
 
 from .catalog import Certification
 from .models import PlanRequest, StudyBlock, TopicStatistics
-from .scheduler import generate_schedule, usable_segments_by_date
+from .scheduler import PLACEMENT_STEP_MINUTES, generate_schedule, usable_segments_by_date
 from .settings import EXTERNAL_SCHEDULE_ID_PREFIX
 from .topic_budget import rebalance_topic_minutes, validate_topic_budget
 
@@ -123,7 +123,7 @@ def improve_diagnosed_plan(request: PlanRequest, cert: Certification, statistics
         total = sum(row["minutes"] for row in candidate_workload)
         if total < sum(minimum.values()):
             continue
-        plan, budget = rebalance_topic_minutes(statistics, candidate_workload)
+        plan, budget = rebalance_topic_minutes(statistics, candidate_workload, unit=PLACEMENT_STEP_MINUTES)
         if any(budget[topic] < minutes for topic, minutes in minimum.items()):
             continue
         validate_topic_budget(statistics, budget, total)
@@ -178,13 +178,15 @@ def add_final_review(plan: list[dict], weakest_first: list[str], statistics,
     count = min(len(order), final_minutes // MIN_REVIEW_MINUTES)
     if count < 2 or len(final) == len(per_date):
         return plan
-    # Split each final date into sessions of about REVIEW_SESSION minutes (never under the minimum).
+    # Split each final date into sessions of about REVIEW_SESSION minutes (never under the minimum),
+    # in whole placement steps when every date total allows it.
+    step = PLACEMENT_STEP_MINUTES if all(minutes % PLACEMENT_STEP_MINUTES == 0 for minutes in per_date.values()) else 1
     sessions = []
     for day in final:
         capacity = per_date[day]
         pieces = max(1, capacity // review_minutes)
-        base, extra = divmod(capacity, pieces)
-        sessions += [(day, base + (1 if k < extra else 0)) for k in range(pieces)]
+        base, extra = divmod(capacity // step, pieces)
+        sessions += [(day, (base + (1 if k < extra else 0)) * step) for k in range(pieces)]
     # Fill the sessions from the exam backwards, weakest topic first, so the
     # weakest topics are reviewed last, closest to the exam.
     review: dict[str, int] = {t: 0 for t in order}
@@ -194,7 +196,7 @@ def add_final_review(plan: list[dict], weakest_first: list[str], statistics,
         for _ in range(len(order)):  # next topic in rotation that still has minutes to give
             topic = order[k % len(order)]
             k += 1
-            if review[topic] + minutes <= totals[topic] - 1:
+            if review[topic] + minutes <= totals[topic] - step:
                 break
         else:
             return plan
@@ -203,7 +205,7 @@ def add_final_review(plan: list[dict], weakest_first: list[str], statistics,
     late.reverse()
     early_budget = {t: totals[t] - review[t] for t in order}
     early_workload = [{"date": day, "minutes": minutes} for day, minutes in sorted(per_date.items()) if day not in final]
-    early, _ = rebalance_topic_minutes(statistics, early_workload, budget=early_budget)
+    early, _ = rebalance_topic_minutes(statistics, early_workload, budget=early_budget, unit=step)
     return _merge(early) + _merge(late)
 
 
@@ -218,9 +220,11 @@ def split_long_blocks(schedule: list, max_minutes: int = MAX_SESSION_MINUTES) ->
         minutes = int((block.end_datetime - block.start_datetime).total_seconds() // 60)
         count = -(-minutes // max_minutes) if minutes > max_minutes else 1
         start = block.start_datetime
-        base, extra = divmod(minutes, count)
+        # Pieces keep whole placement steps when the block itself is a whole number of steps.
+        step = PLACEMENT_STEP_MINUTES if minutes % PLACEMENT_STEP_MINUTES == 0 else 1
+        base, extra = divmod(minutes // step, count)
         for k in range(count):
-            end = start + timedelta(minutes=base + (1 if k < extra else 0))
+            end = start + timedelta(minutes=(base + (1 if k < extra else 0)) * step)
             pieces.append(replace(block, start_datetime=start, end_datetime=end if k < count - 1 else block.end_datetime))
             start = end
     prefix = schedule[0].schedule_id.rsplit("-", 1)[0] if schedule else "study"

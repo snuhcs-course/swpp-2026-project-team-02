@@ -12,6 +12,30 @@ from .models import ScheduleEntry
 
 MIN_STUDY_SESSION_MINUTES = 30  # Shortest session an automatic placement may leave or create.
 MIN_STUDY_SESSION = timedelta(minutes=MIN_STUDY_SESSION_MINUTES)
+PLACEMENT_STEP_MINUTES = 5  # Rows the backend proposes start (and, for new plans, end) on 5-minute marks.
+
+
+def floor_to_step(value: datetime) -> datetime:
+    """The last whole PLACEMENT_STEP_MINUTES mark at or before ``value``."""
+    return value.replace(minute=value.minute - value.minute % PLACEMENT_STEP_MINUTES, second=0, microsecond=0)
+
+
+def ceil_to_step(value: datetime) -> datetime:
+    """The first whole PLACEMENT_STEP_MINUTES mark at or after ``value`` (seconds count as later)."""
+    floor = floor_to_step(value)
+    return floor if floor == value else floor + timedelta(minutes=PLACEMENT_STEP_MINUTES)
+
+
+def placement_start(value: datetime, entries: Iterable[ScheduleEntry]) -> datetime:
+    """Snap an automatic start candidate forward to the placement grid.
+
+    A start exactly at the end of a study row stays, so a placement can still
+    continue an existing (possibly off-grid) session back to back; any other
+    candidate moves to the next whole PLACEMENT_STEP_MINUTES mark.
+    """
+    if any(entry.schedule_type == "study" and entry.end_datetime == value for entry in entries):
+        return value
+    return ceil_to_step(value)
 
 
 def study_sessions(entries: Iterable[ScheduleEntry]) -> list[tuple[datetime, datetime]]:

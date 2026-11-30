@@ -43,6 +43,8 @@ a low score calls for covering unlearned material. Do not treat smaller unmet wo
 If there is no net additional weak-topic time (E<=0), retain low-score coverage and explain scarce capacity.
 PREFER propose_topic_budgets: choose topic totals and review estimates; the backend places your chosen
 totals exactly. This avoids manual interval arithmetic without replacing your budget decisions.
+Prefer minutes in multiples of 5 for budgets, review durations and pieces: study rows start and end on
+5-minute marks, and the backend keeps piece boundaries on that grid whenever your totals allow.
 EXCEPTION: ONLY topics scoring >= high_score_threshold_percent can have review_only_reasons.
 The server computes that threshold as min(certification_passing_score + 10, 100).
 For these high-scoring topics, review-only applies when >=95% of original planned time is still revisable,
