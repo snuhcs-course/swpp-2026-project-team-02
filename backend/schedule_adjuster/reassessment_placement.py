@@ -5,14 +5,13 @@ unknown feasibility, not a proof allowing a shorter review fallback.
 """
 from functools import lru_cache
 
-from .study_sessions import PLACEMENT_STEP_MINUTES
-
 
 class PlacementSearchLimit(ValueError):
     pass
 
 
-def place(intervals, names, lower, upper, *, single=(), review_runs=None, limit=60000, allow_unused=False):
+def place(intervals, names, lower, upper, *, single=(), review_runs=None, limit=60000, allow_unused=False, step=1):
+    """With ``step`` above 1 (every interval on the grid), each piece ends on a ``step``-minute mark."""
     lengths = tuple(r["minutes"] for r in intervals)
     total = sum(lengths)
     lower, upper = tuple(lower), tuple(upper)
@@ -77,11 +76,10 @@ def place(intervals, names, lower, upper, *, single=(), review_runs=None, limit=
                     continue
             else:
                 preferred = [maximum, min(maximum, max(minimum, lo[topic])), left-15, hi[topic]-15]
-                every = list(range(maximum, minimum-1, -1))
-                # Try piece lengths on the 5-minute grid first so boundaries stay on whole marks
-                # whenever the budgets allow; any other whole minute remains a fallback.
-                amounts = list(dict.fromkeys([a for a in preferred + every if a % PLACEMENT_STEP_MINUTES == 0]
-                                             + preferred + every))
+                amounts = list(dict.fromkeys(preferred + list(range(maximum, minimum-1, -1))))
+                if step > 1:
+                    # Each piece must end on the grid or at its interval's end.
+                    amounts = [a for a in amounts if a == left or (offset + a) % step == 0]
             for amount in amounts:
                 if amount < minimum or amount > maximum or 0 < left-amount < minimum:
                     continue
