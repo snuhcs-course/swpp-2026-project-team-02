@@ -137,21 +137,18 @@ fun ExamDateEditScreen(form: PlanFormState, onBack: () -> Unit, onConfirm: (Loca
     var picking by rememberSaveable { mutableStateOf(false) }
     val draft = draftDay?.let(LocalDate::ofEpochDay)
     val error = Validation.datesError(form.preparationStart, draft)
-    AppScreen(
-        title = CERTIFICATION_NAME,
-        onNav = onBack,
-        footer = {
-            PrimaryButton(
-                "변경한 날짜로 계획 확인",
-                { if (draft != null) onConfirm(draft) },
-                enabled = error == null,
-                subtitle = "모의고사를 다시 풀지 않아요",
-            )
-        },
+    CreationFrame(
+        stage = CreationStage.Schedule,
+        title = "시험 일정 바꾸기",
+        description = "모의고사 답안과 공부 시간은 그대로예요. 바꾼 날짜로 계획을 다시 확인해요.",
+        onBack = onBack,
+        action = CreationAction("변경한 날짜로 계획 확인", enabled = error == null, onClick = { if (draft != null) onConfirm(draft) },
+            note = "모의고사를 다시 풀지 않아요"),
     ) {
-        Heading("시험 일정 바꾸기", "모의고사 답안과 공부 시간은 그대로예요. 바꾼 날짜로 계획을 다시 확인해요.")
-        DateField("필기 시험일", draft) { picking = true }
-        if (draft != null && error != null) Text(error, style = MaterialTheme.typography.bodyMedium, color = Ink)
+        CreationSection("필기 시험일") {
+            CreationDateField("필기 시험일", draft) { picking = true }
+            if (draft != null && error != null) Text(error, Modifier.padding(top = 10.dp), fontSize = 12.sp, color = Color(0xFFC23039))
+        }
     }
     if (picking) {
         DatePickerSheet(draft ?: form.preparationStart.plusDays(1), onDismiss = { picking = false }) {
