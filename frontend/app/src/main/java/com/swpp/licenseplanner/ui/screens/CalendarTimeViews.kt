@@ -25,6 +25,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.border
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,33 +72,55 @@ internal fun CalendarYear(
         monthsInYear.flatMap { (_, days) -> days.filterNotNull() }
             .filterTo(mutableSetOf()) { day -> entries.any { it.covers(day) } }
     }
-    Column(modifier.verticalScroll(scroll).padding(10.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        monthsInYear.chunked(2).forEach { months ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    // calendar-prototype's year view: three mini months per row; weekends red and blue, today a green
+    // circle, an exam date a red ring, and a dot under a date that has entries.
+    Column(modifier.verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 36.dp),
+        verticalArrangement = Arrangement.spacedBy(22.dp)) {
+        monthsInYear.chunked(3).forEach { months ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(13.dp)) {
                 months.forEach { (month, days) ->
                     Column(Modifier.weight(1f)) {
-                        Text("${month.monthValue}월", Modifier.fillMaxWidth().clickable { onMonth(month) }
+                        Text("${month.monthValue}월", Modifier.clickable { onMonth(month) }
                             .semantics { contentDescription = "${year}년 ${month.monthValue}월 보기" }
-                            .padding(5.dp), fontWeight = FontWeight.SemiBold)
+                            .padding(bottom = 10.dp), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF202124))
+                        Row(Modifier.fillMaxWidth().padding(bottom = 5.dp)) {
+                            listOf("일", "월", "화", "수", "목", "금", "토").forEachIndexed { index, label ->
+                                Text(label, Modifier.weight(1f), fontSize = 8.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                    color = when (index) { 0 -> CalendarSunday; 6 -> CalendarSaturday; else -> Color(0xFF999999) })
+                            }
+                        }
                         days.chunked(7).forEach { week ->
-                            Row(Modifier.fillMaxWidth()) {
+                            Row(Modifier.fillMaxWidth().padding(bottom = 1.dp)) {
                                 week.forEach { day ->
-                                    val cell = Modifier.weight(1f).height(30.dp)
-                                    if (day == null) Box(cell) else Box(
-                                        cell.clickable { onDay(day) }.semantics {
-                                            contentDescription = "${day.dayLabel()} 일 보기" + if (day in exams) ", 시험일" else ""
-                                        },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(day.dayOfMonth.toString(), fontSize = 11.sp,
-                                            color = if (day in exams) Color(0xFFB52E3C) else Color(0xFF202124),
-                                            fontWeight = if (day == today || day in datesWithEvents) FontWeight.Bold else FontWeight.Normal)
+                                    val cell = Modifier.weight(1f).height(19.dp)
+                                    if (day == null) Box(cell) else {
+                                        val exam = day in exams
+                                        val isToday = day == today
+                                        Box(cell.clickable { onDay(day) }.semantics {
+                                            contentDescription = "${day.dayLabel()} 일 보기" + if (exam) ", 시험일" else ""
+                                        }, contentAlignment = Alignment.Center) {
+                                            Box(Modifier.size(18.dp).clip(CircleShape)
+                                                .background(if (isToday) CalendarGreen else Color.Transparent)
+                                                .then(if (exam && !isToday) Modifier.border(1.dp, Color(0xFFD85A61), CircleShape) else Modifier),
+                                                contentAlignment = Alignment.Center) {
+                                                Text(day.dayOfMonth.toString(), fontSize = 9.sp, lineHeight = 9.sp,
+                                                    color = when {
+                                                        isToday -> Color.White
+                                                        exam -> Color(0xFFBD3741)
+                                                        else -> calendarDayColor(day, Color(0xFF202124))
+                                                    },
+                                                    fontWeight = if (exam || isToday) FontWeight.Bold else FontWeight.Normal)
+                                            }
+                                            if (day in datesWithEvents) Box(Modifier.align(Alignment.BottomCenter).size(2.dp).clip(CircleShape)
+                                                .background(if (exam) Color(0xFFD85A61) else Color(0xFF8F9691)))
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
+                repeat(3 - months.size) { Box(Modifier.weight(1f)) }
             }
         }
     }

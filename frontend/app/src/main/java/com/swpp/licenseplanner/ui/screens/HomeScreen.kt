@@ -569,7 +569,12 @@ private fun CalendarMonth(
                         Box(
                             Modifier.padding(top = 3.dp, bottom = 6.dp).size(32.dp, 34.dp).alpha(if (blocked) 0.32f else 1f)
                                 .background(if (date == today) CalendarToday else Color.Transparent, CircleShape)
-                                .then(if (date == selected && date != today) Modifier.border(1.dp, Color(0xFFD2D3D5), CircleShape) else Modifier)
+                                .then(when {
+                                    date == today -> Modifier
+                                    date in examDates && inMonth -> Modifier.border(1.dp, Color(0xFFE4A7AF), CircleShape)
+                                    date == selected -> Modifier.border(1.dp, Color(0xFFD2D3D5), CircleShape)
+                                    else -> Modifier
+                                })
                                 .clickable { onSelect(date) }
                                 .semantics { contentDescription = "${date.year}년 ${date.monthValue}월 ${date.dayOfMonth}일, 일정 ${dayEntries.size}개" },
                             contentAlignment = Alignment.Center,
@@ -577,9 +582,10 @@ private fun CalendarMonth(
                             Text(date.dayOfMonth.toString(), fontSize = 17.sp,
                                 color = when {
                                     date == today -> Color.White
-                                    !inMonth -> Color(0xFFC6C7C9)
+                                    // Outside the month the weekend colors stay, faded like the other days.
+                                    !inMonth -> calendarDayColor(date, Color(0xFFC6C7C9)).let { if (it == Color(0xFFC6C7C9)) it else it.copy(alpha = 0.4f) }
                                     date in examDates -> Color(0xFFB52E3C)
-                                    else -> Color(0xFF202124)
+                                    else -> calendarDayColor(date, Color(0xFF202124))
                                 }, fontWeight = if (date in examDates && date != today) FontWeight.Bold else FontWeight.Normal)
                         }
                         if (date in examDates) {
