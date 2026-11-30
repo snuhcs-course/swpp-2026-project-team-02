@@ -69,3 +69,25 @@ class BytesPlanStore(
         }
     }
 }
+
+/**
+ * Reads [current]; while it has no snapshot yet, reads the [earlier] scope's snapshot re-encoded for
+ * [scope], so the first save writes it to [current]. The earlier file is never changed, and one that
+ * cannot be read or decoded reads as no snapshot.
+ */
+internal class CarriedPlanBytes(
+    private val current: PlanBytes,
+    private val earlier: PlanBytes,
+    private val earlierScope: String,
+    private val scope: String,
+) : PlanBytes {
+    override fun read(): ByteArray? {
+        current.read()?.let { return it }
+        val old = runCatching { earlier.read() }.getOrNull() ?: return null
+        val text = runCatching { old.decodeToString(throwOnInvalidSequence = true) }.getOrNull() ?: return null
+        val loaded = PlanSnapshotCodec.decode(text, earlierScope) as? PlanStoreLoad.Loaded ?: return null
+        return PlanSnapshotCodec.encode(loaded.snapshot, scope).encodeToByteArray()
+    }
+
+    override fun write(bytes: ByteArray) = current.write(bytes)
+}

@@ -59,6 +59,16 @@ object PlanStorageScope {
 
     fun of(demo: Boolean, apiBaseUrl: String): String = if (demo) DEMO else "live " + apiBaseUrl.trimEnd('/') + "/"
 
+    /**
+     * The earlier scope of the same backend, read while [scope] has no file yet. The public API moved
+     * from the HTTP sslip.io host to HTTPS on 2026-11-30; plans saved under the old URL stay visible.
+     */
+    fun predecessor(scope: String): String? = PREDECESSORS[scope]
+
+    private val PREDECESSORS = mapOf(
+        "live https://team2.swpp-2026-b.snu.ac.kr/api/v1/" to "live http://swpp26t02.147-46-242-174.sslip.io/api/v1/",
+    )
+
     /** A file name derived from [scope], so no URL appears in the path. */
     fun fileName(scope: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(scope.encodeToByteArray())

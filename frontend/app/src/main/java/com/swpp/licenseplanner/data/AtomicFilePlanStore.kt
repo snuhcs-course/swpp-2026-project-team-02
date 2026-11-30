@@ -12,8 +12,11 @@ import java.io.IOException
  */
 object AtomicFilePlanStore {
     fun open(context: Context, scope: String): LocalPlanStore {
-        val file = AtomicFile(File(context.applicationContext.noBackupFilesDir, PlanStorageScope.fileName(scope)))
-        return BytesPlanStore(AtomicFileBytes(file), scope)
+        val dir = context.applicationContext.noBackupFilesDir
+        val bytes: PlanBytes = AtomicFileBytes(AtomicFile(File(dir, PlanStorageScope.fileName(scope))))
+        val earlier = PlanStorageScope.predecessor(scope)
+            ?.let { old -> CarriedPlanBytes(bytes, AtomicFileBytes(AtomicFile(File(dir, PlanStorageScope.fileName(old)))), old, scope) }
+        return BytesPlanStore(earlier ?: bytes, scope)
     }
 
     internal class AtomicFileBytes(private val file: AtomicFile) : PlanBytes {

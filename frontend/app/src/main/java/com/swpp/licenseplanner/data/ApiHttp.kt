@@ -14,6 +14,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import kotlin.coroutines.resume
@@ -25,8 +26,16 @@ import java.net.UnknownHostException
 import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
 
-/** OkHttp client with timeouts of 10 s connect, 120 s read and whole call (Gemini latency). */
+/**
+ * OkHttp client with timeouts of 10 s connect, 120 s read and whole call (Gemini latency).
+ *
+ * HTTP/1.1 only: every exchange asks for `Connection: close` (see [executeApi]), which HTTP/2
+ * ignores. Over HTTPS the school gateway would otherwise negotiate HTTP/2, OkHttp would reuse
+ * one pooled connection after the gateway dropped it, and calls that may not retry (adjustments)
+ * failed with "Connection reset".
+ */
 fun createApiHttpClient(): OkHttpClient = OkHttpClient.Builder()
+    .protocols(listOf(Protocol.HTTP_1_1))
     .connectTimeout(10, TimeUnit.SECONDS)
     .readTimeout(120, TimeUnit.SECONDS)
     .callTimeout(120, TimeUnit.SECONDS)
