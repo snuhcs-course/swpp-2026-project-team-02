@@ -38,6 +38,7 @@ import com.swpp.licenseplanner.ui.components.Heading
 import com.swpp.licenseplanner.ui.components.InfoRow
 import com.swpp.licenseplanner.ui.components.LoadingBlock
 import com.swpp.licenseplanner.ui.components.Note
+import com.swpp.licenseplanner.ui.components.OutlinedCard
 import com.swpp.licenseplanner.ui.components.PrimaryButton
 
 @Composable
@@ -79,11 +80,22 @@ internal fun SessionDetailScreen(
                 if (conflict != null) ConflictBanner(conflict, conflictFix)
                 SessionCertificate(ordinal, planName)
                 Heading(session.topic.ifBlank { "학습 일정" })
-                InfoRow("시간", freeTimeLabel(session.start, session.end))
-                InfoRow("계획한 공부 시간", PlanGrouping.formatDuration(session.durationMinutes))
-                Note(checkInSummary(report))
+                val status = report?.status
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(9.dp).clip(RoundedCornerShape(5.dp)).background(when (status) {
+                        com.swpp.licenseplanner.domain.StudyCheckInStatus.Done -> com.swpp.licenseplanner.ui.theme.CalendarStudyDone
+                        com.swpp.licenseplanner.domain.StudyCheckInStatus.Partly -> com.swpp.licenseplanner.ui.theme.CalendarStudyPartly
+                        com.swpp.licenseplanner.domain.StudyCheckInStatus.Missed -> com.swpp.licenseplanner.ui.theme.CalendarStudyMissed
+                        null -> com.swpp.licenseplanner.ui.theme.CalendarStudyUnreported
+                    }))
+                    Text(checkInSummary(report), Modifier.padding(start = 7.dp), fontSize = 13.sp, color = Color(0xFF555555))
+                }
+                OutlinedCard {
+                    InfoRow("시간", freeTimeLabel(session.start, session.end))
+                    InfoRow("계획한 공부 시간", PlanGrouping.formatDuration(session.durationMinutes))
+                    replacement?.let { InfoRow("추가한 이어서 공부할 시간", freeTimeLabel(it.start, it.end)) }
+                }
                 if (unsaved) Note(UNSAVED_REPORT)
-                replacement?.let { InfoRow("추가한 이어서 공부할 시간", freeTimeLabel(it.start, it.end)) }
                 if (canReport) {
                     PrimaryButton(if (report == null) "공부 기록하기" else "기록 수정하기", onReport,
                         enabled = storage == PlanStorage.Ready)
@@ -104,8 +116,8 @@ internal fun PhoneEventDetailScreen(key: String, display: CalendarDisplay, onBac
     AppScreen("휴대폰 일정", onNav = onBack) {
         when {
             event != null -> {
-                Heading(event.title)
-                InfoRow("시간", calendarEntryTime(event.start, event.end, event.allDay))
+                Heading(event.title, "휴대폰 캘린더 일정이에요. 앱에서는 바꿀 수 없어요.")
+                OutlinedCard { InfoRow("시간", calendarEntryTime(event.start, event.end, event.allDay)) }
             }
             display == CalendarDisplay.Loading -> LoadingBlock("휴대폰 일정을 불러오는 중이에요.")
             else -> Note("휴대폰 일정을 더 이상 찾을 수 없어요.")

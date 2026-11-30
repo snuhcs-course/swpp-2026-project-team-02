@@ -223,7 +223,7 @@ fun PlanScreen(
     val inputAction = planInputAction(plan.ordinal, generatedPlan, hasSessions = weeks.isNotEmpty())
 
     Scaffold(
-        containerColor = Paper,
+        containerColor = com.swpp.licenseplanner.ui.components.ScreenBackground,
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
             TopBar("내 계획", if (deleting) null else NavIcon.Back, onBack) {
