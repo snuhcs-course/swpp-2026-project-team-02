@@ -10,7 +10,8 @@ from unittest.mock import patch
 
 from license_planner.models import BusyPeriod, PlanRequest, ProblemResult, TopicStatistics
 from license_planner.tools import PlannerTools
-from license_planner.topic_budget import calculate_topic_budget, rebalance_topic_minutes, validate_topic_budget
+from license_planner.topic_budget import (SPREAD_MINUTES, calculate_topic_budget, rebalance_topic_minutes,
+                                         validate_topic_budget)
 from license_planner.user_availability import parse_weekly_availability
 
 
@@ -113,10 +114,15 @@ class TopicBudgetTests(unittest.TestCase):
         candidates = []
         for order in permutations(budget):
             timeline = [topic for topic in order for _ in range(budget[topic])]
-            lengths = [len(list(group)) for start in (0, 61, 122)
-                       for _, group in groupby(timeline[start:start + 61])]
-            candidates.append((sum(length < 15 for length in lengths), len(lengths)))
-        actual = (sum(row["minutes"] < 15 for row in rows), len(rows))
+            pieces = [(topic, len(list(group))) for start in (0, 61, 122)
+                      for topic, group in groupby(timeline[start:start + 61])]
+            # Same order as the planner: short chunks, then large topics left on a single date, then chunks.
+            single = sum(budget[topic] >= SPREAD_MINUTES and sum(t == topic for t, _ in pieces) == 1
+                         for topic in budget)
+            candidates.append((sum(length < 15 for _, length in pieces), single, len(pieces)))
+        single = sum(budget[topic] >= SPREAD_MINUTES and sum(row["topic"] == topic for row in rows) == 1
+                     for topic in budget)
+        actual = (sum(row["minutes"] < 15 for row in rows), single, len(rows))
         self.assertLessEqual(actual, min(candidates))
         self.assertLessEqual(len(rows), 5)
         self.assertTrue(all(row["minutes"] >= 15 for row in rows))

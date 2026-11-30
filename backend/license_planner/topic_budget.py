@@ -18,6 +18,7 @@ from .models import TopicStatistics
 POLICY_VERSION = "diagnostic-linear-v1"
 PLACEMENT_POLICY_VERSION = "contiguous-topic-blocks-v3"  # v3: whole 5-minute steps
 SHORT_BLOCK_TARGET = 15  # Soft cost only, never a minimum allowed duration.
+SPREAD_MINUTES = 60  # A topic budget this large should reach at least two dates when possible.
 EXACT_ORDER_LIMIT = 10  # Bound exponential work for arbitrary internal catalogs.
 REPAIR_STEP_LIMIT = 32
 
@@ -167,21 +168,23 @@ def rebalance_topic_minutes(statistics: tuple[TopicStatistics, ...], daily_plan:
     rows, scaled = _rebalance_units(
         statistics, [{**row, "minutes": row["minutes"] // unit} for row in daily_plan],
         None if budget is None else {topic: minutes // unit for topic, minutes in budget.items()},
-        short_target=-(-SHORT_BLOCK_TARGET // unit))
+        short_target=-(-SHORT_BLOCK_TARGET // unit), spread_minimum=-(-SPREAD_MINUTES // unit))
     return ([{**row, "minutes": row["minutes"] * unit} for row in rows],
             {topic: minutes * unit for topic, minutes in scaled.items()})
 
 
 def _rebalance_units(statistics: tuple[TopicStatistics, ...], daily_plan: list[dict],
                      budget: dict[str, int] | None = None, *,
-                     short_target: int = SHORT_BLOCK_TARGET) -> tuple[list[dict], dict[str, int]]:
+                     short_target: int = SHORT_BLOCK_TARGET,
+                     spread_minimum: int = SPREAD_MINUTES) -> tuple[list[dict], dict[str, int]]:
     """Preserve every proposed date's total while meeting exact global budgets.
 
     The caller validates the original plan before rebalancing, and runs the
     result through normal availability/busy-calendar placement afterwards.
     Pack each topic's budget contiguously across the selected study dates.
     A bounded subset dynamic program chooses the topic order with the fewest
-    short chunks, then fewest chunks, then weakest-first deterministic ties.
+    short chunks, then the fewest topics of at least SPREAD_MINUTES left on a
+    single date, then fewest chunks, then weakest-first deterministic ties.
     This optimizes the contiguous-topic family, then bounded pairwise exchanges
     reduce short tails while preserving both daily and topic totals. Neither
     stage claims a globally optimal solution over all possible schedules.
@@ -209,7 +212,9 @@ def _rebalance_units(statistics: tuple[TopicStatistics, ...], daily_plan: list[d
             blocks += 1
             start = right
             index += 1
-        return short, blocks
+        # A topic with a spread-worthy budget packed into one date is studied on a single day.
+        single = int(amount >= spread_minimum and blocks == 1)
+        return short, single, blocks
 
     if len(topics) <= EXACT_ORDER_LIMIT:
         positions = [0] * (1 << len(topics))
@@ -220,16 +225,17 @@ def _rebalance_units(statistics: tuple[TopicStatistics, ...], daily_plan: list[d
         @lru_cache(None)
         def best(mask):
             if mask == len(positions) - 1:
-                return 0, 0, ()
+                return 0, 0, 0, ()
             choices = []
             for i, amount in enumerate(amounts):
                 if not mask & (1 << i):
-                    short, blocks = chunk_cost(positions[mask], amount)
-                    later_short, later_blocks, later_order = best(mask | (1 << i))
-                    choices.append((short + later_short, blocks + later_blocks, (i,) + later_order))
+                    short, single, blocks = chunk_cost(positions[mask], amount)
+                    later_short, later_single, later_blocks, later_order = best(mask | (1 << i))
+                    choices.append((short + later_short, single + later_single, blocks + later_blocks,
+                                    (i,) + later_order))
             return min(choices)
 
-        order = best(0)[2]
+        order = best(0)[3]
     else:
         order = tuple(range(len(topics)))
     normalized = []
