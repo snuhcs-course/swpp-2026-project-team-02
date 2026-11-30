@@ -2177,6 +2177,43 @@ class PlanFormViewModel(
         return true
     }
 
+    /** The remaining minutes of a partly or missed session that a follow-up session would cover. */
+    fun followUpMinutes(ordinal: Int, scheduleId: String): Int? {
+        val plan = plan(ordinal)?.takeIf { !it.isDemo && it.canAdjust } ?: return null
+        val report = plan.checkInFor(scheduleId) ?: return null
+        if (report.status == StudyCheckInStatus.Done) return null
+        return runCatching { RemainingStudy.calculate(plan, scheduleId) }.getOrNull()
+            ?.contributions?.singleOrNull()?.remainingMinutes?.takeIf { it > 0 }
+    }
+
+    /**
+     * A new session for the rest of [scheduleId]: its topic and remaining minutes at the first free
+     * time (study windows first, then any free time), or tomorrow evening when none is found.
+     */
+    suspend fun followUpDraft(ordinal: Int, scheduleId: String): SessionDraft? {
+        val minutes = followUpMinutes(ordinal, scheduleId) ?: return null
+        val plan = plan(ordinal) ?: return null
+        val topic = PlanGrouping.sessions(plan.current.schedules).firstOrNull { it.scheduleId == scheduleId }?.topic.orEmpty()
+        val now = currentMinute()
+        val availability = AvailabilityWire.context(plan.original)
+        val exam = WireDateTime.parseOrNull(plan.original.examDate)
+        val preparation = WireDateTime.parseOrNull(plan.original.preparationStart)
+        val pick = if (availability != null && exam != null && preparation != null) {
+            val phone = (readCalendar(CalendarReadWindow(now.toLocalDate(), exam.toLocalDate().plusDays(1))) as? CalendarReadOutcome.Loaded)
+                ?.snapshot?.occurrences.orEmpty()
+            val otherPlans = _plans.value.filter { it.ordinal != ordinal && it.ordinal !in calendarHome.hiddenPlans }
+                .flatMap { other -> PlanGrouping.sessions(other.current.schedules) }
+                .mapIndexed { index, session -> CalendarOccurrence("plan-session-$index", null, session.start, session.end, false) }
+            // The source session stays, so it blocks its own time too.
+            val source = PlanGrouping.sessions(plan.current.schedules).filter { it.scheduleId == scheduleId }
+                .map { CalendarOccurrence("source", null, it.start, it.end, false) }
+            FreeTime.suggest(availability, plan.current.schedules, scheduleId, phone + otherPlans + source, preparation, exam, now,
+                limit = 5, remainingMinutes = minutes).let { list -> list.firstOrNull { !it.outsideWindows } ?: list.firstOrNull() }
+        } else null
+        val start = pick?.start ?: now.toLocalDate().plusDays(1).atTime(19, 0)
+        return SessionDraft(ordinal, topic, start, start.plusMinutes(minutes.toLong()))
+    }
+
     fun closeSessionAdd() { if (_sessionAdd.value !is SessionAddState.Sending) _sessionAdd.value = null }
 
     private suspend fun sendSessionEdit(

@@ -273,8 +273,14 @@ fun AppNavigation(
     var remainingFocus by rememberSaveable { mutableStateOf<String?>(null) }
     val storage by viewModel.storage.collectAsStateWithLifecycle()
     val deletion by viewModel.planDeletion.collectAsStateWithLifecycle()
+    // A finished deletion stays where it is; a screen of the deleted plan returns to the calendar.
     LaunchedEffect(deletion) {
-        if (deletion?.status == PlanDeletionStatus.Deleted) nav.fromHome(Routes.PLAN_LIST)
+        val done = deletion?.takeIf { it.status == PlanDeletionStatus.Deleted } ?: return@LaunchedEffect
+        val route = nav.currentBackStackEntry?.destination?.route
+        val ordinalArg = nav.currentBackStackEntry?.arguments?.getInt(Routes.PLAN_ORDINAL, -1)
+        if (route in setOf(Routes.PLAN, Routes.PLAN_DETAIL, Routes.PLAN_TOPICS, Routes.PLAN_TOPIC, Routes.SESSION) &&
+            ordinalArg == done.ordinal) nav.popBackStack(Routes.HOME, false)
+        viewModel.dismissDeletionNotice()
     }
     val calendarExport by viewModel.calendarExport.collectAsStateWithLifecycle()
     val calendarRead by viewModel.calendarRead.collectAsStateWithLifecycle()
@@ -531,9 +537,12 @@ fun AppNavigation(
     val sessionEditNotice by viewModel.sessionEditNotice.collectAsStateWithLifecycle()
     val sessionAdd by viewModel.sessionAdd.collectAsStateWithLifecycle()
     var addSessionDay by rememberSaveable { mutableStateOf<Long?>(null) }
+    // Set for the rest of a partly session; null for an ordinary 학습 일정 추가.
+    var addSessionPrefill by remember { mutableStateOf<SessionDraft?>(null) }
     LaunchedEffect(sessionAdd) {
         val done = sessionAdd as? SessionAddState.Done ?: return@LaunchedEffect
         addSessionDay = null
+        addSessionPrefill = null
         viewModel.closeSessionAdd()
         viewModel.calendarHome.show(CalendarView.Week, done.start.toLocalDate())
         viewModel.calendarHome.spotlight = done.ordinal to done.scheduleId
@@ -543,7 +552,9 @@ fun AppNavigation(
         if (editable.isEmpty()) addSessionDay = null
         else AddSessionDialog(editable, java.time.LocalDate.ofEpochDay(day), sessionAdd,
             onSubmit = { draft, outside, overlap -> viewModel.addSession(draft, outside, overlap) },
-            onDismiss = { addSessionDay = null; viewModel.closeSessionAdd() })
+            onDismiss = { addSessionDay = null; addSessionPrefill = null; viewModel.closeSessionAdd() },
+            initial = addSessionPrefill,
+            title = if (addSessionPrefill != null) "남은 공부 이어서 하기" else "학습 일정 추가")
     }
     // A new plan deleted from its calendar preview leaves the preview and its deletion notice.
     LaunchedEffect(deletion) {
@@ -846,6 +857,15 @@ fun AppNavigation(
                     onAutoMove = if (movable) fix.onAuto else null,
                     autoMoving = fixSearching,
                     autoMessage = fixMessage.takeIf { conflict == null },
+                    followUpMinutes = viewModel.followUpMinutes(ordinal, scheduleId),
+                    onFollowUp = {
+                        fixScope.launch {
+                            viewModel.followUpDraft(ordinal, scheduleId)?.let { draft ->
+                                addSessionPrefill = draft
+                                addSessionDay = draft.start.toLocalDate().toEpochDay()
+                            }
+                        }
+                    },
                     onDelete = if (viewModel.canDeleteSession(ordinal, scheduleId)) ({
                         val title = sessions.firstOrNull { it.scheduleId == scheduleId }?.topic?.ifBlank { null } ?: "학습 일정"
                         if (viewModel.deleteSession(ordinal, scheduleId, title)) nav.goBack(entry)
@@ -907,7 +927,7 @@ fun AppNavigation(
                     onBack = ::leave,
                     onList = {
                         viewModel.leaveAdjustment()
-                        nav.fromHome(Routes.PLAN_LIST)
+                        nav.popBackStack(Routes.HOME, false)
                     },
                     onCreate = ::createPlan,
                     onRetrySave = viewModel::retrySave,

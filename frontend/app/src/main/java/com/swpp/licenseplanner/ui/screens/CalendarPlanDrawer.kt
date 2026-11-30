@@ -128,8 +128,7 @@ internal fun CalendarPlanDrawer(
                     item {
                         Text("비활성화한 계획의 학습 일정과 시험일은 숨겨집니다. 다시 활성화하면 학습 기록과 함께 돌아와요.",
                             Modifier.padding(top = 4.dp), fontSize = 12.sp, lineHeight = 21.sp, color = Color(0xFF888888))
-                        Text("저장된 계획 관리", Modifier.padding(top = 14.dp).clip(RoundedCornerShape(8.dp)).clickable { close(onManage) }
-                            .padding(vertical = 6.dp), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF4E875F))
+
                     }
                 }
             }

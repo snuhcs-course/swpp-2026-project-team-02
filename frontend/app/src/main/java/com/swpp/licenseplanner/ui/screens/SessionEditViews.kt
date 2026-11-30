@@ -96,15 +96,22 @@ internal fun AddSessionDialog(
     state: SessionAddState?,
     onSubmit: (SessionDraft, Boolean, Boolean) -> Unit,
     onDismiss: () -> Unit,
+    /** Prefills every field, as for the rest of a partly session. */
+    initial: SessionDraft? = null,
+    title: String = "학습 일정 추가",
 ) {
-    var ordinal by rememberSaveable { mutableStateOf(plans.firstOrNull()?.ordinal ?: 0) }
+    var ordinal by rememberSaveable { mutableStateOf(initial?.ordinal ?: plans.firstOrNull()?.ordinal ?: 0) }
     val plan = plans.firstOrNull { it.ordinal == ordinal } ?: plans.firstOrNull()
     val topics = plan?.let { p -> PlanGrouping.sessions(p.current.schedules).filterNot { it.isExternal }.map { it.topic }
         .filter { it.isNotBlank() }.distinct() }.orEmpty()
-    var topic by rememberSaveable(ordinal) { mutableStateOf(topics.firstOrNull().orEmpty()) }
-    var dateDay by rememberSaveable { mutableStateOf(initialDate.toEpochDay()) }
-    var startMinute by rememberSaveable { mutableStateOf(19 * 60) }
-    var minutes by rememberSaveable { mutableStateOf(60) }
+    var topic by rememberSaveable(ordinal) {
+        mutableStateOf(initial?.takeIf { it.ordinal == ordinal }?.topic ?: topics.firstOrNull().orEmpty())
+    }
+    var dateDay by rememberSaveable { mutableStateOf((initial?.start?.toLocalDate() ?: initialDate).toEpochDay()) }
+    var startMinute by rememberSaveable { mutableStateOf(initial?.start?.let { it.hour * 60 + it.minute } ?: (19 * 60)) }
+    var minutes by rememberSaveable {
+        mutableStateOf(initial?.let { java.time.Duration.between(it.start, it.end).toMinutes().toInt() } ?: 60)
+    }
     var picking by rememberSaveable { mutableStateOf<String?>(null) }
     val date = LocalDate.ofEpochDay(dateDay)
     val start = date.atStartOfDay().plusMinutes(startMinute.toLong())
@@ -116,7 +123,7 @@ internal fun AddSessionDialog(
         Surface(Modifier.padding(horizontal = 18.dp).fillMaxWidth(), shape = RoundedCornerShape(24.dp), color = Color.White) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(24.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("학습 일정 추가", Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = EditInk)
+                    Text(title, Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = EditInk)
                     Text("×", Modifier.clip(RoundedCornerShape(12.dp)).clickable(enabled = !sending, onClick = onDismiss)
                         .padding(horizontal = 8.dp), fontSize = 26.sp, color = Color(0xFF777777))
                 }
@@ -145,10 +152,10 @@ internal fun AddSessionDialog(
                         FieldTitle("길이")
                         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp)).border(1.dp, Color(0xFFDDDDDD), RoundedCornerShape(9.dp)),
                             verticalAlignment = Alignment.CenterVertically) {
-                            Stepper("−", minutes > 30) { minutes -= 30 }
+                            Stepper("−", minutes > 30) { minutes = maxOf(30, minutes - 30) }
                             Text(PlanGrouping.formatDuration(minutes.toLong()), Modifier.weight(1f), fontSize = 13.sp,
                                 color = EditInk, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                            Stepper("+", minutes < 6 * 60) { minutes += 30 }
+                            Stepper("+", minutes < 6 * 60) { minutes = minOf(6 * 60, minutes + 30) }
                         }
                     }
                 }

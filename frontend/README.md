@@ -103,6 +103,9 @@ A study session's page follows calendar-prototype: plan and topic with its
 status, a card with the date and time (날짜·시간 수정 opens the move on the
 calendar while the session can still move), the progress bar and 얼마나
 학습했나요? choices, which save the report at once, and 🗑 in the toolbar.
+After 일부 했어요 or 못 했어요 on a live plan, 남은 N분 이어서 공부하기 opens
+학습 일정 추가 prefilled with the topic, the remaining minutes and the first free
+time; the original session and its report stay.
 Open a study session from the calendar or search to see its plan, topic, time,
 duration, and report. 공부 기록하기 uses the same editor as the plan view.
 Future unreported sessions show their record-from date. After an eligible

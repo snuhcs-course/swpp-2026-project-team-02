@@ -91,6 +91,9 @@ internal fun SessionDetailScreen(
     onAutoMove: (() -> Unit)? = null,
     autoMoving: Boolean = false,
     autoMessage: String? = null,
+    /** The rest of a partly or missed session to study later, and how to schedule it. */
+    followUpMinutes: Int? = null,
+    onFollowUp: (() -> Unit)? = null,
 ) {
     var confirmDelete by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
     if (confirmDelete && session != null && onDelete != null) DeleteSessionDialog(session.topic.ifBlank { "학습 일정" },
@@ -153,7 +156,21 @@ internal fun SessionDetailScreen(
                 } else if (onRecord == null) {
                     androidx.compose.foundation.layout.Spacer(Modifier.height(20.dp))
                     PrimaryButton(if (report == null) "공부 기록하기" else "기록 수정하기", onReport, enabled = storage == PlanStorage.Ready)
-                } else SessionResults(report, storage == PlanStorage.Ready, onRecord)
+                } else {
+                    SessionResults(report, storage == PlanStorage.Ready, onRecord)
+                    if (followUpMinutes != null && onFollowUp != null) Row(Modifier.padding(top = 16.dp).fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp)).background(Color(0xFFEDF6F0)).border(1.dp, Color(0xFFBDD7C5), RoundedCornerShape(14.dp))
+                        .clickable(enabled = storage == PlanStorage.Ready, role = Role.Button, onClick = onFollowUp)
+                        .padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("남은 ${PlanGrouping.formatDuration(followUpMinutes.toLong())} 이어서 공부하기", fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold, color = Color(0xFF317247))
+                            Text("빈 시간을 찾아 새 학습 일정으로 추가해요.", Modifier.padding(top = 3.dp), fontSize = 11.sp,
+                                color = Color(0xFF5F7A66))
+                        }
+                        Text("›", fontSize = 20.sp, color = Color(0xFF6E9A7B))
+                    }
+                }
             }
         }
     }
