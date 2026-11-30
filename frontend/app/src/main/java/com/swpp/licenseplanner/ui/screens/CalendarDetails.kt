@@ -41,10 +41,10 @@ import com.swpp.licenseplanner.ui.components.Note
 import com.swpp.licenseplanner.ui.components.PrimaryButton
 
 @Composable
-internal fun SessionCertificate(ordinal: Int) {
+internal fun SessionCertificate(ordinal: Int, name: String? = null) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         CertificateIcon()
-        Text("계획 $ordinal · $CERTIFICATION_NAME")
+        Text("${name ?: "계획 $ordinal"} · $CERTIFICATION_NAME")
     }
 }
 
@@ -65,6 +65,7 @@ internal fun SessionDetailScreen(
     conflictFix: ConflictFixUi = ConflictFixUi(),
     /** Deletes the session with undo; null where it cannot be deleted. */
     onDelete: (() -> Unit)? = null,
+    planName: String? = null,
 ) {
     var confirmDelete by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
     if (confirmDelete && session != null && onDelete != null) DeleteSessionDialog(session.topic.ifBlank { "학습 일정" },
@@ -76,7 +77,7 @@ internal fun SessionDetailScreen(
             session == null -> Note("학습 일정을 더 이상 찾을 수 없어요.")
             else -> {
                 if (conflict != null) ConflictBanner(conflict, conflictFix)
-                SessionCertificate(ordinal)
+                SessionCertificate(ordinal, planName)
                 Heading(session.topic.ifBlank { "학습 일정" })
                 InfoRow("시간", freeTimeLabel(session.start, session.end))
                 InfoRow("계획한 공부 시간", PlanGrouping.formatDuration(session.durationMinutes))

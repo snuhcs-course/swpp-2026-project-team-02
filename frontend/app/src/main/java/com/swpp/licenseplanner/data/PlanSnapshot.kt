@@ -120,6 +120,7 @@ internal object PlanSnapshotCodec {
                     checkIns = plan.legacyReportMinutes.mapValues { (_, minutes) -> StoredCheckIn.legacy(minutes) } +
                         plan.checkIns.mapValues { (_, checkIn) -> StoredCheckIn.of(checkIn) },
                     keptConflicts = plan.keptConflicts.mapValues { (_, digests) -> digests.sorted() },
+                    name = plan.name,
                 )
             },
             inFlightAdjustmentOrdinal = snapshot.inFlightAdjustmentOrdinal,
@@ -156,6 +157,7 @@ internal object PlanSnapshotCodec {
                 checkIns = stored.mapNotNull { (id, report) -> report.report?.let { id to it } }.toMap(),
                 keptConflicts = entry.keptConflicts.orEmpty().mapValues { it.value.toSet() },
                 legacyReportMinutes = stored.mapNotNull { (id, report) -> report.minutesOnly?.let { id to it } }.toMap(),
+                name = entry.name?.trim()?.takeIf { it.isNotEmpty() && it.length <= SessionPlan.MAX_NAME_LENGTH },
             ).withRestoredLegacyReports()
             plan.copy(recoveryScheduleId = entry.recoveryScheduleId?.takeIf { recovery == PlanRecovery.ReloadRequired && plan.isStudy(it) })
         }
@@ -232,6 +234,8 @@ internal object PlanSnapshotCodec {
         /** Required from version 3 on and absent before it. */
         @SerialName("check_ins") val checkIns: Map<String, StoredCheckIn>? = null,
         @SerialName("kept_conflicts") val keptConflicts: Map<String, List<String>>? = null,
+        /** The learner's own name for the plan; kept only on this device. */
+        val name: String? = null,
     )
 
     /**

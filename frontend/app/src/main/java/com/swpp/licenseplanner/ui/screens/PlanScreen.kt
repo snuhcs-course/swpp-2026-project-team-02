@@ -239,7 +239,7 @@ fun PlanScreen(
             // Written-only scope, shown for nonempty and empty plans alike.
             item {
                 Heading(
-                    "계획 ${plan.ordinal} · $CERTIFICATION_NAME",
+                    "${plan.displayName} · $CERTIFICATION_NAME",
                     "필기 시험 준비 · 준비 ${wireDate(plan.original.preparationStart)} – 시험 ${wireDate(plan.original.examDate)}",
                 )
             }
@@ -344,7 +344,7 @@ private fun DeletePlanDialog(plan: SessionPlan, canDelete: Boolean, onConfirm: (
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("계획을 삭제할까요?", style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, lineHeight = 26.sp), color = Ink)
-                    Text("계획 ${plan.ordinal} · $CERTIFICATION_NAME", style = MaterialTheme.typography.bodyMedium, color = Ink)
+                    Text("${plan.displayName} · $CERTIFICATION_NAME", style = MaterialTheme.typography.bodyMedium, color = Ink)
                 }
                 val where = if (plan.isDemo || plan.scheduleCsvFile == null) "이 기기에서" else "이 기기와 서버에서"
                 Text("$where 계획과 공부 기록이 지워져요. 휴대폰 캘린더에 추가한 일정은 그대로예요.",

@@ -240,14 +240,14 @@ private fun DrawerPlanRow(plan: SessionPlan, visible: Boolean, today: LocalDate,
     val exam = WireDateTime.parseOrNull(plan.original.examDate)?.toLocalDate()
     Box(Modifier.padding(vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp))
         .background(if (visible) Color.White else Color(0xFFF7F7F8)).border(1.dp, Color(0xFFE8E9EB), RoundedCornerShape(18.dp))
-        .clickable(onClick = onOpen).semantics { contentDescription = "계획 ${plan.ordinal} 열기" }) {
+        .clickable(onClick = onOpen).semantics { contentDescription = "${plan.displayName} 열기" }) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 17.dp).then(if (visible) Modifier else Modifier.alpha(0.5f))) {
             Row(Modifier.padding(end = 58.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(27.dp, 29.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFFE6F1E9)),
                     contentAlignment = Alignment.Center) { CertificateIcon() }
                 Column(Modifier.padding(start = 8.dp).weight(1f)) {
                     Text(CERTIFICATION_NAME, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF202124), maxLines = 1)
-                    Text("계획 ${plan.ordinal}", fontSize = 11.sp, color = Color(0xFF888888))
+                    Text("${plan.displayName}", fontSize = 11.sp, color = Color(0xFF888888))
                 }
                 Text("›", fontSize = 19.sp, color = Color(0xFF999999))
             }
@@ -276,7 +276,7 @@ private fun DrawerPlanRow(plan: SessionPlan, visible: Boolean, today: LocalDate,
             .semantics { contentDescription = "예상 학습 진행률보다 뒤처짐" })
         Switch(checked = visible, onCheckedChange = onToggle,
             modifier = Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 14.dp)
-                .semantics { contentDescription = "계획 ${plan.ordinal} 달력에 표시" },
+                .semantics { contentDescription = "${plan.displayName} 달력에 표시" },
             colors = SwitchDefaults.colors(checkedTrackColor = Color(0xFF2B8A57), checkedThumbColor = Color.White,
                 uncheckedTrackColor = Color(0xFFD0D2D6), uncheckedThumbColor = Color.White, uncheckedBorderColor = Color.Transparent))
     }

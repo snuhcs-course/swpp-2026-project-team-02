@@ -209,7 +209,7 @@ fun StudyCheckInScreen(
             SecondaryButton("나중에", onClose)
         }) {
             Heading("기록을 저장했어요.")
-            if (fromSession) SessionCertificate(plan.ordinal)
+            if (fromSession) SessionCertificate(plan.ordinal, plan.displayName)
             OutlinedCard {
                 InfoRow("공부 일정", session.topic)
                 InfoRow("시간", freeTimeLabel(session.start, session.end))
@@ -244,10 +244,10 @@ fun StudyCheckInScreen(
         val date = session?.start?.toLocalDate()
         val day = date?.let { "${monthDay(it)} ${it.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.KOREAN)}" }
         if (fromSession) {
-            SessionCertificate(plan.ordinal)
+            SessionCertificate(plan.ordinal, plan.displayName)
             day?.let { Heading(it) }
         } else {
-            Heading(day ?: "공부 기록", "계획 ${plan.ordinal} · $CERTIFICATION_NAME")
+            Heading(day ?: "공부 기록", "${plan.displayName} · $CERTIFICATION_NAME")
         }
         OutlinedCard {
             Text("공부 일정", style = MaterialTheme.typography.labelMedium, color = InkBody)

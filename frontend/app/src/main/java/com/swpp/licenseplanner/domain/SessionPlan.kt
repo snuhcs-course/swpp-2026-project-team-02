@@ -40,7 +40,12 @@ data class SessionPlan(
     /** Timing-only digests for exact acknowledged conflicts, scoped to this plan and study row. */
     val keptConflicts: Map<String, Set<String>> = emptyMap(),
     val legacyReportMinutes: Map<String, Int> = emptyMap(),
+    /** The learner's name for this plan, kept only on this device; null shows 계획 N. */
+    val name: String? = null,
 ) {
+    /** The name shown everywhere for this plan. */
+    val displayName: String get() = name ?: "계획 $ordinal"
+
     val studyCount: Int get() = current.schedules.count { !it.scheduleId.startsWith(EXTERNAL_PREFIX) }
 
     /** A live plan without a server identity can be viewed but not adjusted. */
@@ -86,6 +91,8 @@ data class SessionPlan(
     }
 
     companion object {
+        const val MAX_NAME_LENGTH = 40
+
         private const val EXTERNAL_PREFIX = "external-"
 
         /** Whether [scheduleId] could name a study row at all: nonblank and not an external event. */

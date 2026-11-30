@@ -135,6 +135,9 @@ internal fun HomeScreen(
     /** The session hidden until its deletion is sent, with undo meanwhile. */
     deletedSession: Pair<Int, String>? = null,
     onUndoDelete: () -> Unit = {},
+    /** A plan was just deleted and can still be restored. */
+    deletedPlan: Boolean = false,
+    onUndoPlanDelete: () -> Unit = {},
     /** Why the last session addition or deletion was not saved. */
     editNotice: String? = null,
     onDismissEditNotice: () -> Unit = {},
@@ -295,8 +298,9 @@ internal fun HomeScreen(
     if (todayOpen && onQuickReport != null) {
         val todayEntries = entries.filter { it.covers(today) && !it.preview }.sortedBy { it.start }
         val todayExams = activePlans.filter { WireDateTime.parseOrNull(it.original.examDate)?.toLocalDate() == today }
-            .map { "$CERTIFICATION_NAME 계획 ${it.ordinal}" }
+            .map { "$CERTIFICATION_NAME ${it.displayName}" }
         TodaySessionsDialog(today, todayEntries, todayExams, canReport,
+            planName = { plansByOrdinal[it]?.displayName ?: "계획 $it" },
             percentFor = { ordinal, id -> plansByOrdinal[ordinal]?.checkInFor(id)?.percent },
             onReport = onQuickReport,
             onOpen = { entry -> todayOpen = false; openEntry(entry) },
@@ -454,7 +458,10 @@ internal fun HomeScreen(
                 Modifier.align(Alignment.BottomCenter).padding(horizontal = 20.dp, vertical = 16.dp),
                 onReturn = { calendar.conflictReturn = false; calendar.conflictListOpen = true },
                 onDismiss = { calendar.conflictReturn = false })
-            if (deletedSession != null && !move.active) SessionUndoNotice(
+            if (deletedPlan && !move.active) SessionUndoNotice(
+                Modifier.align(Alignment.BottomCenter).padding(horizontal = 20.dp, vertical = 16.dp), onUndoPlanDelete,
+                "계획을 삭제했어요")
+            else if (deletedSession != null && !move.active) SessionUndoNotice(
                 Modifier.align(Alignment.BottomCenter).padding(horizontal = 20.dp, vertical = 16.dp), onUndoDelete)
             else if (editNotice != null && !move.active) SessionEditNotice(
                 Modifier.align(Alignment.BottomCenter).padding(horizontal = 20.dp, vertical = 16.dp), editNotice, onDismissEditNotice)

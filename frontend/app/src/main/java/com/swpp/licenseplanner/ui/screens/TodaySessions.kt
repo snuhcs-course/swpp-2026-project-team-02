@@ -51,6 +51,7 @@ internal fun TodaySessionsDialog(
     entries: List<CalendarEntry>,
     exams: List<String>,
     canReport: (Int, String) -> Boolean,
+    planName: (Int) -> String = { "계획 $it" },
     percentFor: (Int, String) -> Int?,
     onReport: (Int, String, Int) -> Boolean,
     onOpen: (CalendarEntry) -> Unit,
@@ -72,7 +73,7 @@ internal fun TodaySessionsDialog(
                     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { onOpen(entry) }) {
                         Text(entry.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF202124))
                         Text(calendarTimeLabel(entry.start) + " – " + calendarTimeLabel(entry.end) +
-                            (entry.planOrdinal?.let { " · 계획 $it" } ?: " · 휴대폰 일정"),
+                            (entry.planOrdinal?.let { " · " + planName(it) } ?: " · 휴대폰 일정"),
                             Modifier.padding(top = 6.dp), fontSize = 11.sp, color = Color(0xFF818B84))
                     }
                     val ordinal = entry.planOrdinal ?: return@TodayCard

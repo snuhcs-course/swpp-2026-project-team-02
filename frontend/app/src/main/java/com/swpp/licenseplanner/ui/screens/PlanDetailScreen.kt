@@ -79,6 +79,8 @@ internal class PlanDetailActions(
     val onLocate: (PlanStudy) -> Unit,
     /** Opens the exam-date dialog; null where the exam cannot be changed. */
     val onEditExam: (() -> Unit)? = null,
+    val onRename: (() -> Unit)? = null,
+    val onDelete: (() -> Unit)? = null,
 )
 
 private val DetailBackground = Color(0xFFF7F7F8)
@@ -109,8 +111,11 @@ internal fun PlanDetailScreen(plan: SessionPlan, stats: PlanStatistics, today: L
     var expanded by rememberSaveable(plan.ordinal) { mutableStateOf(false) }
     var filter by rememberSaveable(plan.ordinal) { mutableStateOf<StudyState?>(null) }
     val overall = stats.overall
-    DetailPage("학습 계획 상세", actions.onBack) {
-        PlanHeading(plan, "계획 ${plan.ordinal}", tag = "${overall.studies.size}개 학습 일정")
+    DetailPage("학습 계획 상세", actions.onBack, trailing = {
+        actions.onRename?.let { ToolbarIcon(CalendarIcon.Edit, "계획 이름 변경", it) }
+        actions.onDelete?.let { ToolbarIcon(CalendarIcon.Trash, "계획 삭제", it) }
+    }) {
+        PlanHeading(plan, "${plan.displayName}", tag = "${overall.studies.size}개 학습 일정")
         KeyDates(plan, overall, today, actions.onEditExam)
         Spacer(Modifier.height(22.dp))
         ReplanButton(overall.behind, actions.remainingStudyReason == null, actions.onRemainingStudy)
@@ -145,7 +150,7 @@ internal fun PlanDetailScreen(plan: SessionPlan, stats: PlanStatistics, today: L
 internal fun PlanTopicsScreen(plan: SessionPlan, stats: PlanStatistics, onBack: () -> Unit, onTopic: (String) -> Unit) {
     BackHandler(onBack = onBack)
     DetailPage("학습 주제별 시간 배정", onBack) {
-        PlanHeading(plan, null, overline = "계획 ${plan.ordinal}")
+        PlanHeading(plan, null, overline = "${plan.displayName}")
         AllocationCard(stats.topics, stats.overall.minutes, onTopic, onDetails = null)
         SectionHeading("학습 주제별 현황")
         Note("일정 길이에 기록한 학습 진행률을 반영해 계산해요. 미확인 일정은 0%로 계산합니다.")
@@ -160,7 +165,7 @@ internal fun PlanTopicScreen(plan: SessionPlan, topic: TopicProgress, onBack: ()
     var filter by rememberSaveable(plan.ordinal, topic.name) { mutableStateOf<StudyState?>(null) }
     val progress = topic.progress
     DetailPage("학습 주제 상세", onBack) {
-        PlanHeading(plan, topic.name, overline = "계획 ${plan.ordinal}")
+        PlanHeading(plan, topic.name, overline = "${plan.displayName}")
         Card { ProgressComparison(progress, "학습 주제 진행률") }
         Spacer(Modifier.height(18.dp))
         StatusCard("일정 상태별 개수", progress, filter) { state -> filter = if (state == null || state == filter) null else state }
@@ -184,14 +189,17 @@ internal fun PlanTopicScreen(plan: SessionPlan, topic: TopicProgress, onBack: ()
 }
 
 @Composable
-private fun DetailPage(title: String, onBack: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+private fun DetailPage(
+    title: String, onBack: () -> Unit, trailing: @Composable () -> Unit = {}, content: @Composable ColumnScope.() -> Unit,
+) {
     Column(Modifier.fillMaxSize().background(DetailBackground).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().height(62.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onBack)
                 .semantics { contentDescription = "뒤로 가기" }, contentAlignment = Alignment.Center) {
                 CalendarIconGlyph(CalendarIcon.Back)
             }
-            Text(title, Modifier.padding(start = 7.dp).semantics { heading() }, fontSize = 19.sp, fontWeight = FontWeight.Medium)
+            Text(title, Modifier.padding(start = 7.dp).weight(1f).semantics { heading() }, fontSize = 19.sp, fontWeight = FontWeight.Medium)
+            trailing()
         }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 14.dp)
             .padding(bottom = 25.dp), content = content)
@@ -561,4 +569,10 @@ private fun Note(text: String) {
 @Composable
 private fun EmptyNote(text: String) {
     Text(text, Modifier.padding(vertical = 15.dp), fontSize = 13.sp, color = NoteGray)
+}
+
+@Composable
+private fun ToolbarIcon(icon: CalendarIcon, label: String, onClick: () -> Unit) {
+    Box(Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClick)
+        .semantics { contentDescription = label }, contentAlignment = Alignment.Center) { CalendarIconGlyph(icon, size = 21.dp) }
 }

@@ -61,7 +61,7 @@ fun RemainingStudyScreen(
     BackHandler(enabled = busy) {}
     BackHandler(enabled = !busy, onBack = onClose)
     AppScreen("남은 공부 다시 계획하기", navIcon = if (busy) null else NavIcon.Back, onNav = onClose) {
-        input?.let { Heading("계획 ${it.source.ordinal} · $CERTIFICATION_NAME") }
+        input?.let { Heading("${it.source.displayName} · $CERTIFICATION_NAME") }
         if (input?.source?.isDemo == true) Note("로컬 시연 계산 · 서버나 AI를 사용하지 않아요.")
         when (state) {
             is RemainingStudyState.Review -> {

@@ -62,7 +62,7 @@ fun CalendarConflictDialog(
         Surface(shape = MaterialTheme.shapes.large, color = Paper) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 state.source?.let {
-                    InfoRow("계획", "계획 ${it.ordinal}")
+                    InfoRow("계획", "${it.displayName}")
                     InfoRow("준비 기간", "${it.original.preparationStart.take(10)}–${it.original.examDate.take(10)}")
                 }
                 state.exportConfirmation?.let { InfoRow("캘린더", it.destination.label) }
@@ -183,7 +183,7 @@ fun PlanConflictNotices(
         if (id == null) continue
         OutlinedCard {
             Heading("캘린더와 겹치는 공부 시간")
-            Note("계획 ${notice.source.ordinal} · " + notice.source.current.schedules.firstOrNull { it.scheduleId == id }?.topic.orEmpty())
+            Note("${notice.source.displayName} · " + notice.source.current.schedules.firstOrNull { it.scheduleId == id }?.topic.orEmpty())
             Note(intervalText(matches.first().target.interval))
             Note("겹치는 외부 일정 ${matches.size}개")
             for (match in matches) Note("외부 일정 · ${intervalText(StudyInterval(match.occurrence.start, match.occurrence.end))}")
@@ -223,7 +223,7 @@ fun ManualConflictDialog(
         Surface(shape = MaterialTheme.shapes.large, color = Paper) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Heading("선택한 시간 확인")
-                InfoRow("계획", "계획 ${state.source.ordinal}")
+                InfoRow("계획", "${state.source.displayName}")
                 val old = state.source.current.schedules.single { it.scheduleId == state.scheduleId }
                 Note("현재 · ${old.startDate}–${old.endDate}")
                 Note("옮길 시간 · ${intervalText(state.targets.single().interval)}")

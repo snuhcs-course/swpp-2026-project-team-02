@@ -307,7 +307,7 @@ fun PlanAdjustmentScreen(
         footer = if (mode == AdjustmentMode.Adjustable && selection.failedScheduleId == null) null else detailFooter,
     ) {
         Heading(
-            "계획 ${plan.ordinal} · $CERTIFICATION_NAME",
+            "${plan.displayName} · $CERTIFICATION_NAME",
             "준비 ${wireDate(plan.original.preparationStart)} – 시험 ${wireDate(plan.original.examDate)}",
         )
         OriginalPlanInputs(plan)

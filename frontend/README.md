@@ -23,6 +23,11 @@ to the detail. Topics open their own progress and sessions. 주별 일정 · 계
 opens the previous plan screen (adjust, reports, delete). The drawer marks a
 plan that is behind with a red dot.
 
+The detail's ✎ renames the plan (1–40 characters, kept only on this device;
+clearing it restores 계획 N) and 🗑 deletes it: the plan disappears from the
+calendar with 실행 취소 for 8 s, and only then is it deleted from the server and
+this device. A failed deletion shows the plan again with the reason.
+
 수정 next to the exam date changes it (live plans only). When no study session
 ends after the new date it is saved at once; otherwise the server places those
 sessions again before the new date (`remaining_preview`) and the calendar shows

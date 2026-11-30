@@ -104,7 +104,7 @@ private fun PlanRow(plan: SessionPlan, unsaved: Boolean, onClick: () -> Unit) {
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("계획 ${plan.ordinal} · $CERTIFICATION_NAME", style = MaterialTheme.typography.titleSmall, color = Ink)
+            Text("${plan.displayName} · $CERTIFICATION_NAME", style = MaterialTheme.typography.titleSmall, color = Ink)
             Text(
                 "준비 ${wireDate(plan.original.preparationStart)} – 시험 ${wireDate(plan.original.examDate)}",
                 style = MaterialTheme.typography.bodyMedium,

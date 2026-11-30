@@ -111,6 +111,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.time.LocalDate
@@ -2773,6 +2774,65 @@ class PlanFormViewModel(
             refreshNoticesWhenIdle()
         }
         return true
+    }
+
+    /** Renames a plan on this device; 1 to [SessionPlan.MAX_NAME_LENGTH] characters, blank restores 계획 N. */
+    fun renamePlan(ordinal: Int, name: String): Boolean {
+        val trimmed = name.trim()
+        if (trimmed.length > SessionPlan.MAX_NAME_LENGTH || !storageReady || busy || generating) return false
+        val plan = plan(ordinal) ?: return false
+        val value = trimmed.takeIf { it.isNotEmpty() && it != "계획 $ordinal" }
+        if (plan.name == value) return true
+        updatePlan(ordinal) { it.copy(name = value) }
+        val candidate = _plans.value
+        _storage.value = PlanStorage.Saving
+        viewModelScope.launch { commit(candidate) }
+        return true
+    }
+
+    private val _pendingPlanDeletion = MutableStateFlow<Int?>(null)
+    /** A plan hidden everywhere whose deletion is sent once its undo time is over. */
+    val pendingPlanDeletion: StateFlow<Int?> = _pendingPlanDeletion.asStateFlow()
+    private var planDeletionJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * Hides the plan at once with [SESSION_UNDO_MS] of undo; only then does [deletePlan] delete it
+     * from the server and this device, so undo needs no request. A second one sends the first now.
+     */
+    fun deletePlanWithUndo(ordinal: Int): Boolean {
+        if (plan(ordinal) == null || planDeletionBlockReason(ordinal) != null) return false
+        _pendingPlanDeletion.value?.let { flushPlanDeletion(it) }
+        _pendingPlanDeletion.value = ordinal
+        planDeletionJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(SESSION_UNDO_MS)
+            planDeletionJob = null
+            flushPlanDeletion(ordinal)
+        }
+        return true
+    }
+
+    fun undoPlanDeletion() {
+        planDeletionJob?.cancel()
+        planDeletionJob = null
+        _pendingPlanDeletion.value = null
+    }
+
+    private fun flushPlanDeletion(ordinal: Int) {
+        if (_pendingPlanDeletion.value != ordinal) return
+        planDeletionJob?.cancel()
+        planDeletionJob = null
+        _pendingPlanDeletion.value = null
+        if (!deletePlan(ordinal)) {
+            _sessionEditNotice.value = "계획을 삭제하지 못했어요. " + (planDeletionBlockReason(ordinal) ?: "다시 시도해 주세요.")
+            return
+        }
+        // The plan stays hidden while it is being deleted; a failure shows it again with the reason.
+        viewModelScope.launch {
+            val settled = _planDeletion.first { it?.ordinal != ordinal || it.status != PlanDeletionStatus.Deleting }
+            val failed = settled?.takeIf { it.ordinal == ordinal }?.status as? PlanDeletionStatus.Failed
+            if (failed != null) _sessionEditNotice.value = "${failed.title} ${failed.body}"
+            else if (settled?.ordinal == ordinal && settled.status == PlanDeletionStatus.Deleted) dismissDeletionNotice()
+        }
     }
 
     fun dismissDeletionNotice() {

@@ -178,7 +178,7 @@ fun ReassessmentScreen(
             SecondaryButton("계획으로 돌아가기", onClose, enabled = storage != PlanStorage.Saving)
         }
         else -> AppScreen("다시 진단하기", navIcon = NavIcon.Close, onNav = onClose) {
-            Heading("계획 ${state.source.ordinal} · $CERTIFICATION_NAME")
+            Heading("${state.source.displayName} · $CERTIFICATION_NAME")
             when (state) {
                 is ReassessmentState.Loading -> LoadingBlock("예시 문항을 불러오는 중이에요")
                 is ReassessmentState.LoadFailure -> {
@@ -301,7 +301,7 @@ private fun ReassessmentShell(
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
     AppScreen(title, navIcon = if (onNav == null) null else NavIcon.Back, onNav = onNav ?: {}) {
-        Heading("계획 ${state.source.ordinal} · $CERTIFICATION_NAME")
+        Heading("${state.source.displayName} · $CERTIFICATION_NAME")
         if (state.source.isDemo) Note("로컬 시연 계산 · 서버나 AI를 사용하지 않아요.")
         content()
     }
@@ -326,7 +326,7 @@ private fun ReassessmentPreviewScreen(
             SecondaryButton("바꾸지 않기", onClose)
         },
     ) {
-        Heading("계획 ${state.source.ordinal} · $CERTIFICATION_NAME")
+        Heading("${state.source.displayName} · $CERTIFICATION_NAME")
         if (state.source.isDemo) Note("로컬 시연 계산 · 서버나 AI를 사용하지 않아요.")
         Text("바꿀 수 있는 남은 공부 ${preview.totalMinutes}분", style = MaterialTheme.typography.titleMedium, color = Ink)
         preview.rationale?.takeIf { it.isNotBlank() }?.let { reason ->

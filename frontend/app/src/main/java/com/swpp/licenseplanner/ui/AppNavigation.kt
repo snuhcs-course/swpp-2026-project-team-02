@@ -70,6 +70,8 @@ import com.swpp.licenseplanner.domain.PlanStudy
 import com.swpp.licenseplanner.ui.screens.PlanDetailActions
 import com.swpp.licenseplanner.ui.screens.CalendarExamPreview
 import com.swpp.licenseplanner.ui.screens.HomeCalendarNotice
+import com.swpp.licenseplanner.ui.screens.RenamePlanDialog
+import com.swpp.licenseplanner.ui.screens.DeletePlanDialog
 import com.swpp.licenseplanner.ui.screens.AddSessionDialog
 import com.swpp.licenseplanner.ui.screens.CalendarNewPlanPreview
 import com.swpp.licenseplanner.ui.screens.ExamDateDialog
@@ -525,6 +527,7 @@ fun AppNavigation(
     }
     val examChange by viewModel.examChange.collectAsStateWithLifecycle()
     val sessionDeletion by viewModel.sessionDeletion.collectAsStateWithLifecycle()
+    val pendingPlanDeletion by viewModel.pendingPlanDeletion.collectAsStateWithLifecycle()
     val sessionEditNotice by viewModel.sessionEditNotice.collectAsStateWithLifecycle()
     val sessionAdd by viewModel.sessionAdd.collectAsStateWithLifecycle()
     var addSessionDay by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -628,7 +631,11 @@ fun AppNavigation(
             HomeScreen(
                 calendar = viewModel.calendarHome,
                 currentDate = viewModel::currentLocalDate,
-                plans = plans,
+                // A plan waiting out its undo, or being deleted after it, is hidden everywhere on the calendar.
+                plans = plans.filter { it.ordinal != pendingPlanDeletion &&
+                    !(deletion?.ordinal == it.ordinal && deletion?.status == PlanDeletionStatus.Deleting) },
+                deletedPlan = pendingPlanDeletion != null,
+                onUndoPlanDelete = viewModel::undoPlanDeletion,
                 savedPlans = savedPlans,
                 storage = planStorage,
                 hasDraft = committedDraft != null,
@@ -679,7 +686,8 @@ fun AppNavigation(
                             error = (deletingThis as? PlanDeletionStatus.Failed)?.let { "${it.title} ${it.body}" }
                                 ?: viewModel.planDeletionBlockReason(ordinal)?.takeIf { deletingThis != PlanDeletionStatus.Deleting },
                             onConfirm = { viewModel.calendarHome.newPlan = null },
-                            onDelete = { viewModel.deletePlan(ordinal) })
+                            onDelete = { viewModel.deletePlan(ordinal) },
+                            name = plan.displayName)
                     }
                 },
                 examPreview = examPreviewState?.let { shown ->
@@ -820,6 +828,7 @@ fun AppNavigation(
                     conflict = conflict,
                     conflictFix = fix,
                     ordinal = ordinal,
+                    planName = viewModel.plans.value.firstOrNull { it.ordinal == ordinal }?.displayName,
                     session = sessions.firstOrNull { it.scheduleId == scheduleId && !it.isExternal } ?: receipt?.source,
                     report = report,
                     canReport = viewModel.canReport(ordinal, scheduleId),
@@ -1044,6 +1053,8 @@ fun AppNavigation(
                 val route = Routes.planDetail(plan.ordinal)
                 var examDialog by rememberSaveable { mutableStateOf(false) }
                 var replanDialog by rememberSaveable { mutableStateOf(false) }
+                var renameDialog by rememberSaveable { mutableStateOf(false) }
+                var deleteDialog by rememberSaveable { mutableStateOf(false) }
                 val replanSummary = remember(plan, today) { viewModel.remainingReplanSummary(plan.ordinal) }
                 PlanDetailScreen(plan, stats, today, PlanDetailActions(
                     onBack = { nav.goBack(entry) },
@@ -1062,7 +1073,17 @@ fun AppNavigation(
                     onTopic = { nav.go(Routes.planTopic(plan.ordinal, it)) },
                     onLocate = { locateFromPlan(plan.ordinal, it, listOf(route)) },
                     onEditExam = if (plan.isDemo) null else ({ examDialog = true }),
+                    onRename = { renameDialog = true },
+                    onDelete = { deleteDialog = true },
                 ))
+                if (renameDialog) RenamePlanDialog(plan.displayName, onCancel = { renameDialog = false }) { name ->
+                    if (viewModel.renamePlan(plan.ordinal, name)) renameDialog = false
+                }
+                if (deleteDialog) DeletePlanDialog(plan.displayName, plan.studyCount, viewModel.planDeletionBlockReason(plan.ordinal),
+                    onCancel = { deleteDialog = false }) {
+                    deleteDialog = false
+                    if (viewModel.deletePlanWithUndo(plan.ordinal)) nav.popBackStack(Routes.HOME, false)
+                }
                 val exam = WireDateTime.parseOrNull(plan.original.examDate)?.toLocalDate()
                 LaunchedEffect(examChange) {
                     if (examChange.let { it is ExamChangeState.Preview || it is ExamChangeState.Done || it is ExamChangeState.Failed }) {

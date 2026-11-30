@@ -52,10 +52,10 @@ private val EditInk = Color(0xFF202124)
 
 /** The prototype's dark undo bar after a session deletion. */
 @Composable
-internal fun SessionUndoNotice(modifier: Modifier, onUndo: () -> Unit) {
+internal fun SessionUndoNotice(modifier: Modifier, onUndo: () -> Unit, text: String = "학습 일정을 삭제했어요") {
     Row(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xEF24272B)).testTag("session-undo"),
         verticalAlignment = Alignment.CenterVertically) {
-        Text("학습 일정을 삭제했어요", Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 14.dp), fontSize = 13.sp,
+        Text(text, Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 14.dp), fontSize = 13.sp,
             color = Color.White)
         Text("실행 취소", Modifier.clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button, onClick = onUndo)
             .padding(horizontal = 16.dp, vertical = 14.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFB9E4C7))
@@ -123,7 +123,7 @@ internal fun AddSessionDialog(
                 if (plans.size > 1) {
                     FieldTitle("계획")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        plans.forEach { option -> Chip("계획 ${option.ordinal}", option.ordinal == plan?.ordinal) { ordinal = option.ordinal } }
+                        plans.forEach { option -> Chip("${option.displayName}", option.ordinal == plan?.ordinal) { ordinal = option.ordinal } }
                     }
                 }
                 FieldTitle("학습 주제")
@@ -209,4 +209,39 @@ private fun Stepper(text: String, enabled: Boolean, onClick: () -> Unit) {
     Box(Modifier.size(40.dp, 44.dp).clickable(enabled = enabled, role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
         Text(text, fontSize = 18.sp, color = if (enabled) EditInk else Color(0xFFCCCCCC))
     }
+}
+
+/** Renames a plan on this device: 1 to 40 characters; clearing the field restores 계획 N. */
+@Composable
+internal fun RenamePlanDialog(current: String, onCancel: () -> Unit, onSave: (String) -> Unit) {
+    var name by rememberSaveable { mutableStateOf(current) }
+    val tooLong = name.trim().length > com.swpp.licenseplanner.domain.SessionPlan.MAX_NAME_LENGTH
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("계획 이름 변경") },
+        text = {
+            Column {
+                OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true,
+                    isError = tooLong, label = { Text("계획 이름") })
+                Text(if (tooLong) "계획 이름을 1~40자로 입력해주세요." else "이름은 이 기기에만 저장돼요. 비우면 기본 이름으로 돌아가요.",
+                    Modifier.padding(top = 8.dp), fontSize = 12.sp, color = if (tooLong) Color(0xFFC23039) else Color(0xFF888888))
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(name) }, enabled = !tooLong) { Text("저장", color = EditGreen) } },
+        dismissButton = { TextButton(onClick = onCancel) { Text("취소") } },
+    )
+}
+
+@Composable
+internal fun DeletePlanDialog(name: String, sessions: Int, blocked: String?, onCancel: () -> Unit, onDelete: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("계획을 삭제할까요?") },
+        text = {
+            Text(blocked ?: "‘$name’ 계획을 삭제할까요? 학습 기록을 포함한 ${sessions}개의 학습 일정과 시험일도 함께 삭제됩니다. " +
+                "삭제 후 8초 동안 실행 취소할 수 있어요.")
+        },
+        confirmButton = { TextButton(onClick = onDelete, enabled = blocked == null) { Text("삭제하기", color = Color(0xFFC23039)) } },
+        dismissButton = { TextButton(onClick = onCancel) { Text("취소") } },
+    )
 }
