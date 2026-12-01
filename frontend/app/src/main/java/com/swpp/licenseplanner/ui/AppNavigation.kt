@@ -67,6 +67,10 @@ import com.swpp.licenseplanner.ui.components.Note
 import com.swpp.licenseplanner.ui.components.CalendarExportDialog
 import com.swpp.licenseplanner.domain.PlanStats
 import com.swpp.licenseplanner.domain.PlanStudy
+import com.swpp.licenseplanner.ui.screens.ActivePlansOverviewScreen
+import com.swpp.licenseplanner.ui.screens.StudyState
+import com.swpp.licenseplanner.ui.screens.locateOverviewEntry
+import com.swpp.licenseplanner.ui.screens.shownPlans
 import com.swpp.licenseplanner.ui.screens.PlanDetailActions
 import com.swpp.licenseplanner.ui.screens.ReassessmentHistoryScreen
 import com.swpp.licenseplanner.ui.screens.ReassessmentRecordScreen
@@ -143,6 +147,7 @@ private object Routes {
     const val PLAN = "plan/{$PLAN_ORDINAL}"
     fun plan(ordinal: Int) = "plan/$ordinal"
     const val TOPIC = "topic"
+    const val ACTIVE_OVERVIEW = "active-overview"
     const val PLAN_DETAIL = "plan-detail/{$PLAN_ORDINAL}"
     fun planDetail(ordinal: Int) = "plan-detail/$ordinal"
     const val PLAN_TOPICS = "plan-topics/{$PLAN_ORDINAL}"
@@ -317,6 +322,9 @@ fun AppNavigation(
         viewModel.calendarHome.locateFromPlan(ordinal, study.session.scheduleId, study.session.start.toLocalDate(), returnRoutes)
         nav.popBackStack(Routes.HOME, false)
     }
+    // The overview's filter and expansion outlive its screen, so returning from a located session finds them again.
+    var overviewFilter by rememberSaveable { mutableStateOf<StudyState?>(null) }
+    var overviewExpanded by rememberSaveable { mutableStateOf(false) }
     fun openCalendarEntry(entry: CalendarEntry) {
         val ordinal = entry.planOrdinal
         if (ordinal == null) {
@@ -722,6 +730,11 @@ fun AppNavigation(
                 onEvaluator = evaluatorPanel?.let { { evaluatorOpen = true } },
                 onOpenEntry = ::openCalendarEntry,
                 onSearch = { nav.go(Routes.CALENDAR_SEARCH) },
+                onOverview = {
+                    overviewFilter = null
+                    overviewExpanded = false
+                    nav.go(Routes.ACTIVE_OVERVIEW)
+                },
                 currentMinute = viewModel::currentLocalDateTime,
                 adjustment = homeAdjustment,
                 reviewingMove = manualReview != null,
@@ -1135,6 +1148,19 @@ fun AppNavigation(
                     }
                 },
             )
+        }
+        screen(nav, Routes.ACTIVE_OVERVIEW) { entry ->
+            val plans by viewModel.plans.collectAsStateWithLifecycle()
+            val hidden = viewModel.calendarHome.hiddenPlans
+            val shown = remember(plans, hidden) { shownPlans(plans, hidden) }
+            ActivePlansOverviewScreen(shown, viewModel.currentLocalDate(), overviewFilter, overviewExpanded,
+                onFilter = { overviewFilter = it },
+                onToggle = { overviewExpanded = !overviewExpanded },
+                onLocate = {
+                    locateOverviewEntry(viewModel.calendarHome, it, Routes.ACTIVE_OVERVIEW)
+                    nav.popBackStack(Routes.HOME, false)
+                },
+                onBack = { nav.goBack(entry) })
         }
         // The plan detail screens read the stored plan by ordinal; a missing plan returns.
         screen(nav, Routes.PLAN_DETAIL, arguments = listOf(navArgument(Routes.PLAN_ORDINAL) { type = NavType.IntType })) { entry ->

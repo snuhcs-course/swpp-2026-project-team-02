@@ -48,6 +48,15 @@ as it was shown with its options, the chosen and correct answers and the
 explanation. Records from a demo plan carry 예시 기록. Viewing a record sends no
 request and changes nothing.
 
+전체 학습 현황 in the drawer opens a page that sums progress, the expected line,
+assigned and credited time, completed sessions and the status counts of the plans
+shown on the calendar (plans hidden by their switch are left out), above a
+time-ordered list of their sessions that a status narrows and a session opens in
+its week. On the month view a round button opens a sheet in place of the day
+agenda with the same combined progress and counts. The handle (tap or drag down),
+the button and Back close it, and 전체 학습 현황 열기 opens the page. With no plan
+shown both say so.
+
 The detail's ✎ renames the plan (1–40 characters, kept only on this device;
 clearing it restores 계획 N) and 🗑 deletes it: the plan disappears from the
 calendar with 실행 취소 for 8 s, and only then is it deleted from the server and

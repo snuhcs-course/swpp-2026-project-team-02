@@ -25,6 +25,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -54,6 +55,7 @@ internal fun CalendarPlanDrawer(
     onToggle: (Int, Boolean) -> Unit,
     conflictCount: Int = 0,
     onConflicts: () -> Unit = {},
+    onOverview: () -> Unit = {},
     /** Evaluator builds only: opens 테스트 참여 및 피드백. */
     onEvaluator: (() -> Unit)? = null,
     content: @Composable (() -> Unit) -> Unit,
@@ -96,7 +98,12 @@ internal fun CalendarPlanDrawer(
                     HorizontalDivider(color = Color(0xFFE6E7E9))
                     Spacer(Modifier.height(16.dp))
                 }
-                item { DrawerConflictButton(conflictCount) { close(onConflicts) }; Spacer(Modifier.height(24.dp)) }
+                item {
+                    DrawerOverviewButton { close(onOverview) }
+                    Spacer(Modifier.height(10.dp))
+                    DrawerConflictButton(conflictCount) { close(onConflicts) }
+                    Spacer(Modifier.height(24.dp))
+                }
                 item {
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { listOpen = !listOpen }
                         .padding(vertical = 8.dp).semantics { contentDescription = if (listOpen) "학습 계획 접기" else "학습 계획 펼치기" },
@@ -157,6 +164,19 @@ internal fun CalendarPlanDrawer(
 }
 
 /** The prototype's conflict button: red with the count while a shown session conflicts. */
+@Composable
+private fun DrawerOverviewButton(onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFFEDF6F0))
+        .border(1.dp, Color(0xFFC7DECE), RoundedCornerShape(12.dp))
+        .clickable(role = Role.Button, onClick = onClick)
+        .padding(horizontal = 12.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text("전체 학습 현황", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF287347))
+        Spacer(Modifier.weight(1f))
+        Text("›", fontSize = 18.sp, color = Color(0xFF287347))
+    }
+}
+
 @Composable
 private fun DrawerConflictButton(count: Int, onClick: () -> Unit) {
     val active = count > 0

@@ -115,6 +115,7 @@ internal fun HomeScreen(
     notices: Map<Int, PlanConflictNotice> = emptyMap(),
     onOpenEntry: (CalendarEntry) -> Unit = { it.planOrdinal?.let(onOpenPlan) },
     onSearch: () -> Unit = {},
+    onOverview: () -> Unit = {},
     currentMinute: () -> LocalDateTime = { currentDate().atStartOfDay() },
     adjustment: AdjustmentSelection = AdjustmentSelection(),
     reviewingMove: Boolean = false,
@@ -197,6 +198,9 @@ internal fun HomeScreen(
     val shownEntries = remember(entries, draft) { draft?.let { calendarMovePreviewEntries(entries, it) } ?: entries }
     val problem = draft?.let { current -> plansByOrdinal[current.entry.planOrdinal]?.let { calendarMoveProblem(current, it, currentMinute()) } }
     val progress = move.submission?.let { calendarMoveProgress(it, adjustment, reviewingMove) }
+    val previewing = examPreview != null || newPlan != null || move.active
+    val overviewShown = calendar.overviewOpen && overviewOffered(calendar.view, previewing)
+    LaunchedEffect(previewing) { if (previewing) calendar.closeOverview() }
     val movesEnabled = onMoveSubmit != null && storage == PlanStorage.Ready && examPreview == null && newPlan == null
     val canMove: (CalendarEntry) -> Boolean = { entry ->
         movesEnabled && move.submission == null &&
@@ -297,6 +301,7 @@ internal fun HomeScreen(
             if (delta != 0f) scroll.scrollBy(delta)
         }
     }
+    BackHandler(enabled = overviewShown) { calendar.closeOverview() }
     BackHandler(enabled = move.active && progress != CalendarMoveProgress.Sending) { closeMove() }
     BackHandler(enabled = examPreview != null && !examPreview.saving && !move.active) { examPreview?.onCancel?.invoke() }
     BackHandler(enabled = newPlan != null && examPreview == null && !newPlan.deleting) { newPlan?.onConfirm?.invoke() }
@@ -316,7 +321,7 @@ internal fun HomeScreen(
     CalendarPlanDrawer(plans, savedPlans.size, hidden, storage, calendar.view, currentDate, phoneDisplay.drawerNote(),
         { calendar.show(it, selectedDate) },
         onOpenPlan, onCreate, onAdjust, onToggle = calendar::setPlanVisible, conflictCount = conflicts.size,
-        onConflicts = { calendar.conflictListOpen = true }, onEvaluator = onEvaluator) { openList ->
+        onConflicts = { calendar.conflictListOpen = true }, onOverview = onOverview, onEvaluator = onEvaluator) { openList ->
     Scaffold(
         modifier = Modifier.testTag("calendar-home"),
         containerColor = Color.White,
@@ -391,8 +396,15 @@ internal fun HomeScreen(
                     },
                 )
             } else Box(Modifier.fillMaxWidth().navigationBarsPadding()) {
-                if (calendar.view == CalendarView.Month) {
+                if (overviewShown) {
+                    QuickOverviewSheet(remember(plans, hidden, today) { quickOverviewProgress(plans, hidden, today) },
+                        onOpenPage = onOverview, onClose = calendar::closeOverview)
+                } else if (calendar.view == CalendarView.Month) {
                     CalendarAgenda(calendar, entries, plans.size, storage, openEntry)
+                }
+                if (overviewOffered(calendar.view, previewing)) {
+                    QuickOverviewButton(overviewShown, Modifier.align(Alignment.BottomEnd).padding(end = 90.dp, bottom = 21.dp),
+                        onClick = calendar::toggleOverview)
                 }
                 Box(Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = 16.dp)) {
                     Surface(
@@ -670,7 +682,7 @@ private fun CalendarAgenda(
                     Text("${shown.year}년 ${shown.monthValue}월", Modifier.padding(top = 10.dp),
                         fontSize = 11.sp, color = CalendarMuted)
                 }
-                Column(Modifier.weight(1f).verticalScroll(scroll).padding(end = 42.dp)) {
+                Column(Modifier.weight(1f).verticalScroll(scroll).padding(end = 98.dp)) {
                     if (dateEntries.isEmpty()) {
                         Text(if (planCount == 0 && storage == PlanStorage.Ready) "아직 만든 계획이 없어요." else "일정이 없습니다",
                             Modifier.padding(top = 15.dp), fontSize = 13.sp, color = Color(0xFF999999))

@@ -3224,6 +3224,76 @@ class MainFlowUiTest {
         assertEquals(0, host.calendarWrites.get())
     }
 
+    @Test fun overviewPageFromTheDrawerLeavesOutAHiddenPlan() = withApp { host ->
+        host.deviceDate = LocalDate.of(2026, 11, 28)
+        val firstTopic = "보이는 계획 주제"
+        val secondTopic = "숨긴 계획 주제"
+        val plans = listOf(firstTopic, secondTopic).mapIndexed { index, topic ->
+            val row = ScheduleRow("study-1", "2026/11/28/18/00", "2026/11/28/19/00", topic)
+            com.swpp.licenseplanner.domain.SessionPlan.register(index + 1, seededRequest(),
+                com.swpp.licenseplanner.data.model.StudyPlanResponse(listOf(row)), true)
+        }
+        host.seedSnapshot(PlanSnapshot(plans))
+        host.recreate()
+
+        clickDescription("계획 목록")
+        compose.onNodeWithContentDescription("계획 2 달력에 표시").assertIsOn().performClick().assertIsOff()
+        clickDescription("계획 목록 닫기")
+        clickDescription("계획 목록")
+        click("전체 학습 현황")
+        waitForText("1개 계획의 학습 일정을 합산했어요.")
+        show("완료 일정")
+        click("전체 학습 일정", substring = true)
+        show(firstTopic)
+        compose.onAllNodesWithText(secondTopic).assertCountEquals(0)
+        compose.onAllNodesWithText("2개 계획의 학습 일정을 합산했어요.").assertCountEquals(0)
+        host.capture("overview-page-hidden-plan")
+
+        clickDescription("뒤로 가기")
+        awaitCalendarHome()
+        clickDescription("계획 목록")
+        compose.onNodeWithContentDescription("계획 2 달력에 표시").assertIsOff().performClick().assertIsOn()
+        clickDescription("계획 목록 닫기")
+        clickDescription("계획 목록")
+        click("전체 학습 현황")
+        waitForText("2개 계획의 학습 일정을 합산했어요.")
+        click("전체 학습 일정", substring = true)
+        show(secondTopic)
+        clickDescription("뒤로 가기")
+        awaitCalendarHome()
+    }
+
+    @Test fun quickOverviewSheetOpensAndCloses() = withApp { host ->
+        host.deviceDate = LocalDate.of(2026, 11, 28)
+        val row = ScheduleRow("study-1", "2026/11/28/18/00", "2026/11/28/19/00", "빠른 현황 주제")
+        host.seedSnapshot(PlanSnapshot(listOf(com.swpp.licenseplanner.domain.SessionPlan.register(1, seededRequest(),
+            com.swpp.licenseplanner.data.model.StudyPlanResponse(listOf(row)), true))))
+        host.recreate()
+        awaitCalendarHome()
+
+        compose.onNodeWithTag("quick-overview-sheet").assertDoesNotExist()
+        clickDescription("전체 학습 현황 그래프")
+        compose.onNodeWithTag("quick-overview-sheet").assertIsDisplayed()
+        compose.onNodeWithTag("quick-overview-open").assertIsDisplayed()
+        host.capture("quick-overview-open")
+        clickDescription("전체 학습 현황 그래프")
+        compose.onNodeWithTag("quick-overview-sheet").assertDoesNotExist()
+
+        clickDescription("전체 학습 현황 그래프")
+        compose.onNodeWithTag("quick-overview-sheet").assertIsDisplayed()
+        clickDescription("전체 학습 현황 닫기")
+        compose.onNodeWithTag("quick-overview-sheet").assertDoesNotExist()
+
+        clickDescription("전체 학습 현황 그래프")
+        clickTag("quick-overview-open")
+        waitForText("1개 계획의 학습 일정을 합산했어요.")
+        clickDescription("뒤로 가기")
+        awaitCalendarHome()
+        compose.onNodeWithTag("quick-overview-sheet").assertIsDisplayed()
+        clickDescription("전체 학습 현황 닫기")
+        compose.onNodeWithTag("quick-overview-sheet").assertDoesNotExist()
+    }
+
     /** A saved plan with a server identity, three study rows and the given reports, behind a scripted plan edit. */
     private fun seedExamChangePlans(host: DemoUiHost, vararg reports: Map<String, StudyCheckIn>): RecordingPlanEdit {
         val edit = RecordingPlanEdit(LocalDate.of(2026, 11, 24))

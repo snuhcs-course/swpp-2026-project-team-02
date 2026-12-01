@@ -21,6 +21,9 @@ internal class CalendarHomeState(today: LocalDate, private val visibility: Calen
         private set
     var agendaExpanded by mutableStateOf(false)
         private set
+    /** The month view's combined-progress sheet that replaces the day agenda; not saved. */
+    var overviewOpen by mutableStateOf(false)
+        private set
 
     val yearScroll = ScrollState(0)
     val weekScroll = ScrollState(0)
@@ -62,8 +65,17 @@ internal class CalendarHomeState(today: LocalDate, private val visibility: Calen
         conflictReturn = true
     }
 
+    fun toggleOverview() {
+        overviewOpen = !overviewOpen && overviewOffered(view, previewing = false)
+    }
+
+    fun closeOverview() {
+        overviewOpen = false
+    }
+
     fun show(view: CalendarView, date: LocalDate) {
         this.view = view
+        if (view != CalendarView.Month) overviewOpen = false
         anchor = date
         if (selectedDate != date) agendaScroll = ScrollState(0)
         selectedDate = date
@@ -91,6 +103,9 @@ internal class CalendarHomeState(today: LocalDate, private val visibility: Calen
         }
     }
 }
+
+/** The quick overview is offered on the month view, and not while a move or preview sheet is showing. */
+internal fun overviewOffered(view: CalendarView, previewing: Boolean): Boolean = view == CalendarView.Month && !previewing
 
 internal data class CalendarFollowUpReturn(
     val ordinal: Int,
