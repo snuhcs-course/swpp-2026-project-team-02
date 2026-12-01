@@ -130,4 +130,37 @@ class FreeTimeTest {
         assertNull(FreeTime.placeBatch(availability, listOf(short), listOf(RemainingSession("study-1", 20, "study-1")),
             busy, prep, at("2026-11-18T00:00"), now, now))
     }
+
+    private val twoMornings = StudyAvailability(mapOf(
+        Weekday.TUESDAY to listOf(WindowSpec(LocalTime.of(7, 0), 240)),
+        Weekday.WEDNESDAY to listOf(WindowSpec(LocalTime.of(7, 0), 240))))
+    private val ownDate = java.time.LocalDate.of(2026, 11, 17)
+    private val evening = row("study-1", "2026-11-17T19:00", 60)
+
+    @Test fun oneDateSearchStaysOnThatDateAndMayStartBeforeNow() {
+        val busy = listOf(occurrence("2026-11-17T07:00", 90))
+        val other = FreeTime.suggest(twoMornings, listOf(evening), evening.scheduleId, busy, prep, exam, now)
+        assertEquals(at("2026-11-17T09:10"), other.first().start)
+        assertTrue(other.size > 1 && other.any { it.start.toLocalDate() != ownDate })
+
+        val result = FreeTime.suggest(twoMornings, listOf(evening), evening.scheduleId, busy, prep, exam, now, limit = 7, onlyDate = ownDate)
+        assertEquals(listOf(at("2026-11-17T08:30")), result.map { it.start })
+        assertFalse(result.single().outsideWindows)
+    }
+    @Test fun oneDateSearchStartsNoEarlierThanThePreparationStart() {
+        val started = at("2026-11-17T08:00")
+        val result = FreeTime.suggest(twoMornings, listOf(evening), evening.scheduleId,
+            listOf(occurrence("2026-11-17T07:00", 30)), started, exam, now, onlyDate = ownDate)
+        assertEquals(listOf(started), result.map { it.start })
+    }
+    @Test fun oneDateSearchWithNoFreeTimeGivesNothingEvenWhenLaterDatesAreFree() {
+        val result = FreeTime.suggest(twoMornings, listOf(evening), evening.scheduleId,
+            listOf(occurrence("2026-11-17T00:00", 1440)), prep, exam, now, limit = 7, onlyDate = ownDate)
+        assertTrue(result.isEmpty())
+    }
+    @Test fun oneDateSearchNeverOffersTheUnchangedStart() {
+        val early = row("study-1", "2026-11-17T07:00", 60)
+        val result = FreeTime.suggest(twoMornings, listOf(early), early.scheduleId, emptyList(), prep, exam, now, onlyDate = ownDate)
+        assertEquals(listOf(at("2026-11-17T07:10")), result.map { it.start })
+    }
 }

@@ -3294,6 +3294,114 @@ class MainFlowUiTest {
         compose.onNodeWithTag("quick-overview-sheet").assertDoesNotExist()
     }
 
+    /** Seeds one live-looking plan whose only report is on today's 19:00 session, with the clock set after it. */
+    private fun seedTodayReportedPlan(host: DemoUiHost, status: StudyCheckInStatus) {
+        host.deviceDate = LocalDate.of(2026, 11, 27)
+        host.deviceMinute = java.time.LocalDateTime.of(2026, 11, 27, 21, 0)
+        val rows = listOf(
+            ScheduleRow("study-1", "2026/11/27/19/00", "2026/11/27/20/00", "함수 복습"),
+            ScheduleRow("study-2", "2026/11/29/19/00", "2026/11/29/20/00", "차트 복습"),
+        )
+        val plan = com.swpp.licenseplanner.domain.SessionPlan.register(1, seededRequest(),
+            StudyPlanResponse(rows), true).copy(checkIns = mapOf("study-1" to StudyCheckIn(status, if (status == StudyCheckInStatus.Done) 100 else 40)))
+        host.seedSnapshot(PlanSnapshot(listOf(plan)))
+        host.recreate()
+        awaitCalendarHome()
+        clickDescription("계획 목록")
+        click("주")
+        timetableChip().performScrollTo()
+        // The chip now sits at the viewport's edge, where a held drag would scroll the timetable; bring it to the middle.
+        val viewport = compose.onNodeWithTag("calendar-time-grid").fetchSemanticsNode().boundsInRoot
+        compose.onRoot().performTouchInput {
+            swipe(Offset(40f, viewport.bottom - 100f), Offset(40f, viewport.top + 100f), 300)
+        }
+        compose.waitForIdle()
+    }
+
+    /** Waits until [condition] holds, polling the screen. */
+    private fun awaitFrames(what: String, condition: () -> Boolean) {
+        repeat(80) {
+            if (condition()) return
+            compose.mainClock.advanceTimeBy(250)
+            Thread.sleep(50)
+        }
+        val status = compose.onAllNodes(hasAnyAncestor(hasTestTag("calendar-move-sheet")) and hasText("", substring = true), useUnmergedTree = true)
+            .fetchSemanticsNodes().map { node -> runCatching { node.config[SemanticsProperties.Text].joinToString { it.text } }.getOrNull() }
+        val chips = compose.onAllNodes(hasContentDescription("이동 예정", substring = true)).fetchSemanticsNodes()
+            .map { node -> node.config[SemanticsProperties.ContentDescription].joinToString() }
+        throw AssertionError("Not reached: $what; move status $status; chips $chips")
+    }
+
+    private fun moveConfirmShown() = compose.onAllNodes(hasText("확인") and hasClickAction()).fetchSemanticsNodes().isNotEmpty()
+
+    private fun moveSheetShown() = compose.onAllNodesWithTag("calendar-move-sheet").fetchSemanticsNodes().isNotEmpty()
+
+    /** The reported session's chip in the week timetable. */
+    private fun timetableChip() = compose.onNode(hasContentDescription("함수 복습", substring = true) and
+        hasAnyAncestor(hasTestTag("calendar-time-grid")))
+
+    /** Presses the chip, waits out the long press on the test clock, drags by [dx] columns and [dy] minutes and lifts. */
+    private fun dragTimetableChip(dx: Float, dy: Float) {
+        // The open move preview pulses forever, which would keep the test from ever being idle.
+        compose.mainClock.autoAdvance = false
+        var column = 0f
+        timetableChip().performTouchInput {
+            column = width + 2.dp.toPx()
+            down(center)
+        }
+        compose.mainClock.advanceTimeBy(1_500)
+        // The picked-up chip takes the original's place, so the gesture continues on the same spot.
+        timetableChip().performTouchInput {
+            moveBy(Offset(dx * column / 2, dy.dp.toPx() / 2))
+            moveBy(Offset(dx * column / 2, dy.dp.toPx() / 2))
+            up()
+        }
+    }
+
+    @Test fun reportedSessionEarlierTodayCanBeDraggedToAnEarlierTimeOnItsOwnDate() = withApp { host ->
+        seedTodayReportedPlan(host, StudyCheckInStatus.Done)
+        val before = host.snapshot().plans.single()
+
+        dragTimetableChip(dx = 0f, dy = -45f)
+        awaitFrames("The move preview is shown") { moveSheetShown() && moveConfirmShown() }
+        compose.onAllNodesWithText("기록한 일정은 같은 날 안에서만 옮길 수 있어요.", substring = true).assertCountEquals(0)
+        compose.onNodeWithTag("calendar-move-heading").assertTextContains("11월 27일", substring = true)
+        host.capture("reported-session-move-preview")
+        assertEquals(0, host.adjustmentCalls.get())
+        assertEquals(before, host.snapshot().plans.single())
+
+        click("확인")
+        awaitFrames("The move is applied; adjustments ${host.adjustmentCalls.get()}") { !moveSheetShown() }
+        compose.mainClock.autoAdvance = true
+        host.awaitSaved()
+        val after = host.snapshot().plans.single()
+        assertEquals(1, host.adjustmentCalls.get())
+        assertEquals(ScheduleRow("study-1", "2026/11/27/18/15", "2026/11/27/19/15", "함수 복습"),
+            after.current.schedules.single { it.scheduleId == "study-1" })
+        assertEquals(before.current.schedules.single { it.scheduleId == "study-2" },
+            after.current.schedules.single { it.scheduleId == "study-2" })
+        assertEquals(StudyCheckIn(StudyCheckInStatus.Done, 100), after.checkInFor("study-1"))
+    }
+
+    @Test fun reportedSessionRefusesAnotherDateAndNothingIsSent() = withApp { host ->
+        seedTodayReportedPlan(host, StudyCheckInStatus.Partly)
+        val before = host.snapshotBytes()
+
+        dragTimetableChip(dx = 1f, dy = 0f)
+        awaitFrames("The move preview is shown") { moveSheetShown() && moveConfirmShown() }
+        compose.onNodeWithTag("calendar-move-heading").assertTextContains("11월 28일", substring = true)
+        compose.onNodeWithTag("calendar-move-status")
+            .assertTextContains("기록한 일정은 같은 날 안에서만 옮길 수 있어요.", substring = true)
+        compose.onNode(hasText("확인") and hasClickAction()).assertIsNotEnabled()
+        host.capture("reported-session-other-date-refused")
+
+        click("취소")
+        awaitFrames("The move preview closes") { !moveSheetShown() }
+        compose.mainClock.autoAdvance = true
+        assertEquals(0, host.adjustmentCalls.get())
+        assertArrayEquals(before, host.snapshotBytes())
+    }
+
     /** A saved plan with a server identity, three study rows and the given reports, behind a scripted plan edit. */
     private fun seedExamChangePlans(host: DemoUiHost, vararg reports: Map<String, StudyCheckIn>): RecordingPlanEdit {
         val edit = RecordingPlanEdit(LocalDate.of(2026, 11, 24))

@@ -27,6 +27,7 @@ import com.swpp.licenseplanner.domain.RemainingContribution
 import com.swpp.licenseplanner.domain.RemainingWork
 import com.swpp.licenseplanner.ui.screens.CalendarHomeState
 import com.swpp.licenseplanner.ui.screens.CalendarDisplayReader
+import com.swpp.licenseplanner.ui.screens.calendarMoveFinalProblem
 import com.swpp.licenseplanner.ui.screens.isNoFit
 import com.swpp.licenseplanner.data.CalendarVisibilityStore
 import com.swpp.licenseplanner.domain.RemainingStudy
@@ -63,8 +64,10 @@ import com.swpp.licenseplanner.data.PlanEditSource
 import com.swpp.licenseplanner.data.UnavailablePlanEdit
 import com.swpp.licenseplanner.data.LocalPlanStore
 import com.swpp.licenseplanner.data.ManualMove
+import com.swpp.licenseplanner.data.MoveRoute
 import com.swpp.licenseplanner.data.MappingResult
 import com.swpp.licenseplanner.data.PlanOutcome
+import com.swpp.licenseplanner.data.ShortenedSession
 import com.swpp.licenseplanner.data.PlanSnapshot
 import com.swpp.licenseplanner.data.PlanStorageScope
 import com.swpp.licenseplanner.data.PlanStoreLoad
@@ -92,6 +95,7 @@ import com.swpp.licenseplanner.domain.PlanSession
 import com.swpp.licenseplanner.domain.DayAvailability
 import com.swpp.licenseplanner.domain.ManualMoveRejection
 import com.swpp.licenseplanner.domain.PlanGrouping
+import com.swpp.licenseplanner.domain.StudySessions
 import com.swpp.licenseplanner.domain.PlanFormState
 import com.swpp.licenseplanner.domain.PlanRecovery
 import com.swpp.licenseplanner.domain.SessionPlan
@@ -272,9 +276,19 @@ data class AdjustmentSelection(
 
 /**
  * The chosen start being reviewed. [confirmOutsideAvailability] is the one-time window exception
- * for this exact destination; choosing another time clears it.
+ * for this exact destination; choosing another time clears it. [origin] is where the move started
+ * and decides whether the final checks run; only the calendar sets it. [refusal] is why a calendar
+ * move was refused before it was sent, shown until the draft is replaced. [shortened] are the
+ * future study sessions this move would leave under 30 minutes; while it is not empty the learner
+ * is asked, and nothing is saved or sent until they confirm.
  */
-data class ManualDraft(val newStart: LocalDateTime? = null, val confirmOutsideAvailability: Boolean = false)
+data class ManualDraft(
+    val newStart: LocalDateTime? = null,
+    val confirmOutsideAvailability: Boolean = false,
+    val origin: ManualMoveOrigin = ManualMoveOrigin.MoveScreen,
+    val refusal: String? = null,
+    val shortened: List<ShortenedSession> = emptyList(),
+)
 
 /** The result of looking for a 자동 수정하기 time; see [PlanFormViewModel.calendarAutoFix]. */
 sealed interface CalendarAutoFix {
@@ -567,6 +581,8 @@ class PlanFormViewModel(
     private val _manualReview = MutableStateFlow<ManualConflictReview?>(null)
     val manualReview: StateFlow<ManualConflictReview?> = _manualReview.asStateFlow()
     private var acceptedManualReview: ManualConflictReview? = null
+    /** The reviewed calendar move that waits for the answer to the shortened-sessions question. */
+    private var awaitingShortened: ManualConflictReview? = null
     private val calendarQuery = Mutex()
     private var foreground = false
     private var foregroundGrant = false
@@ -1911,6 +1927,7 @@ class PlanFormViewModel(
         selectFailedSession(scheduleId)
         if (_adjustment.value.failedScheduleId != scheduleId || !startManualMove()) return false
         setManualStart(start)
+        _adjustment.update { it.copy(manual = it.manual?.copy(origin = ManualMoveOrigin.Calendar)) }
         if (submitManualMove()) return true
         cancelManualMove()
         return false
@@ -1929,14 +1946,19 @@ class PlanFormViewModel(
         val exam = WireDateTime.parseOrNull(original.examDate) ?: return CalendarAutoFix.Unavailable
         val preparation = WireDateTime.parseOrNull(original.preparationStart) ?: return CalendarAutoFix.Unavailable
         val now = currentMinute()
+        // A reported session stays on its own date, which can be past, so its phone events are read from the day before.
+        val ownDate = plan.checkInFor(scheduleId)?.let {
+            PlanGrouping.sessions(plan.current.schedules).firstOrNull { session -> session.scheduleId == scheduleId }?.start?.toLocalDate()
+        }
+        val readFrom = ownDate?.let { minOf(now.toLocalDate(), it.minusDays(1)) } ?: now.toLocalDate()
         // Never prompts: without access the phone calendar is simply not considered.
-        val phone = (readCalendar(CalendarReadWindow(now.toLocalDate(), exam.toLocalDate().plusDays(1))) as? CalendarReadOutcome.Loaded)
+        val phone = (readCalendar(CalendarReadWindow(readFrom, exam.toLocalDate().plusDays(1))) as? CalendarReadOutcome.Loaded)
             ?.snapshot?.occurrences.orEmpty()
         val otherPlans = _plans.value.filter { it.ordinal != ordinal && it.ordinal !in calendarHome.hiddenPlans }
             .flatMap { other -> PlanGrouping.sessions(other.current.schedules) }
             .mapIndexed { index, session -> CalendarOccurrence("plan-session-$index", null, session.start, session.end, false) }
         val suggestions = FreeTime.suggest(availability, plan.current.schedules, scheduleId, phone + otherPlans,
-            preparation, exam, now, limit = 7)
+            preparation, exam, now, limit = 7, onlyDate = ownDate)
         val pick = suggestions.firstOrNull { !it.outsideWindows } ?: suggestions.firstOrNull() ?: return CalendarAutoFix.NoTime
         return CalendarAutoFix.Suggested(pick.start, pick.outsideWindows)
     }
@@ -2340,6 +2362,7 @@ class PlanFormViewModel(
                     ManualMoveRejection.InPast -> SessionEditResult.Failed("이미 지난 시간에는 추가할 수 없어요.")
                     ManualMoveRejection.BeforePreparationStart -> SessionEditResult.Failed("준비 시작일보다 이른 시간이에요.")
                     ManualMoveRejection.ExamBoundExceeded -> SessionEditResult.Failed("시험일 뒤로 넘어가는 시간이에요.")
+                    ManualMoveRejection.ShortenedSessionsChanged -> SessionEditResult.Failed(ManualMoveRejection.ShortenedSessionsChanged.message())
                     null -> SessionEditResult.Failed(examChangeMessage(error))
                 }
             }
@@ -2390,6 +2413,7 @@ class PlanFormViewModel(
     /** Discards the draft without sending anything. */
     fun cancelManualMove() {
         if (busy) return
+        if (_adjustment.value.manual?.shortened?.isNotEmpty() == true) return declineShortenedMove()
         _adjustment.update { it.copy(state = AdjustmentState.Idle, manual = null) }
     }
 
@@ -2429,7 +2453,8 @@ class PlanFormViewModel(
      * server refused is not sent again; choosing another time makes it sendable.
      */
     fun submitManualMove(): Boolean =
-        (!_adjustment.value.manualRejected || (_adjustment.value.state as? AdjustmentState.Failure)?.error ==
+        if (_adjustment.value.manual?.shortened?.isNotEmpty() == true) confirmShortenedMove()
+        else (!_adjustment.value.manualRejected || (_adjustment.value.state as? AdjustmentState.Failure)?.error ==
             ApiError.ManualMoveRejected(ManualMoveRejection.ExternalEventOverlap)) && sendManual(confirmOutsideAvailability = false)
 
     /**
@@ -2441,7 +2466,9 @@ class PlanFormViewModel(
 
     private fun sendManual(confirmOutsideAvailability: Boolean): Boolean {
         if (generating || busy || !regenerationSaveReady()) return false
-        val start = _adjustment.value.manual?.newStart ?: return false
+        val draft = _adjustment.value.manual
+        val start = draft?.newStart ?: return false
+        val origin = draft.origin
         val plan = selectedPlan()?.takeIf { it.canAdjust } ?: return false
         val target = _adjustment.value.failedScheduleId?.takeIf { plan.isStudy(it) } ?: return false
         val row = plan.current.schedules.single { it.scheduleId == target }
@@ -2452,13 +2479,13 @@ class PlanFormViewModel(
         val retained = plan.current.schedules.filter { it.scheduleId.startsWith("external-") &&
             targets.single().interval.overlaps(WireDateTime.parseOrNull(it.startDate) ?: end,
                 WireDateTime.parseOrNull(it.endDate) ?: start) }
-        val previous = acceptedManualReview?.takeIf { it.source == plan && it.scheduleId == target && it.start == start }
-        _adjustment.update { it.copy(manual = ManualDraft(start, confirmOutsideAvailability)) }
+        val previous = acceptedManualReview?.takeIf { it.source == plan && it.scheduleId == target && it.start == start && it.origin == origin }
+        _adjustment.update { it.copy(manual = ManualDraft(start, confirmOutsideAvailability, origin)) }
         _manualReview.value = ManualConflictReview(
             nextConflictId++, plan, target, start, CalendarReadWindow(start.toLocalDate(), end.toLocalDate().plusDays(1)),
             targets, retained, outcome = previous?.outcome, conflicts = previous?.conflicts ?: CalendarConflictResult(emptyList()),
             externalConsent = previous?.externalConsent == true, outsideConsent = confirmOutsideAvailability,
-            unchecked = previous?.unchecked == true,
+            unchecked = previous?.unchecked == true, origin = origin,
         )
         return true
     }
@@ -2479,7 +2506,7 @@ class PlanFormViewModel(
         val review = _manualReview.value ?: return
         _manualReview.value = null
         acceptedManualReview = null
-        _adjustment.update { it.copy(state = AdjustmentState.Idle, manual = ManualDraft(review.start)) }
+        _adjustment.update { it.copy(state = AdjustmentState.Idle, manual = ManualDraft(review.start, origin = review.origin)) }
         refreshNoticesWhenIdle()
     }
 
@@ -2525,11 +2552,40 @@ class PlanFormViewModel(
             val overlap = conflicts.matches.isNotEmpty() || review.retained.isNotEmpty()
             if (overlap && !updated.externalConsent) return@launch
             if (!final) { readManual(updated, final = true); return@launch }
+            if (updated.origin == ManualMoveOrigin.Calendar) {
+                val minute = currentMinute()
+                val problem = calendarMoveFinalProblem(review.source, review.scheduleId, review.start, minute)
+                if (problem == null && review.source.scheduleCsvFile != null && review.start < minute) {
+                    val shortened = shortenedByMove(review.source, review.scheduleId, review.start, minute)
+                    if (shortened.isNotEmpty()) {
+                        _manualReview.value = null
+                        acceptedManualReview = null
+                        pendingAdjustment = null
+                        awaitingShortened = updated
+                        _adjustment.update {
+                            it.copy(state = AdjustmentState.Idle,
+                                manual = ManualDraft(review.start, updated.outsideConsent, updated.origin, shortened = shortened))
+                        }
+                        return@launch
+                    }
+                }
+                if (problem != null) {
+                    _manualReview.value = null
+                    acceptedManualReview = null
+                    pendingAdjustment = null
+                    _adjustment.update {
+                        it.copy(state = AdjustmentState.Idle,
+                            manual = ManualDraft(review.start, updated.outsideConsent, updated.origin, problem.message))
+                    }
+                    return@launch
+                }
+            }
             acceptedManualReview = updated
             _manualReview.value = null
-            _adjustment.update { it.copy(manual = ManualDraft(review.start, updated.outsideConsent)) }
+            _adjustment.update { it.copy(manual = ManualDraft(review.start, updated.outsideConsent, updated.origin)) }
             sendAdjustment(review.source.ordinal, AdjustmentInput(review.source.original, review.source.scheduleCsvFile,
-                review.source.current.schedules, review.scheduleId, ManualMove(review.start, updated.outsideConsent, updated.externalConsent)))
+                review.source.current.schedules, review.scheduleId, ManualMove(review.start, updated.outsideConsent, updated.externalConsent)),
+                updated.origin)
         }
     }
 
@@ -3018,13 +3074,13 @@ class PlanFormViewModel(
      * so a process that ends before the result is saved restores a reload requirement, never a
      * resend. If that save fails nothing is sent, and the selection waits for a new submission.
      */
-    private fun sendAdjustment(ordinal: Int, input: AdjustmentInput) {
+    private fun sendAdjustment(ordinal: Int, planned: AdjustmentInput, origin: ManualMoveOrigin = ManualMoveOrigin.MoveScreen) {
         val request = ++adjustmentRequest
-        pendingAdjustment = ordinal to input
+        pendingAdjustment = ordinal to planned
         _adjustment.update { it.copy(state = AdjustmentState.Loading) }
         adjustmentJob = viewModelScope.launch {
-            val live = input.scheduleCsvFile != null
-            if (live && !commit(unresolved(ordinal, input.scheduleId), inFlightAdjustment = ordinal)) {
+            val live = planned.scheduleCsvFile != null
+            if (live && !commit(unresolved(ordinal, planned.scheduleId), inFlightAdjustment = ordinal)) {
                 pendingWrite = PendingLocalWrite(committedSnapshot)
                 pendingAdjustment = null
                 acceptedManualReview = null
@@ -3032,9 +3088,15 @@ class PlanFormViewModel(
                 _adjustment.update { it.copy(state = AdjustmentState.Idle, manual = it.manual?.copy(confirmOutsideAvailability = false)) }
                 return@launch
             }
+            // The last check and the route come from one minute read right before the request.
+            val input = if (origin == ManualMoveOrigin.Calendar && planned.manualMove != null) {
+                chooseMoveRoute(ordinal, planned, planned.manualMove, live) ?: return@launch
+            } else planned
+            pendingAdjustment = ordinal to input
             _manualMoveSending.value = live && input.manualMove != null
             val attempt = startTask(if (input.manualMove == null) TrackedTask.AdjustAuto else TrackedTask.AdjustManual)
-            val outcome = adjustmentRepository.adjust(input)
+            val outcome = if (live && input.manualMove?.route == MoveRoute.Batch) moveInBatch(ordinal, input, input.manualMove)
+            else adjustmentRepository.adjust(input)
             // The learner stopped waiting; the plan already requires a reload, so nothing here applies.
             if (request != adjustmentRequest) return@launch
             _manualMoveSending.value = false
@@ -3091,6 +3153,90 @@ class PlanFormViewModel(
                     if (live) commit(_plans.value)
                 }
             }
+        }
+    }
+
+    /**
+     * Runs the last check of a calendar move at the current minute and fixes the route from that same
+     * minute: a start before it is saved as one batch move, any other start by the manual request.
+     * A refused move sends nothing; the saved in-flight record and reload marker are replaced by the
+     * confirmed plan, the request state is cleared and the draft is kept with the reason. Returns the
+     * input to send, or null when refused.
+     */
+    private suspend fun chooseMoveRoute(ordinal: Int, input: AdjustmentInput, move: ManualMove, live: Boolean): AdjustmentInput? {
+        val minute = currentMinute()
+        val plan = plan(ordinal)
+        val problem = plan?.let { calendarMoveFinalProblem(it, input.scheduleId, move.newStart, minute) }
+        // Only a batch move on a server plan has a list to confirm; the manual route sends none.
+        val batch = problem == null && move.newStart < minute
+        val shortened = if (batch && live && plan != null) shortenedByMove(plan, input.scheduleId, move.newStart, minute) else emptyList()
+        if (problem == null && (shortened.isEmpty() || shortened == move.confirmShortened)) {
+            val route = if (batch) MoveRoute.Batch else MoveRoute.Manual
+            return input.copy(manualMove = move.copy(route = route, confirmShortened = shortened))
+        }
+        // The blocks differ from the confirmed ones: nothing is sent, and the question is asked again.
+        awaitingShortened = acceptedManualReview?.takeIf { shortened.isNotEmpty() }
+        pendingAdjustment = null
+        acceptedManualReview = null
+        _manualMoveSending.value = false
+        _adjustment.update {
+            it.copy(state = AdjustmentState.Idle,
+                manual = ManualDraft(move.newStart, move.confirmOutsideAvailability, ManualMoveOrigin.Calendar,
+                    problem?.message, shortened.takeIf { problem == null }.orEmpty()))
+        }
+        if (live) commit(_plans.value)
+        return null
+    }
+
+    /** The future study sessions that moving [scheduleId] to [start] would leave under 30 minutes, as the server lists them. */
+    private fun shortenedByMove(plan: SessionPlan, scheduleId: String, start: LocalDateTime, now: LocalDateTime): List<ShortenedSession> {
+        val rows = plan.current.schedules
+        val row = rows.firstOrNull { it.scheduleId == scheduleId } ?: return emptyList()
+        val oldStart = WireDateTime.parseOrNull(row.startDate) ?: return emptyList()
+        val oldEnd = WireDateTime.parseOrNull(row.endDate) ?: return emptyList()
+        val end = start.plus(java.time.Duration.between(oldStart, oldEnd))
+        val moved = rows.map {
+            if (it.scheduleId == scheduleId) it.copy(startDate = WireDateTime.format(start), endDate = WireDateTime.format(end)) else it
+        }
+        return StudySessions.shortened(PlanGrouping.sessions(moved), PlanGrouping.sessions(rows), now).map {
+            ShortenedSession(WireDateTime.format(it.start), WireDateTime.format(it.end),
+                java.time.Duration.between(it.start, it.end).toMinutes().toInt())
+        }
+    }
+
+    /**
+     * Sends the move whose shortened sessions the learner just accepted, with exactly the listed
+     * ones. The list is computed again right before the request; if it changed, nothing is sent
+     * and the question is asked again. Returns whether a request was started.
+     */
+    fun confirmShortenedMove(): Boolean {
+        val shortened = _adjustment.value.manual?.shortened?.takeIf { it.isNotEmpty() } ?: return false
+        val review = awaitingShortened ?: return false
+        if (generating || busy || !manualSourceCurrent(review)) return false
+        awaitingShortened = null
+        acceptedManualReview = review
+        _adjustment.update { it.copy(manual = ManualDraft(review.start, review.outsideConsent, review.origin)) }
+        sendAdjustment(review.source.ordinal, AdjustmentInput(review.source.original, review.source.scheduleCsvFile,
+            review.source.current.schedules, review.scheduleId,
+            ManualMove(review.start, review.outsideConsent, review.externalConsent, confirmShortened = shortened)), review.origin)
+        return true
+    }
+
+    /** Leaves the move unsent and unsaved; the chosen time stays so it can be confirmed again. */
+    fun declineShortenedMove() {
+        val draft = _adjustment.value.manual?.takeIf { it.shortened.isNotEmpty() } ?: return
+        awaitingShortened = null
+        acceptedManualReview = null
+        _adjustment.update { it.copy(state = AdjustmentState.Idle, manual = draft.copy(shortened = emptyList())) }
+    }
+
+    /** Saves a live move as one revisioned batch move and reports it as the manual route does. */
+    private suspend fun moveInBatch(ordinal: Int, input: AdjustmentInput, move: ManualMove): AdjustmentOutcome {
+        val plan = plan(ordinal) ?: return AdjustmentOutcome.Failure(ApiError.InvalidInput(null))
+        return when (val outcome = planEditRepository.moveSession(plan, input.scheduleId, move.newStart,
+            move.confirmOutsideAvailability, move.confirmExternalOverlap, move.confirmShortened)) {
+            is PlanEditOutcome.Success -> AdjustmentOutcome.Success(outcome.value)
+            is PlanEditOutcome.Failure -> AdjustmentOutcome.Failure(outcome.error)
         }
     }
 

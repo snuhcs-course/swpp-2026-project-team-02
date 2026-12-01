@@ -1,6 +1,7 @@
 package com.swpp.licenseplanner.ui.screens
 
 import com.swpp.licenseplanner.data.ApiError
+import com.swpp.licenseplanner.data.ShortenedSession
 import com.swpp.licenseplanner.domain.ManualMoveRejection
 import com.swpp.licenseplanner.domain.SessionPlan
 import com.swpp.licenseplanner.domain.WireDateTime
@@ -48,18 +49,29 @@ internal data class CalendarMoveRequest(val ordinal: Int, val scheduleId: String
 /** Why a proposed destination cannot be confirmed; the server refuses the same destinations. */
 internal enum class CalendarMoveProblem(val message: String) {
     Past("오늘·미래 일정은 지난 시간으로 옮길 수 없어요."),
+    /** A reported session may only move within its own date. */
+    OtherDate("기록한 일정은 같은 날 안에서만 옮길 수 있어요."),
+    /** An unreported session that has started cannot be picked up or moved. */
+    Started("이미 시작한 일정은 기록한 뒤에 옮길 수 있어요."),
     BeforePreparation("준비 시작일 이전으로는 학습 일정을 옮길 수 없어요."),
     AfterExam("시험일 이후로는 학습 일정을 옮길 수 없어요."),
     StudyOverlap("같은 계획의 다른 공부 일정과 겹쳐요."),
 }
 
 /**
+ * Whether a study session that starts at [start] can be picked up at [now]: a reported session
+ * always can, an unreported one only until it starts.
+ */
+private fun pickupAllowed(plan: SessionPlan, scheduleId: String, start: LocalDateTime, now: LocalDateTime): Boolean =
+    plan.checkInFor(scheduleId) != null || start > now
+
+/**
  * Whether [entry] can be picked up: an untimed or phone event never can, and a study session only
- * when its plan is adjustable and the session has not started yet.
+ * when its plan is adjustable and it is reported or has not started yet.
  */
 internal fun canStartCalendarMove(entry: CalendarEntry, plan: SessionPlan?, now: LocalDateTime): Boolean =
     !entry.phone && !entry.allDay && plan != null && plan.ordinal == entry.planOrdinal && plan.canAdjust &&
-        plan.isStudy(entry.id) && entry.start > now
+        plan.isStudy(entry.id) && pickupAllowed(plan, entry.id, entry.start, now)
 
 /** A month-view drop keeps the session's time and changes only its date. */
 internal fun monthMoveStart(entry: CalendarEntry, date: LocalDate): LocalDateTime = LocalDateTime.of(date, entry.start.toLocalTime())
@@ -79,11 +91,16 @@ internal fun timedMoveStart(date: LocalDate, pointerMinute: Float, grabMinute: F
 }
 
 /**
- * The first rule [draft] breaks, checked in the server's order: not before now, not before the
+ * The first rule [draft] breaks. A reported session stays on its own date and may take any time on
+ * it; an unreported one may not start before now. Then, in the server's order: not before the
  * preparation start, ending by the exam date, and no overlap with the plan's other study rows.
  */
 internal fun calendarMoveProblem(draft: CalendarMoveDraft, plan: SessionPlan, now: LocalDateTime): CalendarMoveProblem? {
-    if (draft.start < now) return CalendarMoveProblem.Past
+    if (plan.checkInFor(draft.entry.id) != null) {
+        if (draft.start.toLocalDate() != draft.entry.start.toLocalDate()) return CalendarMoveProblem.OtherDate
+    } else if (draft.start < now) {
+        return CalendarMoveProblem.Past
+    }
     val preparation = WireDateTime.parseOrNull(plan.original.preparationStart)
     if (preparation != null && draft.start < preparation) return CalendarMoveProblem.BeforePreparation
     val exam = WireDateTime.parseOrNull(plan.original.examDate)
@@ -96,6 +113,24 @@ internal fun calendarMoveProblem(draft: CalendarMoveDraft, plan: SessionPlan, no
         }
     }
     return if (overlapsStudy) CalendarMoveProblem.StudyOverlap else null
+}
+
+/**
+ * What stops the session [scheduleId] of [plan] moving to [destination] at [minute], read from the
+ * plan as it is now: first whether the session can still be picked up, then the destination rules.
+ */
+internal fun calendarMoveFinalProblem(
+    plan: SessionPlan,
+    scheduleId: String,
+    destination: LocalDateTime,
+    minute: LocalDateTime,
+): CalendarMoveProblem? {
+    val row = plan.current.schedules.firstOrNull { it.scheduleId == scheduleId && plan.isStudy(it.scheduleId) } ?: return null
+    val start = WireDateTime.parseOrNull(row.startDate) ?: return null
+    val end = WireDateTime.parseOrNull(row.endDate) ?: return null
+    if (!pickupAllowed(plan, scheduleId, start, minute)) return CalendarMoveProblem.Started
+    val entry = CalendarEntry(plan.ordinal, scheduleId, row.topic, start, end)
+    return calendarMoveProblem(CalendarMoveDraft(entry, destination, timed = destination.toLocalTime() != start.toLocalTime()), plan, minute)
 }
 
 /** Timed entries other than the moved session that overlap its proposed interval. */
@@ -208,6 +243,11 @@ internal fun calendarMoveProgress(
             (state.move == null || WireDateTime.parseOrNull(state.move.after.startDate) == submission.start)) CalendarMoveProgress.Moved
         else CalendarMoveProgress.Closed
         reviewing || state == AdjustmentState.Loading -> CalendarMoveProgress.Sending
+        // The shortened-sessions question is open; nothing is sent or saved until it is answered.
+        selection.manual?.shortened?.isNotEmpty() == true -> CalendarMoveProgress.Sending
+        // Refused at the last check before sending: the draft is kept and the reason shown.
+        selection.manual?.refusal != null && selection.manual.newStart == submission.start ->
+            CalendarMoveProgress.Rejected(selection.manual.refusal)
         selection.canConfirmOutsideAvailability -> CalendarMoveProgress.OutsideWindows
         state is AdjustmentState.Failure -> when (val error = state.error) {
             ApiError.ManualMoveRejected(ManualMoveRejection.ExternalEventOverlap) ->
@@ -218,6 +258,15 @@ internal fun calendarMoveProgress(
         selection.manual?.newStart == submission.start -> CalendarMoveProgress.Ready
         else -> CalendarMoveProgress.Closed
     }
+}
+
+/** `12/3 18:00–18:20 (20분)`, one future session a move would leave under 30 minutes. */
+internal fun shortenedSessionLine(session: ShortenedSession): String {
+    val start = WireDateTime.parseOrNull(session.start)
+    val end = WireDateTime.parseOrNull(session.end)
+    if (start == null || end == null) return "${session.start}–${session.end} (${session.minutes}분)"
+    return "${start.monthValue}/${start.dayOfMonth} ${WireDateTime.formatTime(start.toLocalTime())}–" +
+        "${WireDateTime.formatTime(end.toLocalTime())} (${session.minutes}분)"
 }
 
 /** A study session that overlaps other entries, with what it overlaps. */

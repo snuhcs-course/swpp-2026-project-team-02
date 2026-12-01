@@ -62,4 +62,98 @@ class LivePlanEditRepositoryTest {
         assertFalse(applied(null, listOf("study-1")).containsKey("keep_after_exam_ids"))
     }
 
+    private val moveBack = "2026/11/18/08/00"
+    private val moved = rows.map { if (it.scheduleId == "study-2") it.copy(startDate = moveBack, endDate = "2026/11/18/09/00") else it }
+
+    private fun movedJson(returned: List<ScheduleRow> = moved) =
+        ApiJson.encodeToString(ListSerializer(ScheduleRow.serializer()), returned)
+
+    private fun enqueueRevision() {
+        server.enqueue(MockResponse().setBody("""{"plans":[{"schedule_csv_file":"plans/a.csv","revision":"r1","schedules":${rowsJson()}}]}"""))
+    }
+
+    private fun moveOutcome(confirmOutside: Boolean = false, confirmExternal: Boolean = false,
+                            shortened: List<ShortenedSession> = emptyList()) = runBlocking {
+        LivePlanEditRepository(server.url("/api/v1").toString())
+            .moveSession(plan, "study-2", java.time.LocalDateTime.of(2026, 11, 18, 8, 0), confirmOutside, confirmExternal, shortened)
+    }
+
+    @Test fun pastMoveIsOneBatchRequestWithASingleMoveAndNoManualFields() {
+        enqueueRevision()
+        server.enqueue(MockResponse().setBody("""{"action":"edited_schedule","schedule_csv_file":"plans/a.csv","revision":"r2",
+            |"exam_date":"${plan.original.examDate}","schedules":${movedJson()}}""".trimMargin()))
+        val outcome = moveOutcome()
+
+        assertEquals(movedJson(), movedJson((outcome as PlanEditOutcome.Success).value.schedules))
+        server.takeRequest()
+        val body = ApiJson.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+        assertEquals("batch", body.getValue("mode").jsonPrimitive.content)
+        assertEquals("r1", body.getValue("base_revision").jsonPrimitive.content)
+        assertEquals("plans/a.csv", body.getValue("schedule_csv_file").jsonPrimitive.content)
+        val move = body.getValue("moves").jsonArray.single().jsonObject
+        assertEquals(setOf("schedule_id", "new_start_date"), move.keys)
+        assertEquals("study-2", move.getValue("schedule_id").jsonPrimitive.content)
+        assertEquals(moveBack, move.getValue("new_start_date").jsonPrimitive.content)
+        assertEquals(0, body.getValue("busy_intervals").jsonArray.size)
+        // None of the single-row manual request's fields, and no list that was not confirmed.
+        for (field in listOf("schedule_id", "new_start_date", "schedules", "weekly_availability", "confirm_outside_availability",
+            "confirm_external_overlap", "confirm_shortened_sessions", "additions", "deletions", "remaining", "exam_date")) {
+            assertFalse(field, body.containsKey(field))
+        }
+    }
+
+    @Test fun moveSendsTheConsentsAndAConfirmedShortenedListOnlyWhenGiven() {
+        enqueueRevision()
+        server.enqueue(MockResponse().setBody("""{"action":"edited_schedule","schedule_csv_file":"plans/a.csv","revision":"r2",
+            |"exam_date":"${plan.original.examDate}","schedules":${movedJson()}}""".trimMargin()))
+        assertTrue(moveOutcome(confirmOutside = true, confirmExternal = true,
+            shortened = listOf(ShortenedSession("2026/11/18/18/00", "2026/11/18/18/20", 20))) is PlanEditOutcome.Success)
+        server.takeRequest()
+        val body = ApiJson.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+        val move = body.getValue("moves").jsonArray.single().jsonObject
+        assertTrue(move.getValue("confirm_outside_availability").jsonPrimitive.content.toBoolean())
+        assertTrue(move.getValue("confirm_external_overlap").jsonPrimitive.content.toBoolean())
+        val listed = body.getValue("confirm_shortened_sessions").jsonArray.single().jsonObject
+        assertEquals("2026/11/18/18/00", listed.getValue("start_date").jsonPrimitive.content)
+        assertEquals("2026/11/18/18/20", listed.getValue("end_date").jsonPrimitive.content)
+        assertEquals(20, listed.getValue("duration_minutes").jsonPrimitive.content.toInt())
+    }
+
+    @Test fun moveSuccessKeepsEveryOtherRowAndRefusesAnyOtherChange() {
+        enqueueRevision()
+        server.enqueue(MockResponse().setBody("""{"action":"edited_schedule","schedule_csv_file":"plans/a.csv","revision":"r2",
+            |"exam_date":"${plan.original.examDate}","schedules":${movedJson()}}""".trimMargin()))
+        val saved = (moveOutcome() as PlanEditOutcome.Success).value
+        assertEquals(rows.single { it.scheduleId == "study-1" }, saved.schedules.single { it.scheduleId == "study-1" })
+        assertEquals(moveBack, saved.schedules.single { it.scheduleId == "study-2" }.startDate)
+
+        // Another row changed, the target at the wrong time and a lost row are each an invalid response.
+        val changedOther = moved.map { if (it.scheduleId == "study-1") it.copy(topic = "다른") else it }
+        val wrongTime = moved.map { if (it.scheduleId == "study-2") it.copy(startDate = "2026/11/18/09/00", endDate = "2026/11/18/10/00") else it }
+        for (returned in listOf(changedOther, wrongTime, moved.filter { it.scheduleId == "study-2" })) {
+            enqueueRevision()
+            server.enqueue(MockResponse().setBody("""{"action":"edited_schedule","schedule_csv_file":"plans/a.csv","revision":"r2",
+                |"exam_date":"${plan.original.examDate}","schedules":${movedJson(returned)}}""".trimMargin()))
+            val outcome = moveOutcome()
+            assertTrue(outcome.toString(), (outcome as PlanEditOutcome.Failure).error is ApiError.InvalidResponse)
+        }
+    }
+
+    @Test fun moveOverlapIsAManualRefusalAndAStaleRevisionIsAPlanConflict() {
+        enqueueRevision()
+        server.enqueue(MockResponse().setResponseCode(422).setBody(
+            """{"error":{"code":"STUDY_SESSION_OVERLAP","message":"overlap"}}"""))
+        assertEquals(PlanEditOutcome.Failure(ApiError.ManualMoveRejected(ManualMoveRejection.StudySessionOverlap)), moveOutcome())
+
+        enqueueRevision()
+        server.enqueue(MockResponse().setResponseCode(409).setBody("""{"error":{"code":"PLAN_CONFLICT","message":"stale"}}"""))
+        assertEquals(PlanEditOutcome.Failure(ApiError.PlanConflict), moveOutcome())
+
+        // Stored rows that differ from the rows shown are refused before any batch is sent.
+        server.enqueue(MockResponse().setBody(
+            """{"plans":[{"schedule_csv_file":"plans/a.csv","revision":"r1","schedules":${movedJson()}}]}"""))
+        val before = server.requestCount
+        assertEquals(PlanEditOutcome.Failure(ApiError.PlanConflict), moveOutcome())
+        assertEquals(1, server.requestCount - before)
+    }
 }

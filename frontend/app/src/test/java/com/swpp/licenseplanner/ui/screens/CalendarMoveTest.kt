@@ -12,6 +12,8 @@ import com.swpp.licenseplanner.domain.CERTIFICATION_ID
 import com.swpp.licenseplanner.domain.ManualMoveRejection
 import com.swpp.licenseplanner.domain.PlanRecovery
 import com.swpp.licenseplanner.domain.SessionPlan
+import com.swpp.licenseplanner.domain.StudyCheckIn
+import com.swpp.licenseplanner.domain.StudyCheckInStatus
 import com.swpp.licenseplanner.ui.AdjustmentSelection
 import com.swpp.licenseplanner.ui.AdjustmentState
 import com.swpp.licenseplanner.ui.ManualDraft
@@ -50,6 +52,95 @@ class CalendarMoveTest {
         val phone = CalendarEntry(null, "phone", "약속", study1.start, study1.end)
         assertFalse(canStartCalendarMove(phone, plan, now))
         assertFalse(canStartCalendarMove(study1.copy(planOrdinal = 2), plan, now))
+    }
+
+    private fun reported(status: StudyCheckInStatus, percent: Int, id: String = "study-1") =
+        plan.copy(checkIns = mapOf(id to StudyCheckIn(status, percent)))
+
+    private val reports = listOf(
+        StudyCheckInStatus.Done to 100, StudyCheckInStatus.Partly to 40, StudyCheckInStatus.Missed to 0,
+    )
+
+    @Test fun pickupFollowsTheReportAndTheStart() {
+        val started = study1.start.plusMinutes(5)
+        // Not started: picked up with or without a report.
+        assertTrue(canStartCalendarMove(study1, plan, now))
+        reports.forEach { (status, percent) -> assertTrue(canStartCalendarMove(study1, reported(status, percent), now)) }
+        // Started and unreported: no. Started and reported before or after the start: yes.
+        assertFalse(canStartCalendarMove(study1, plan, started))
+        reports.forEach { (status, percent) -> assertTrue(canStartCalendarMove(study1, reported(status, percent), started)) }
+        // A reported row moved into the past can be picked up again.
+        val moved = reported(StudyCheckInStatus.Partly, 40)
+        val earlier = LocalDateTime.of(2026, 11, 27, 8, 0)
+        val movedEntry = study1.copy(start = earlier, end = earlier.plusHours(1))
+        assertTrue(canStartCalendarMove(movedEntry, moved, LocalDateTime.of(2026, 11, 27, 15, 0)))
+        assertFalse(canStartCalendarMove(movedEntry, plan, LocalDateTime.of(2026, 11, 27, 15, 0)))
+    }
+
+    @Test fun aReportedSessionMovesOnlyWithinItsOwnDate() {
+        val today = LocalDateTime.of(2026, 11, 27, 15, 0)
+        reports.forEach { (status, percent) ->
+            val owner = reported(status, percent)
+            // Earlier and later on its own date, even before now.
+            assertNull(calendarMoveProblem(draft(LocalDateTime.of(2026, 11, 27, 8, 0)), owner, today))
+            assertNull(calendarMoveProblem(draft(LocalDateTime.of(2026, 11, 27, 21, 0)), owner, today))
+            // Another date, past or future, is refused with the same-date reason.
+            assertEquals(CalendarMoveProblem.OtherDate, calendarMoveProblem(draft(LocalDateTime.of(2026, 11, 29, 18, 0)), owner, today))
+            assertEquals(CalendarMoveProblem.OtherDate, calendarMoveProblem(draft(LocalDateTime.of(2026, 11, 26, 18, 0)), owner, today))
+        }
+        assertEquals("기록한 일정은 같은 날 안에서만 옮길 수 있어요.", CalendarMoveProblem.OtherDate.message)
+        assertEquals("이미 시작한 일정은 기록한 뒤에 옮길 수 있어요.", CalendarMoveProblem.Started.message)
+    }
+
+    @Test fun otherBoundsStillApplyAfterTheReportRule() {
+        val today = LocalDateTime.of(2026, 11, 27, 15, 0)
+        val owner = reported(StudyCheckInStatus.Done, 100, "study-2").copy(original = request.copy(preparationStart = "2026/11/28/09/00"))
+        val study2 = entries.single { it.id == "study-2" }
+        fun problem(start: LocalDateTime) = calendarMoveProblem(CalendarMoveDraft(study2, start, true), owner, today)
+        assertEquals(CalendarMoveProblem.BeforePreparation, problem(LocalDateTime.of(2026, 11, 28, 8, 0)))
+        assertNull(problem(LocalDateTime.of(2026, 11, 28, 9, 0)))
+        // Overlap with another study row of the plan still counts on the own date.
+        val overlapPlan = reported(StudyCheckInStatus.Done, 100).copy(
+            current = plan.current.copy(schedules = rows + ScheduleRow("study-3", "2026/11/27/10/00", "2026/11/27/11/00", "표")),
+        )
+        assertEquals(CalendarMoveProblem.StudyOverlap, calendarMoveProblem(draft(LocalDateTime.of(2026, 11, 27, 10, 30)), overlapPlan, today))
+        // Exam bound: a reported session cannot end after the exam on its own date.
+        val lateRows = rows + ScheduleRow("study-4", "2026/12/04/10/00", "2026/12/04/11/00", "마무리")
+        val latePlan = plan.copy(current = plan.current.copy(schedules = lateRows), checkIns = mapOf("study-4" to StudyCheckIn(StudyCheckInStatus.Done, 100)))
+        val study4 = calendarEntries(listOf(latePlan)).single { it.id == "study-4" }
+        assertEquals(CalendarMoveProblem.AfterExam,
+            calendarMoveProblem(CalendarMoveDraft(study4, LocalDateTime.of(2026, 12, 4, 23, 30), true), latePlan, LocalDateTime.of(2026, 12, 4, 20, 0)))
+    }
+
+    @Test fun anUnreportedSessionKeepsTheCurrentMinuteRule() {
+        val today = LocalDateTime.of(2026, 11, 27, 15, 0)
+        assertNull(calendarMoveProblem(draft(LocalDateTime.of(2026, 11, 30, 9, 0)), plan, today)) // later date
+        assertEquals(CalendarMoveProblem.Past, calendarMoveProblem(draft(LocalDateTime.of(2026, 11, 27, 8, 0)), plan, today))
+        assertEquals(CalendarMoveProblem.Past, calendarMoveProblem(draft(LocalDateTime.of(2026, 11, 26, 18, 0)), plan, today))
+    }
+
+    @Test fun theFinalCheckReadsTheSessionAsThePlanHoldsIt() {
+        val minute = LocalDateTime.of(2026, 11, 27, 18, 5) // study-1 (18:00) has started
+        val future = LocalDateTime.of(2026, 11, 29, 20, 0)
+        val sameDay = LocalDateTime.of(2026, 11, 27, 21, 0)
+        // Unreported and started: refused for a future time, another date and a past time alike.
+        assertEquals(CalendarMoveProblem.Started, calendarMoveFinalProblem(plan, "study-1", sameDay, minute))
+        assertEquals(CalendarMoveProblem.Started, calendarMoveFinalProblem(plan, "study-1", future, minute))
+        assertEquals(CalendarMoveProblem.Started, calendarMoveFinalProblem(plan, "study-1", LocalDateTime.of(2026, 11, 27, 8, 0), minute))
+        // Reported: its own date is accepted at any time, another date gets the same-date reason.
+        reports.forEach { (status, percent) ->
+            val owner = reported(status, percent)
+            assertNull(calendarMoveFinalProblem(owner, "study-1", sameDay, minute))
+            assertNull(calendarMoveFinalProblem(owner, "study-1", LocalDateTime.of(2026, 11, 27, 8, 0), minute))
+            assertEquals(CalendarMoveProblem.OtherDate, calendarMoveFinalProblem(owner, "study-1", future, minute))
+        }
+        // Not started: the destination rules decide.
+        val early = LocalDateTime.of(2026, 11, 27, 17, 0)
+        assertNull(calendarMoveFinalProblem(plan, "study-1", future, early))
+        assertEquals(CalendarMoveProblem.Past, calendarMoveFinalProblem(plan, "study-1", LocalDateTime.of(2026, 11, 27, 16, 0), early))
+        // The same unreported session on another day and past the exam.
+        assertEquals(CalendarMoveProblem.AfterExam, calendarMoveFinalProblem(plan, "study-1", LocalDateTime.of(2026, 12, 4, 23, 30), early))
+        assertEquals(CalendarMoveProblem.StudyOverlap, calendarMoveFinalProblem(plan, "study-1", LocalDateTime.of(2026, 11, 28, 19, 0), early))
     }
 
     @Test fun timetableDropsMoveInQuarterHoursFromTheOriginalTime() {
@@ -286,5 +377,19 @@ class CalendarMoveTest {
         state.cancel()
         assertNull(state.draft)
         assertNull(state.submission)
+    }
+
+    @Test fun shortenedSessionLineShowsDateTimesAndMinutes() {
+        val session = com.swpp.licenseplanner.data.ShortenedSession("2031/03/05/18/00", "2031/03/05/18/20", 20)
+        assertEquals("3/5 18:00–18:20 (20분)", shortenedSessionLine(session))
+    }
+
+    @Test fun anOpenShortenedQuestionKeepsTheMoveSheetWaiting() {
+        val submission = CalendarMoveSubmission(1, "study-1", LocalDateTime.of(2031, 3, 5, 13, 0))
+        val ask = AdjustmentSelection(1, "study-1", manual = ManualDraft(submission.start,
+            shortened = listOf(com.swpp.licenseplanner.data.ShortenedSession("2031/03/05/18/00", "2031/03/05/18/20", 20))))
+        assertEquals(CalendarMoveProgress.Sending, calendarMoveProgress(submission, ask, reviewing = false))
+        assertEquals(CalendarMoveProgress.Ready, calendarMoveProgress(submission,
+            ask.copy(manual = ask.manual?.copy(shortened = emptyList())), reviewing = false))
     }
 }

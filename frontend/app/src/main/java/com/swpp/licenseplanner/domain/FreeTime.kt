@@ -64,11 +64,13 @@ object FreeTime {
     fun suggest(availability: StudyAvailability, rows: List<ScheduleRow>, targetId: String,
                 occurrences: List<CalendarOccurrence>, preparationStart: LocalDateTime,
                 examDate: LocalDateTime, now: LocalDateTime, limit: Int = 3,
-                remainingMinutes: Int? = null): List<FreeTimeSuggestion> {
+                remainingMinutes: Int? = null, onlyDate: LocalDate? = null): List<FreeTimeSuggestion> {
         val band = band(availability) ?: return emptyList()
         val target = PlanGrouping.sessions(rows).singleOrNull { it.scheduleId == targetId } ?: return emptyList()
         val duration = remainingMinutes ?: target.durationMinutes.toInt()
-        val lower = maxOf(roundUp10(now), preparationStart)
+        // On one date the search starts at the date's start, so a time already past that day can be offered.
+        val lower = if (onlyDate == null) maxOf(roundUp10(now), preparationStart)
+            else maxOf(onlyDate.atStartOfDay(), preparationStart)
         // The target's own slot is free for it; only its unchanged start is not a suggestion.
         val blocked = blocked(rows.filterNot { it.scheduleId == targetId }, occurrences)
         val original = PlanGrouping.sessions(rows)
@@ -81,7 +83,8 @@ object FreeTime {
         }
         val result = mutableListOf<FreeTimeSuggestion>()
         var date = lower.toLocalDate()
-        while (date <= examDate.toLocalDate() && result.size < limit) {
+        val lastDate = onlyDate?.let { minOf(it, examDate.toLocalDate()) } ?: examDate.toLocalDate()
+        while (date <= lastDate && result.size < limit) {
             fun first(from: LocalDateTime) = earliestStart(band, blocked, from, duration,
                 examDate, date, date, studyEnds(others), keepsSessions)
             first(lower)?.let { if (it == target.start) first(target.start.plusMinutes(1)) else it }?.let { start ->

@@ -15,6 +15,7 @@ enum class ManualMoveRejection(val code: String) {
     StudySessionOverlap("STUDY_SESSION_OVERLAP"),
     ExternalEventOverlap("EXTERNAL_EVENT_OVERLAP"),
     OutsideStudyWindows("OUTSIDE_STUDY_WINDOWS"),
+    ShortenedSessionsChanged("SHORT_STUDY_SESSION_CONFIRMATION_REQUIRED"),
     ;
 
     companion object {
@@ -87,6 +88,7 @@ object DemoScheduleAdjuster {
      * moves to [newStart]. Checks run in a fixed order (past, preparation start, exam, another
      * study session, an external event, study windows); [confirmOutsideAvailability] waives only
      * the last one. [confirmExternalOverlap] waives only external overlaps. [now] is the current local minute.
+     * [allowPast] skips only the first check, for a reported session moved within its own date.
      */
     fun moveManually(
         original: StudyPlanRequest,
@@ -96,6 +98,7 @@ object DemoScheduleAdjuster {
         now: LocalDateTime,
         confirmOutsideAvailability: Boolean,
         confirmExternalOverlap: Boolean = false,
+        allowPast: Boolean = false,
     ): DemoManualAdjustment {
         val sessions = PlanGrouping.sessions(rows)
         val target = sessions.firstOrNull { it.scheduleId == targetId && !it.isExternal }
@@ -105,7 +108,7 @@ object DemoScheduleAdjuster {
         val newEnd = newStart.plus(Duration.between(target.start, target.end))
         val overlapping = sessions.filter { it.scheduleId != targetId && it.start.isBefore(newEnd) && newStart.isBefore(it.end) }
         val rejection = when {
-            newStart.isBefore(now) -> ManualMoveRejection.InPast
+            !allowPast && newStart.isBefore(now) -> ManualMoveRejection.InPast
             newStart.isBefore(preparation) -> ManualMoveRejection.BeforePreparationStart
             newEnd.isAfter(exam) -> ManualMoveRejection.ExamBoundExceeded
             overlapping.any { !it.isExternal } -> ManualMoveRejection.StudySessionOverlap

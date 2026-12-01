@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
@@ -42,6 +43,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
@@ -198,6 +200,16 @@ internal fun HomeScreen(
     val shownEntries = remember(entries, draft) { draft?.let { calendarMovePreviewEntries(entries, it) } ?: entries }
     val problem = draft?.let { current -> plansByOrdinal[current.entry.planOrdinal]?.let { calendarMoveProblem(current, it, currentMinute()) } }
     val progress = move.submission?.let { calendarMoveProgress(it, adjustment, reviewingMove) }
+    val shortenedAsk = adjustment.manual?.shortened.orEmpty()
+    if (move.submission != null && shortenedAsk.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = onMoveCancel,
+            title = { Text("30분보다 짧아지는 일정이 생겨요.") },
+            text = { Column { shortenedAsk.forEach { Text(shortenedSessionLine(it)) } } },
+            confirmButton = { TextButton(onClick = onMoveRecheck) { Text("옮기기") } },
+            dismissButton = { TextButton(onClick = onMoveCancel) { Text("취소") } },
+        )
+    }
     val previewing = examPreview != null || newPlan != null || move.active
     val overviewShown = calendar.overviewOpen && overviewOffered(calendar.view, previewing)
     LaunchedEffect(previewing) { if (previewing) calendar.closeOverview() }
@@ -211,9 +223,11 @@ internal fun HomeScreen(
     val unavailableDate: (LocalDate) -> Boolean = { date ->
         val current = move.draft
         val owner = current?.entry?.planOrdinal?.let(plansByOrdinal::get)
-        current != null && owner != null && (date < today ||
-            calendarMoveProblem(current.copy(start = monthMoveStart(current.entry, date)), owner, LocalDate.MIN.atStartOfDay()) in
-            setOf(CalendarMoveProblem.BeforePreparation, CalendarMoveProblem.AfterExam))
+        current != null && owner != null &&
+            // A reported session stays on its own date; an unreported one may not go to a past date.
+            ((if (owner.checkInFor(current.entry.id) != null) date != current.entry.start.toLocalDate() else date < today) ||
+                calendarMoveProblem(current.copy(start = monthMoveStart(current.entry, date)), owner, LocalDate.MIN.atStartOfDay()) in
+                setOf(CalendarMoveProblem.BeforePreparation, CalendarMoveProblem.AfterExam))
     }
     fun finishMove(moved: CalendarMoveDraft?) {
         move.cancel()

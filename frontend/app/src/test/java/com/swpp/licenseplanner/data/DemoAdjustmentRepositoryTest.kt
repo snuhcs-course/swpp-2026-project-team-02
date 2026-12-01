@@ -42,4 +42,33 @@ class DemoAdjustmentRepositoryTest {
             adjust(LocalDateTime.of(2026, 10, 19, 11, 0), true),
         )
     }
+
+    @Test
+    fun aPastMoveOnTheBatchRouteSkipsOnlyThePastRefusal() {
+        val original = StudyPlanRequest(
+            CERTIFICATION_ID, "2026/10/19/00/00", "2026/12/14/00/00", "intermediate",
+            AssessmentResults(CERTIFICATION_ID, emptyList()), 1,
+            mapOf("monday" to listOf(TimeWindow("08:00", durationMinutes = 720))),
+        )
+        val rows = listOf(
+            ScheduleRow("study-1", "2026/10/19/18/00", "2026/10/19/19/00", "함수"),
+            ScheduleRow("study-2", "2026/10/19/09/00", "2026/10/19/10/00", "참조"),
+        )
+        val repository = DemoAdjustmentRepository(now = { LocalDateTime.of(2026, 10, 19, 15, 0) })
+        fun adjust(start: LocalDateTime, route: MoveRoute, confirm: Boolean = false) = runBlocking {
+            repository.adjust(AdjustmentInput(original, null, rows, "study-1", ManualMove(start, confirm, route = route)))
+        }
+        fun refused(reason: ManualMoveRejection) = AdjustmentOutcome.Failure(ApiError.ManualMoveRejected(reason))
+
+        val earlier = LocalDateTime.of(2026, 10, 19, 11, 0)
+        val moved = adjust(earlier, MoveRoute.Batch) as AdjustmentOutcome.Success
+        assertEquals("2026/10/19/11/00", moved.response.schedules.first { it.scheduleId == "study-1" }.startDate)
+        assertEquals(refused(ManualMoveRejection.InPast), adjust(earlier, MoveRoute.Manual))
+        // Everything else is still checked on that route.
+        assertEquals(refused(ManualMoveRejection.StudySessionOverlap), adjust(LocalDateTime.of(2026, 10, 19, 9, 30), MoveRoute.Batch))
+        assertEquals(refused(ManualMoveRejection.BeforePreparationStart), adjust(LocalDateTime.of(2026, 10, 18, 11, 0), MoveRoute.Batch))
+        assertEquals(refused(ManualMoveRejection.ExamBoundExceeded), adjust(LocalDateTime.of(2026, 12, 14, 0, 30), MoveRoute.Batch))
+        assertEquals(refused(ManualMoveRejection.OutsideStudyWindows), adjust(LocalDateTime.of(2026, 10, 19, 6, 0), MoveRoute.Batch))
+        assertEquals(AdjustmentOutcome.Success::class, adjust(LocalDateTime.of(2026, 10, 19, 6, 0), MoveRoute.Batch, confirm = true)::class)
+    }
 }

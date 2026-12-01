@@ -58,6 +58,8 @@ internal fun ManualMoveRejection.field(): ManualField? = when (this) {
     ManualMoveRejection.ExternalEventOverlap -> ManualField.Start
     // Not an error: it asks for the one-time confirmation instead.
     ManualMoveRejection.OutsideStudyWindows -> null
+    // A plan-level refusal that belongs to no field.
+    ManualMoveRejection.ShortenedSessionsChanged -> null
 }
 
 /**

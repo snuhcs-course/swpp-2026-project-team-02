@@ -85,6 +85,16 @@ interface PlanEditRepository {
     suspend fun applyExamChange(
         plan: SessionPlan, examDate: String?, preview: PlanEditPreview?, keepAfterExam: List<String>, busy: List<BusyInterval>,
     ): PlanEditOutcome<StudyPlanResponse>
+
+    /**
+     * Moves study row [scheduleId] to [start] in one revisioned batch with one `moves` entry, keeping its
+     * duration and topic. [confirmOutside] and [confirmExternal] are the learner's consents for the row;
+     * [confirmShortened] are future sessions the move leaves shorter than the minimum, accepted by the learner.
+     */
+    suspend fun moveSession(
+        plan: SessionPlan, scheduleId: String, start: LocalDateTime, confirmOutside: Boolean, confirmExternal: Boolean,
+        confirmShortened: List<ShortenedSession> = emptyList(),
+    ): PlanEditOutcome<StudyPlanResponse> = PlanEditOutcome.Failure(ApiError.InvalidInput("이 계획에서는 일정을 옮길 수 없어요."))
 }
 
 /** Demo plans have no server copy to edit. */
@@ -110,6 +120,14 @@ private data class AdditionWire(
     @SerialName("start_date") val startDate: String,
     @SerialName("end_date") val endDate: String,
     val topic: String,
+    @SerialName("confirm_outside_availability") val confirmOutsideAvailability: Boolean? = null,
+    @SerialName("confirm_external_overlap") val confirmExternalOverlap: Boolean? = null,
+)
+
+@Serializable
+private data class MoveWire(
+    @SerialName("schedule_id") val scheduleId: String,
+    @SerialName("new_start_date") val newStartDate: String,
     @SerialName("confirm_outside_availability") val confirmOutsideAvailability: Boolean? = null,
     @SerialName("confirm_external_overlap") val confirmExternalOverlap: Boolean? = null,
 )
@@ -189,6 +207,7 @@ private data class BatchRequest(
     @SerialName("base_revision") val baseRevision: String,
     @SerialName("exam_date") val examDate: String? = null,
     val remaining: RemainingWire? = null,
+    val moves: List<MoveWire>? = null,
     val additions: List<AdditionWire>? = null,
     val deletions: List<String>? = null,
     @SerialName("busy_intervals") val busyIntervals: List<BusyWire>,
@@ -288,6 +307,47 @@ class LivePlanEditRepository(
         if (response.schedules.map { it.scheduleId }.toSet() != expected) return invalid("saved rows differ from the edit")
         return PlanEditOutcome.Success(StudyPlanResponse(response.schedules, response.scheduleCsv, response.agentSummary,
             response.scheduleCsvFile, response.availabilitySnapshot))
+    }
+
+    override suspend fun moveSession(
+        plan: SessionPlan, scheduleId: String, start: LocalDateTime, confirmOutside: Boolean, confirmExternal: Boolean,
+        confirmShortened: List<ShortenedSession>,
+    ): PlanEditOutcome<StudyPlanResponse> {
+        val file = plan.scheduleCsvFile ?: return missingIdentity
+        val revision = when (val read = revision(plan, file)) {
+            is PlanEditOutcome.Failure -> return read
+            is PlanEditOutcome.Success -> read.value
+        }
+        val request = BatchRequest(scheduleCsvFile = file, baseRevision = revision,
+            moves = listOf(MoveWire(scheduleId, WireDateTime.format(start), confirmOutside.takeIf { it },
+                confirmExternal.takeIf { it })),
+            busyIntervals = emptyList(),
+            confirmShortenedSessions = confirmShortened.takeIf { it.isNotEmpty() }?.map { ShortenedWire(it.start, it.end, it.minutes) })
+        val response = when (val sent = post(ApiJson.encodeToString(BatchRequest.serializer(), request), ApiOperation.PlanEditApply)) {
+            is PlanEditOutcome.Failure -> return sent
+            is PlanEditOutcome.Success -> sent.value
+        }
+        responseProblem(response, file, plan.original.examDate, "edited_schedule")?.let { return invalid(it) }
+        moveProblem(plan, scheduleId, start, response.schedules)?.let { return invalid(it) }
+        return PlanEditOutcome.Success(StudyPlanResponse(response.schedules, response.scheduleCsv, response.agentSummary,
+            response.scheduleCsvFile, response.availabilitySnapshot))
+    }
+
+    /** A move succeeds only as the reviewed action: the target at the chosen start with its duration and topic, every other row unchanged. */
+    private fun moveProblem(plan: SessionPlan, scheduleId: String, start: LocalDateTime, returned: List<ScheduleRow>): String? {
+        val sent = plan.current.schedules.associateBy { it.scheduleId }
+        val back = returned.associateBy { it.scheduleId }
+        if (sent.keys != back.keys) return "move changed the set of rows"
+        if (sent.any { (id, row) -> id != scheduleId && back[id] != row }) return "move changed another row"
+        val before = sent[scheduleId] ?: return "moved row is missing"
+        val after = back.getValue(scheduleId)
+        val oldStart = WireDateTime.parseOrNull(before.startDate)
+        val oldEnd = WireDateTime.parseOrNull(before.endDate)
+        val expectedEnd = if (oldStart != null && oldEnd != null) start.plus(java.time.Duration.between(oldStart, oldEnd)) else null
+        if (after.topic != before.topic || after.startDate != WireDateTime.format(start) ||
+            expectedEnd == null || after.endDate != WireDateTime.format(expectedEnd)
+        ) return "move does not match the chosen time"
+        return null
     }
 
     /** The server's revision of [plan], refused when its stored rows are not the rows shown here. */

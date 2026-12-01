@@ -10,6 +10,15 @@ import com.swpp.licenseplanner.data.ApiJson
 import com.swpp.licenseplanner.data.BytesPlanStore
 import com.swpp.licenseplanner.data.DemoAdjustmentRepository
 import com.swpp.licenseplanner.data.LiveAdjustmentRepository
+import com.swpp.licenseplanner.data.LocalPlanStore
+import com.swpp.licenseplanner.data.MappingResult
+import com.swpp.licenseplanner.data.MoveRoute
+import com.swpp.licenseplanner.data.PlanEditOutcome
+import com.swpp.licenseplanner.data.PlanEditRepository
+import com.swpp.licenseplanner.data.RequestMapper
+import com.swpp.licenseplanner.domain.SessionPlan
+import com.swpp.licenseplanner.domain.WireDateTime
+import com.swpp.licenseplanner.ui.screens.CalendarMoveProblem
 import com.swpp.licenseplanner.data.ManualMove
 import com.swpp.licenseplanner.data.MemoryPlanBytes
 import com.swpp.licenseplanner.data.PlanOutcome
@@ -141,6 +150,7 @@ class PlanAdjustmentViewModelTest {
         planning: PlanningRepository,
         adjustment: AdjustmentRepository,
         bytes: MemoryPlanBytes = MemoryPlanBytes(),
+        minute: (() -> LocalDateTime)? = null,
     ) = PlanFormViewModel(
         FakeQuestions(QuestionOutcome.Loaded(TestFixtures.publicQuestions())),
         planning,
@@ -149,6 +159,7 @@ class PlanAdjustmentViewModelTest {
         BytesPlanStore(bytes, storageScope, dispatcher),
 
         calendarReadRepository = ClearCalendarForTest,
+        currentMinute = minute ?: { LocalDateTime.now(java.time.ZoneId.of("Asia/Seoul")).withSecond(0).withNano(0) },
     ).apply {
             selectCertification(CERTIFICATION_ID)
             setExamDate(LocalDate.of(2026, 11, 16))
@@ -1183,7 +1194,8 @@ class PlanAdjustmentViewModelTest {
 
     @Test fun calendarMoveSendsTheDroppedTimeThroughTheChosenTimeFlow() = runTest(dispatcher) {
         val adjustment = FakeAdjustment(AdjustmentOutcome.Success(StudyPlanResponse(manualA, "csv", null, null)))
-        val vm = viewModel(FakePlanning(PlanOutcome.Success(planA, false), PlanOutcome.Success(planB, false)), adjustment)
+        val vm = viewModel(FakePlanning(PlanOutcome.Success(planA, false), PlanOutcome.Success(planB, false)), adjustment,
+            minute = { LocalDateTime.of(2026, 10, 5, 9, 0) })
         generateAB(vm)
         assertFalse(vm.moveFromCalendar(1, "external-1", chosen)) // imported rows are not study sessions
         assertFalse(vm.moveFromCalendar(9, "study-1", chosen)) // no such plan
@@ -1810,5 +1822,516 @@ class PlanAdjustmentViewModelTest {
         assertEquals(movedTwice, vm.plan(1).current.schedules)
         assertEquals(mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Done, 100)), vm.plan(1).checkIns)
         assertEquals(3, adjustment.inputs.size)
+    }
+
+    // --- Calendar moves: final checks and the save route ---
+
+    private fun at(hour: Int, minute: Int, day: Int = 5) = LocalDateTime.of(2031, 3, day, hour, minute)
+
+    private val routeRequest = (RequestMapper.map(TestFixtures.completeState(start = LocalDate.of(2031, 3, 3), exam = LocalDate.of(2031, 3, 3).plusWeeks(6)))
+        as MappingResult.Ready).request
+
+    private fun routeRow(id: String, from: LocalDateTime, minutes: Long = 60) =
+        ScheduleRow(id, WireDateTime.format(from), WireDateTime.format(from.plusMinutes(minutes)), "토픽 $id")
+
+    private fun routePlan(rows: List<ScheduleRow>, reported: Set<String>, live: Boolean = true) =
+        SessionPlan.register(1, routeRequest, StudyPlanResponse(rows, scheduleCsvFile = "plan-a".takeIf { live }), !live)
+            .copy(checkIns = reported.associateWith { StudyCheckIn(StudyCheckInStatus.Done, 100) })
+
+    /** A store that can hold or fail a numbered save (1-based) and runs [beforeSave] as each save starts. */
+    private class RouteStore(var snapshot: PlanSnapshot) : LocalPlanStore {
+        val attempts = mutableListOf<PlanSnapshot>()
+        val gates = mutableMapOf<Int, CompletableDeferred<Unit>>()
+        val failing = mutableSetOf<Int>()
+        var beforeSave: (Int) -> Unit = {}
+        override suspend fun load() = PlanStoreLoad.Loaded(snapshot)
+        override suspend fun save(snapshot: PlanSnapshot): Boolean {
+            attempts += snapshot
+            val number = attempts.size
+            beforeSave(number)
+            gates[number]?.await()
+            if (number in failing) return false
+            this.snapshot = snapshot
+            return true
+        }
+    }
+
+    private class RoutePlanEdit(
+        var reply: ((SessionPlan, String, LocalDateTime) -> PlanEditOutcome<StudyPlanResponse>)? = null,
+    ) : PlanEditRepository by com.swpp.licenseplanner.data.UnavailablePlanEdit {
+        data class Call(val scheduleId: String, val start: LocalDateTime, val outside: Boolean, val external: Boolean,
+                        val shortened: List<com.swpp.licenseplanner.data.ShortenedSession>)
+        val moves = mutableListOf<Call>()
+        override suspend fun moveSession(plan: SessionPlan, scheduleId: String, start: LocalDateTime, confirmOutside: Boolean,
+                                         confirmExternal: Boolean, confirmShortened: List<com.swpp.licenseplanner.data.ShortenedSession>):
+            PlanEditOutcome<StudyPlanResponse> {
+            moves += Call(scheduleId, start, confirmOutside, confirmExternal, confirmShortened)
+            return reply?.invoke(plan, scheduleId, start) ?: PlanEditOutcome.Success(StudyPlanResponse(movedRows(plan.current.schedules, scheduleId, start)))
+        }
+    }
+
+    private inner class Route(plan: SessionPlan, startClock: LocalDateTime) {
+        var now = startClock
+        val store = RouteStore(PlanSnapshot(listOf(plan)))
+        val adjustment = FakeAdjustment()
+        val edit = RoutePlanEdit()
+        val initial = store.snapshot
+        fun TestScope.open(): PlanFormViewModel = PlanFormViewModel(
+            FakeQuestions(QuestionOutcome.Loaded(TestFixtures.publicQuestions())), FakePlanning(), adjustment,
+            LocalDate.of(2031, 3, 3), store, calendarReadRepository = ClearCalendarForTest,
+            currentMinute = { now }, planEditRepository = edit,
+        ).also { advanceUntilIdle() }
+    }
+
+    private fun TestScope.dragOnCalendar(vm: PlanFormViewModel, id: String, destination: LocalDateTime) {
+        assertTrue(vm.moveFromCalendar(1, id, destination))
+        vm.onManualPermission(true)
+        advanceUntilIdle()
+    }
+
+    private val reportedRows = listOf(routeRow("study-1", at(19, 0)), routeRow("study-2", at(21, 0)))
+
+    @Test fun reportedSessionMovedToAPastTimeIsOneBatchMove() = runTest(dispatcher) {
+        val route = Route(routePlan(reportedRows, setOf("study-1")), at(15, 0))
+        val vm = with(route) { open() }
+        dragOnCalendar(vm, "study-1", at(8, 0))
+
+        assertTrue(route.adjustment.inputs.isEmpty())
+        assertEquals(listOf(RoutePlanEdit.Call("study-1", at(8, 0), false, false, emptyList())), route.edit.moves)
+        val rows = vm.plan(1).current.schedules
+        assertEquals(movedRows(reportedRows, "study-1", at(8, 0)), rows)
+        assertEquals(reportedRows.single { it.scheduleId == "study-2" }, rows.single { it.scheduleId == "study-2" })
+        assertEquals(mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Done, 100)), vm.plan(1).checkIns)
+        assertEquals("study-1", (vm.adjustment.value.state as AdjustmentState.Success).targetScheduleId)
+        // The request is saved as unresolved first, and the result replaces it.
+        assertEquals(listOf(1, null), route.store.attempts.map { it.inFlightAdjustmentOrdinal })
+        assertEquals(rows, route.store.snapshot.plans.single().current.schedules)
+        assertEquals(PlanRecovery.Ready, route.store.snapshot.plans.single().recovery)
+    }
+
+    @Test fun futureDestinationKeepsTheManualRequestForReportedAndUnreportedSessions() = runTest(dispatcher) {
+        for (reported in listOf(setOf("study-1"), emptySet())) {
+            val route = Route(routePlan(reportedRows, reported), at(15, 0))
+            route.adjustment.queue += AdjustmentOutcome.Success(StudyPlanResponse(movedRows(reportedRows, "study-1", at(16, 0))))
+            val vm = with(route) { open() }
+            dragOnCalendar(vm, "study-1", at(16, 0))
+
+            assertTrue(route.edit.moves.isEmpty())
+            assertEquals(ManualMove(at(16, 0)), route.adjustment.inputs.single().manualMove)
+            assertEquals(movedRows(reportedRows, "study-1", at(16, 0)), vm.plan(1).current.schedules)
+        }
+    }
+
+    @Test fun unreportedPastDestinationSendsAndSavesNothing() = runTest(dispatcher) {
+        val route = Route(routePlan(reportedRows, emptySet()), at(15, 0))
+        val vm = with(route) { open() }
+        dragOnCalendar(vm, "study-1", at(8, 0))
+
+        assertTrue(route.adjustment.inputs.isEmpty() && route.edit.moves.isEmpty())
+        assertTrue(route.store.attempts.isEmpty())
+        assertNull(vm.manualReview.value)
+        assertEquals(ManualDraft(at(8, 0), origin = ManualMoveOrigin.Calendar, refusal = CalendarMoveProblem.Past.message), vm.adjustment.value.manual)
+        assertEquals(AdjustmentState.Idle, vm.adjustment.value.state)
+        assertEquals(reportedRows, vm.plan(1).current.schedules)
+    }
+
+    /** study-1 reported or not, dragged to 15:10 at 15:08 while an imported event keeps the review open until 15:12. */
+    private fun TestScope.reviewOpenUntil(reported: Boolean, confirmAt: LocalDateTime): Pair<Route, PlanFormViewModel> {
+        val rows = listOf(routeRow("study-1", at(19, 0)), routeRow("study-2", at(21, 0)), routeRow("external-1", at(15, 0)))
+        val route = Route(routePlan(rows, if (reported) setOf("study-1") else emptySet()), at(15, 8))
+        route.adjustment.queue += AdjustmentOutcome.Success(StudyPlanResponse(movedRows(rows, "study-1", at(15, 10))))
+        val vm = with(route) { open() }
+        assertTrue(vm.moveFromCalendar(1, "study-1", at(15, 10)))
+        vm.onManualPermission(true)
+        advanceUntilIdle()
+        assertEquals(ConflictPhase.Review, vm.manualReview.value?.phase)
+        assertEquals(ManualMoveOrigin.Calendar, vm.manualReview.value?.origin)
+        route.now = confirmAt
+        assertTrue(vm.confirmManualExternalOverlap())
+        advanceUntilIdle()
+        return route to vm
+    }
+
+    @Test fun reportedDestinationThatPassesDuringReviewIsOneBatchMove() = runTest(dispatcher) {
+        val (route, _) = reviewOpenUntil(reported = true, confirmAt = at(15, 12))
+        assertTrue(route.adjustment.inputs.isEmpty())
+        assertEquals(listOf(RoutePlanEdit.Call("study-1", at(15, 10), false, true, emptyList())), route.edit.moves)
+    }
+
+    @Test fun reportedDestinationStillAheadWhenReviewEndsKeepsTheManualRequest() = runTest(dispatcher) {
+        val (route, _) = reviewOpenUntil(reported = true, confirmAt = at(15, 9))
+        assertTrue(route.edit.moves.isEmpty())
+        assertEquals(ManualMove(at(15, 10), confirmExternalOverlap = true), route.adjustment.inputs.single().manualMove)
+    }
+
+    @Test fun unreportedDestinationThatPassesDuringReviewSendsNothingAndShowsThePastReason() = runTest(dispatcher) {
+        val (route, vm) = reviewOpenUntil(reported = false, confirmAt = at(15, 12))
+        assertTrue(route.adjustment.inputs.isEmpty() && route.edit.moves.isEmpty() && route.store.attempts.isEmpty())
+        assertNull(vm.manualReview.value)
+        assertEquals(CalendarMoveProblem.Past.message, vm.adjustment.value.manual?.refusal)
+        assertEquals(at(15, 10), vm.adjustment.value.manual?.newStart)
+    }
+
+    /** study-1 starts at 15:10; it is dragged at 15:08 to [destination] while an imported event there holds the review open. */
+    private fun TestScope.sourceStartsDuringReview(reported: Boolean, destination: LocalDateTime): Pair<Route, PlanFormViewModel> {
+        val rows = listOf(routeRow("study-1", at(15, 10)), routeRow("study-2", at(21, 0)),
+            routeRow("external-1", destination.plusMinutes(10)))
+        val route = Route(routePlan(rows, if (reported) setOf("study-1") else emptySet()), at(15, 8))
+        route.adjustment.queue += AdjustmentOutcome.Success(StudyPlanResponse(movedRows(rows, "study-1", destination)))
+        val vm = with(route) { open() }
+        assertTrue(vm.moveFromCalendar(1, "study-1", destination))
+        vm.onManualPermission(true)
+        advanceUntilIdle()
+        assertEquals(ConflictPhase.Review, vm.manualReview.value?.phase)
+        route.now = at(15, 12)
+        assertTrue(vm.confirmManualExternalOverlap())
+        advanceUntilIdle()
+        return route to vm
+    }
+
+    @Test fun unreportedSessionThatStartsDuringReviewIsNotMovedToTheSameOrAnotherDate() = runTest(dispatcher) {
+        for (destination in listOf(at(19, 0), at(19, 0, day = 6))) {
+            val (route, vm) = sourceStartsDuringReview(reported = false, destination = destination)
+            assertTrue(route.adjustment.inputs.isEmpty() && route.edit.moves.isEmpty() && route.store.attempts.isEmpty())
+            assertEquals(CalendarMoveProblem.Started.message, vm.adjustment.value.manual?.refusal)
+            assertEquals(destination, vm.adjustment.value.manual?.newStart)
+        }
+    }
+
+    @Test fun reportedSessionThatHasStartedMovesOnItsOwnDateOnly() = runTest(dispatcher) {
+        val (route, _) = sourceStartsDuringReview(reported = true, destination = at(19, 0))
+        assertEquals(ManualMove(at(19, 0), confirmExternalOverlap = true), route.adjustment.inputs.single().manualMove)
+
+        val (other, vm) = sourceStartsDuringReview(reported = true, destination = at(19, 0, day = 6))
+        assertTrue(other.adjustment.inputs.isEmpty() && other.edit.moves.isEmpty())
+        assertEquals(CalendarMoveProblem.OtherDate.message, vm.adjustment.value.manual?.refusal)
+    }
+
+    private fun TestScope.heldFirstSave(reported: Boolean, rows: List<ScheduleRow>, destination: LocalDateTime): Pair<Route, PlanFormViewModel> {
+        val route = Route(routePlan(rows, if (reported) setOf("study-1") else emptySet()), at(15, 8))
+        route.store.gates[1] = CompletableDeferred()
+        route.adjustment.queue += AdjustmentOutcome.Success(StudyPlanResponse(movedRows(rows, "study-1", destination)))
+        val vm = with(route) { open() }
+        assertTrue(vm.moveFromCalendar(1, "study-1", destination))
+        vm.onManualPermission(true)
+        runCurrent()
+        assertEquals(1, route.store.attempts.size) // the unresolved record is being written
+        assertEquals(AdjustmentState.Loading, vm.adjustment.value.state)
+        route.now = at(15, 12)
+        route.store.gates.getValue(1).complete(Unit)
+        advanceUntilIdle()
+        return route to vm
+    }
+
+    @Test fun destinationThatPassesDuringTheLocalSaveIsDecidedAfterTheSave() = runTest(dispatcher) {
+        val (reported, _) = heldFirstSave(reported = true, rows = reportedRows, destination = at(15, 10))
+        assertTrue(reported.adjustment.inputs.isEmpty())
+        assertEquals(1, reported.edit.moves.size)
+
+        val (unreported, vm) = heldFirstSave(reported = false, rows = reportedRows, destination = at(15, 10))
+        assertTrue(unreported.adjustment.inputs.isEmpty() && unreported.edit.moves.isEmpty())
+        assertEquals(listOf(1, null), unreported.store.attempts.map { it.inFlightAdjustmentOrdinal })
+        assertEquals(unreported.initial, unreported.store.snapshot) // no in-flight record, no reload marker
+        assertEquals(PlanRecovery.Ready, vm.plan(1).recovery)
+        assertEquals(AdjustmentState.Idle, vm.adjustment.value.state)
+        assertFalse(vm.manualMoveSending.value)
+        assertEquals(PlanStorage.Ready, vm.storage.value)
+        assertEquals(ManualDraft(at(15, 10), origin = ManualMoveOrigin.Calendar, refusal = CalendarMoveProblem.Past.message), vm.adjustment.value.manual)
+    }
+
+    @Test fun sessionThatStartsDuringTheLocalSaveIsNotSent() = runTest(dispatcher) {
+        val rows = listOf(routeRow("study-1", at(15, 10)), routeRow("study-2", at(21, 0)))
+        val (unreported, vm) = heldFirstSave(reported = false, rows = rows, destination = at(19, 0))
+        assertTrue(unreported.adjustment.inputs.isEmpty() && unreported.edit.moves.isEmpty())
+        assertEquals(unreported.initial, unreported.store.snapshot)
+        assertEquals(CalendarMoveProblem.Started.message, vm.adjustment.value.manual?.refusal)
+
+        // The same session reported keeps its own date: the manual request goes out for a future time.
+        val (reported, _) = heldFirstSave(reported = true, rows = rows, destination = at(19, 0))
+        assertEquals(ManualMove(at(19, 0)), reported.adjustment.inputs.single().manualMove)
+    }
+
+    @Test fun retryChoosesTheRouteAgainFromTheThenCurrentMinute() = runTest(dispatcher) {
+        val route = Route(routePlan(reportedRows, setOf("study-1")), at(15, 8))
+        route.adjustment.queue += AdjustmentOutcome.Failure(ApiError.InvalidInput("rejected"))
+        val vm = with(route) { open() }
+        dragOnCalendar(vm, "study-1", at(15, 10))
+        assertEquals(ManualMove(at(15, 10)), route.adjustment.inputs.single().manualMove)
+        assertEquals(PlanRecovery.Ready, vm.plan(1).recovery)
+
+        route.now = at(15, 12)
+        vm.retryAdjustment()
+        vm.onManualPermission(true)
+        advanceUntilIdle()
+        assertEquals(1, route.adjustment.inputs.size)
+        assertEquals(listOf(RoutePlanEdit.Call("study-1", at(15, 10), false, false, emptyList())), route.edit.moves)
+    }
+
+    @Test fun batchMoveRefusedForOverlapLeavesPlanAndStorageUnchanged() = runTest(dispatcher) {
+        val route = Route(routePlan(reportedRows, setOf("study-1")), at(15, 0))
+        route.edit.reply = { _, _, _ -> PlanEditOutcome.Failure(ApiError.ManualMoveRejected(ManualMoveRejection.StudySessionOverlap)) }
+        val vm = with(route) { open() }
+        dragOnCalendar(vm, "study-1", at(8, 0))
+
+        assertEquals(1, route.edit.moves.size)
+        assertEquals(AdjustmentState.Failure(ApiError.ManualMoveRejected(ManualMoveRejection.StudySessionOverlap)), vm.adjustment.value.state)
+        assertEquals(reportedRows, vm.plan(1).current.schedules)
+        assertEquals(ManualDraft(at(8, 0), origin = ManualMoveOrigin.Calendar), vm.adjustment.value.manual)
+        assertEquals(route.initial, route.store.snapshot)
+        assertEquals(PlanRecovery.Ready, vm.plan(1).recovery)
+    }
+
+    @Test fun batchMoveOnAStaleRevisionRequiresAReload() = runTest(dispatcher) {
+        val route = Route(routePlan(reportedRows, setOf("study-1")), at(15, 0))
+        route.edit.reply = { _, _, _ -> PlanEditOutcome.Failure(ApiError.PlanConflict) }
+        val vm = with(route) { open() }
+        dragOnCalendar(vm, "study-1", at(8, 0))
+
+        assertEquals(AdjustmentState.Failure(ApiError.PlanConflict), vm.adjustment.value.state)
+        assertEquals(PlanRecovery.ReloadRequired to "study-1", vm.plan(1).recovery to vm.plan(1).recoveryScheduleId)
+        assertEquals(reportedRows, vm.plan(1).current.schedules)
+        assertEquals(PlanRecovery.ReloadRequired, route.store.snapshot.plans.single().recovery)
+    }
+
+    /** A refused move whose cleanup write fails: the store keeps the unresolved record. */
+    private fun TestScope.cleanupFailed(): Pair<Route, PlanFormViewModel> {
+        val route = Route(routePlan(reportedRows, emptySet()), at(15, 8))
+        route.store.failing += 2
+        route.store.beforeSave = { if (it == 1) route.now = at(15, 12) }
+        val vm = with(route) { open() }
+        dragOnCalendar(vm, "study-1", at(15, 10))
+        return route to vm
+    }
+
+    @Test fun failedCleanupKeepsTheMarkerUntilALocalRetryWhichSendsNothing() = runTest(dispatcher) {
+        val (route, vm) = cleanupFailed()
+        assertTrue(route.adjustment.inputs.isEmpty() && route.edit.moves.isEmpty())
+        assertEquals(PlanStorage.SaveFailure, vm.storage.value)
+        assertEquals(2, route.store.attempts.size)
+        assertEquals(1, route.store.snapshot.inFlightAdjustmentOrdinal) // the marked snapshot is still stored
+        assertEquals(PlanRecovery.ReloadRequired, route.store.snapshot.plans.single().recovery)
+        assertEquals(PlanRecovery.Ready, vm.plan(1).recovery)
+        assertEquals(CalendarMoveProblem.Past.message, vm.adjustment.value.manual?.refusal)
+
+        route.store.failing.clear()
+        vm.retrySave()
+        advanceUntilIdle()
+        assertEquals(PlanStorage.Ready, vm.storage.value)
+        assertEquals(route.initial, route.store.snapshot)
+        assertTrue(route.adjustment.inputs.isEmpty() && route.edit.moves.isEmpty())
+    }
+
+    @Test fun restartAfterAFailedCleanupAsksForAReloadThatFindsTheSameRows() = runTest(dispatcher) {
+        val (route, _) = cleanupFailed()
+        val restarted = with(route) { open() }
+        assertEquals(PlanRecovery.ReloadRequired, restarted.plan(1).recovery)
+        route.adjustment.reloads += ReloadOutcome.Loaded(reportedRows)
+        assertTrue(restarted.selectPlan(1))
+        assertTrue(restarted.reloadPlan())
+        advanceUntilIdle()
+        assertEquals(PlanRecovery.Ready, restarted.plan(1).recovery)
+        assertEquals(reportedRows, restarted.plan(1).current.schedules)
+        assertTrue(route.adjustment.inputs.isEmpty() && route.edit.moves.isEmpty())
+    }
+
+    @Test fun moveScreenDraftWithAPastStartAndADoneRowStillSendsTheManualRequest() = runTest(dispatcher) {
+        val route = Route(routePlan(reportedRows, setOf("study-1")), at(15, 0))
+        route.adjustment.queue += AdjustmentOutcome.Failure(ApiError.ManualMoveRejected(ManualMoveRejection.InPast))
+        val vm = with(route) { open() }
+        vm.select(1, "study-1")
+        assertTrue(vm.startManualMove())
+        vm.setManualStart(at(8, 0))
+        assertTrue(vm.submitManualAfterCalendarCheck())
+        advanceUntilIdle()
+
+        assertEquals(ManualMove(at(8, 0)), route.adjustment.inputs.single().manualMove)
+        assertTrue(route.edit.moves.isEmpty())
+        assertEquals(ManualMoveOrigin.MoveScreen, vm.adjustment.value.manual?.origin)
+    }
+
+    @Test fun movingFromTheCalendarAfterAMoveScreenDraftIsACalendarMoveAndTheReverse() = runTest(dispatcher) {
+        val route = Route(routePlan(reportedRows, setOf("study-1")), at(15, 0))
+        val vm = with(route) { open() }
+        vm.select(1, "study-1")
+        assertTrue(vm.startManualMove())
+        assertEquals(ManualMoveOrigin.MoveScreen, vm.adjustment.value.manual?.origin)
+        assertTrue(vm.moveFromCalendar(1, "study-1", at(8, 0)))
+        assertEquals(ManualMoveOrigin.Calendar, vm.adjustment.value.manual?.origin)
+        vm.cancelManualReview()
+        assertEquals(ManualMoveOrigin.Calendar, vm.adjustment.value.manual?.origin) // kept through the review copy
+        vm.setManualStart(at(9, 0)) // chosen again on the move screen
+        assertEquals(ManualMoveOrigin.MoveScreen, vm.adjustment.value.manual?.origin)
+    }
+
+    @Test fun demoMoveCarriesTheRouteChosenAtSend() = runTest(dispatcher) {
+        val route = Route(routePlan(reportedRows, setOf("study-1"), live = false), at(15, 0))
+        route.adjustment.queue += AdjustmentOutcome.Success(StudyPlanResponse(movedRows(reportedRows, "study-1", at(8, 0))))
+        val vm = with(route) { open() }
+        dragOnCalendar(vm, "study-1", at(8, 0))
+        assertEquals(MoveRoute.Batch, route.adjustment.inputs.single().manualMove?.route)
+        assertTrue(route.edit.moves.isEmpty() && route.store.attempts.size == 1)
+    }
+
+    @Test fun demoMoveOfAReportedSessionToAnotherDateIsRefusedBeforeTheAdjuster() = runTest(dispatcher) {
+        val route = Route(routePlan(reportedRows, setOf("study-1"), live = false), at(15, 0))
+        val vm = with(route) { open() }
+        dragOnCalendar(vm, "study-1", at(8, 0, day = 4))
+
+        assertTrue(route.adjustment.inputs.isEmpty() && route.edit.moves.isEmpty())
+        assertEquals(CalendarMoveProblem.OtherDate.message, vm.adjustment.value.manual?.refusal)
+        assertEquals(reportedRows, vm.plan(1).current.schedules)
+    }
+
+    @Test fun demoMoveOfAnUnreportedSessionToThePastIsRefusedBeforeTheAdjuster() = runTest(dispatcher) {
+        val route = Route(routePlan(reportedRows, emptySet(), live = false), at(15, 0))
+        val vm = with(route) { open() }
+        dragOnCalendar(vm, "study-1", at(8, 0))
+
+        assertTrue(route.adjustment.inputs.isEmpty())
+        assertEquals(CalendarMoveProblem.Past.message, vm.adjustment.value.manual?.refusal)
+    }
+
+    // --- Calendar moves: sessions a move leaves under 30 minutes ---
+
+    private fun shortRun(from: LocalDateTime, minutes: Int) = com.swpp.licenseplanner.data.ShortenedSession(
+        WireDateTime.format(from), WireDateTime.format(from.plusMinutes(minutes.toLong())), minutes)
+
+    /** 18:00-18:20 and 18:20-18:40 with the second reported; moving it away leaves 18:00-18:20 short. */
+    private val blockRows = listOf(routeRow("study-1", at(18, 0), 20), routeRow("study-2", at(18, 20), 20))
+
+    private fun TestScope.blockRoute(rows: List<ScheduleRow> = blockRows, live: Boolean = true): Pair<Route, PlanFormViewModel> {
+        val route = Route(routePlan(rows, setOf("study-2"), live), at(15, 0))
+        val vm = with(route) { open() }
+        return route to vm
+    }
+
+    @Test fun movingOutOfABlockAsksBeforeAnythingIsSavedOrSent() = runTest(dispatcher) {
+        val (route, vm) = blockRoute()
+        dragOnCalendar(vm, "study-2", at(13, 0))
+
+        assertEquals(listOf(shortRun(at(18, 0), 20)), vm.adjustment.value.manual?.shortened)
+        assertEquals(at(13, 0), vm.adjustment.value.manual?.newStart)
+        assertTrue(route.store.attempts.isEmpty())
+        assertTrue(route.adjustment.inputs.isEmpty() && route.edit.moves.isEmpty())
+        assertNull(vm.manualReview.value)
+        assertEquals(blockRows, vm.plan(1).current.schedules)
+    }
+
+    @Test fun decliningTheShortenedQuestionSendsAndSavesNothingAndKeepsTheDraft() = runTest(dispatcher) {
+        val (route, vm) = blockRoute()
+        dragOnCalendar(vm, "study-2", at(13, 0))
+        vm.cancelManualMove()
+        advanceUntilIdle()
+
+        assertEquals(ManualDraft(at(13, 0), origin = ManualMoveOrigin.Calendar), vm.adjustment.value.manual)
+        assertTrue(route.store.attempts.isEmpty())
+        assertTrue(route.adjustment.inputs.isEmpty() && route.edit.moves.isEmpty())
+        assertEquals(blockRows, vm.plan(1).current.schedules)
+        assertFalse(vm.confirmShortenedMove())
+    }
+
+    @Test fun confirmingTheShortenedQuestionSendsOneBatchMoveWithExactlyThatList() = runTest(dispatcher) {
+        val (route, vm) = blockRoute()
+        dragOnCalendar(vm, "study-2", at(13, 0))
+        assertTrue(vm.submitManualMove())
+        advanceUntilIdle()
+
+        assertEquals(listOf(RoutePlanEdit.Call("study-2", at(13, 0), false, false, listOf(shortRun(at(18, 0), 20)))), route.edit.moves)
+        assertTrue(route.adjustment.inputs.isEmpty())
+        assertEquals(movedRows(blockRows, "study-2", at(13, 0)), vm.plan(1).current.schedules)
+        assertEquals(route.store.snapshot.plans.single().current.schedules, vm.plan(1).current.schedules)
+        assertEquals("study-2", (vm.adjustment.value.state as AdjustmentState.Success).targetScheduleId)
+    }
+
+    @Test fun aListThatChangesDuringTheHeldSaveSendsNothingAndAsksAgainWithTheNewList() = runTest(dispatcher) {
+        // Moving the middle row leaves 18:00-18:20 and 18:40-19:00; once 18:30 has passed only the second can still be cut.
+        val rows = listOf(routeRow("study-1", at(18, 0), 20), routeRow("study-2", at(18, 20), 20), routeRow("study-3", at(18, 40), 20))
+        val (route, vm) = blockRoute(rows)
+        dragOnCalendar(vm, "study-2", at(13, 0))
+        assertEquals(listOf(shortRun(at(18, 0), 20), shortRun(at(18, 40), 20)), vm.adjustment.value.manual?.shortened)
+
+        route.store.gates[1] = CompletableDeferred()
+        assertTrue(vm.confirmShortenedMove())
+        runCurrent()
+        assertEquals(1, route.store.attempts.size)
+        route.now = at(18, 30)
+        route.store.gates.getValue(1).complete(Unit)
+        advanceUntilIdle()
+
+        assertTrue(route.edit.moves.isEmpty() && route.adjustment.inputs.isEmpty())
+        assertEquals(route.initial, route.store.snapshot) // the in-flight record and reload marker are gone
+        assertEquals(PlanRecovery.Ready, vm.plan(1).recovery)
+        assertEquals(AdjustmentState.Idle, vm.adjustment.value.state)
+        assertFalse(vm.manualMoveSending.value)
+        assertEquals(ManualDraft(at(13, 0), origin = ManualMoveOrigin.Calendar, shortened = listOf(shortRun(at(18, 40), 20))),
+            vm.adjustment.value.manual)
+
+        assertTrue(vm.confirmShortenedMove())
+        advanceUntilIdle()
+        assertEquals(listOf(RoutePlanEdit.Call("study-2", at(13, 0), false, false, listOf(shortRun(at(18, 40), 20)))), route.edit.moves)
+    }
+
+    @Test fun aBlockThatBecomesShortDuringTheHeldSaveIsAskedAboutBeforeAnyRequest() = runTest(dispatcher) {
+        // At 15:00 the destination is still ahead, so the manual route is chosen and nothing is asked; the minute passing
+        // it during the save turns the move into a batch move whose list was never confirmed.
+        val (route, vm) = blockRoute()
+        route.store.gates[1] = CompletableDeferred()
+        assertTrue(vm.moveFromCalendar(1, "study-2", at(15, 5)))
+        vm.onManualPermission(true)
+        runCurrent()
+        assertNull(vm.adjustment.value.manual?.shortened?.firstOrNull())
+        route.now = at(15, 10)
+        route.store.gates.getValue(1).complete(Unit)
+        advanceUntilIdle()
+
+        assertTrue(route.edit.moves.isEmpty() && route.adjustment.inputs.isEmpty())
+        assertEquals(route.initial, route.store.snapshot)
+        assertEquals(listOf(shortRun(at(18, 0), 20)), vm.adjustment.value.manual?.shortened)
+    }
+
+    @Test fun aManualRouteMoveSendsNoList() = runTest(dispatcher) {
+        val (route, vm) = blockRoute()
+        route.adjustment.queue += AdjustmentOutcome.Success(StudyPlanResponse(movedRows(blockRows, "study-2", at(20, 0))))
+        dragOnCalendar(vm, "study-2", at(20, 0))
+
+        assertEquals(ManualMove(at(20, 0)), route.adjustment.inputs.single().manualMove)
+        assertTrue(route.edit.moves.isEmpty())
+    }
+
+    @Test fun aDemoMoveShowsNoShortenedQuestion() = runTest(dispatcher) {
+        val (route, vm) = blockRoute(live = false)
+        route.adjustment.queue += AdjustmentOutcome.Success(StudyPlanResponse(movedRows(blockRows, "study-2", at(13, 0))))
+        dragOnCalendar(vm, "study-2", at(13, 0))
+
+        assertEquals(MoveRoute.Batch, route.adjustment.inputs.single().manualMove?.route)
+        assertEquals(emptyList<com.swpp.licenseplanner.data.ShortenedSession>(), route.adjustment.inputs.single().manualMove?.confirmShortened)
+        assertTrue(route.edit.moves.isEmpty())
+    }
+
+    @Test fun aServerRefusalToConfirmShortenedSessionsSendsNothingMoreAndKeepsPlanAndDraft() = runTest(dispatcher) {
+        val (route, vm) = blockRoute()
+        route.edit.reply = { _, _, _ -> PlanEditOutcome.Failure(ApiError.ManualMoveRejected(ManualMoveRejection.ShortenedSessionsChanged)) }
+        dragOnCalendar(vm, "study-2", at(13, 0))
+        assertTrue(vm.confirmShortenedMove())
+        advanceUntilIdle()
+
+        assertEquals(1, route.edit.moves.size)
+        assertEquals(AdjustmentState.Failure(ApiError.ManualMoveRejected(ManualMoveRejection.ShortenedSessionsChanged)), vm.adjustment.value.state)
+        assertEquals("짧아지는 일정이 바뀌었어요. 다시 옮겨 주세요.", ManualMoveRejection.ShortenedSessionsChanged.message())
+        assertEquals(blockRows, vm.plan(1).current.schedules)
+        assertEquals(PlanRecovery.Ready, vm.plan(1).recovery)
+        assertEquals(ManualDraft(at(13, 0), origin = ManualMoveOrigin.Calendar), vm.adjustment.value.manual)
+        assertEquals(route.initial, route.store.snapshot)
+        vm.retryAdjustment()
+        advanceUntilIdle()
+        assertEquals(1, route.edit.moves.size)
+    }
+}
+
+/** [rows] with [id] at [start], keeping its length. */
+private fun movedRows(rows: List<ScheduleRow>, id: String, start: LocalDateTime) = rows.map { row ->
+    if (row.scheduleId != id) row else {
+        val length = java.time.Duration.between(WireDateTime.parseOrNull(row.startDate), WireDateTime.parseOrNull(row.endDate))
+        row.copy(startDate = WireDateTime.format(start), endDate = WireDateTime.format(start.plus(length)))
     }
 }
