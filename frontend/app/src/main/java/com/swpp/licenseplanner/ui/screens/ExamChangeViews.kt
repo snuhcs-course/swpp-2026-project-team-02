@@ -252,7 +252,7 @@ internal fun NewPlanSheet(preview: CalendarNewPlanPreview) {
                 ?.let { (from, to) -> " · ${from.monthValue}월 ${from.dayOfMonth}일 – 시험일 ${to.monthValue}월 ${to.dayOfMonth}일" }.orEmpty()
             Text("학습 일정 ${preview.sessions}개 · 총 ${com.swpp.licenseplanner.domain.PlanGrouping.formatDuration(preview.minutes)}$period",
                 Modifier.padding(top = 8.dp), fontSize = 12.sp, lineHeight = 19.sp, color = Color(0xFF555555))
-            Text(if (confirmDelete) "만든 계획을 삭제할까요? 서버와 이 기기에서 모두 지워져요."
+            Text(if (confirmDelete) "만든 계획을 삭제할까요? 서버와 이 기기에서 모두 지워지고, 입력한 내용은 공부 시간 단계에 남아요."
                 else "깜빡이는 일정이 새로 만든 계획이에요. 확정하면 달력에 그대로 남아요.",
                 Modifier.padding(top = 4.dp), fontSize = 11.sp, lineHeight = 18.sp,
                 color = if (confirmDelete) Color(0xFFC23039) else Color(0xFF999999))

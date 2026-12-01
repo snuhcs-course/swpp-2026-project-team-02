@@ -26,6 +26,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.Composable
@@ -290,6 +291,10 @@ fun AppNavigation(
     var remainingFocus by rememberSaveable { mutableStateOf<String?>(null) }
     val storage by viewModel.storage.collectAsStateWithLifecycle()
     val deletion by viewModel.planDeletion.collectAsStateWithLifecycle()
+    // The plan whose new-plan preview was last shown; a finished deletion has already cleared the calendar's own copy.
+    var previewedNewPlan by remember { mutableStateOf<Int?>(null) }
+    val shownNewPlan = viewModel.calendarHome.newPlan
+    SideEffect { if (shownNewPlan != null) previewedNewPlan = shownNewPlan }
     // A finished deletion stays where it is; a screen of the deleted plan returns to the calendar.
     LaunchedEffect(deletion) {
         val done = deletion?.takeIf { it.status == PlanDeletionStatus.Deleted } ?: return@LaunchedEffect
@@ -298,7 +303,8 @@ fun AppNavigation(
         if (route in setOf(Routes.PLAN, Routes.PLAN_DETAIL, Routes.PLAN_TOPICS, Routes.PLAN_TOPIC, Routes.SESSION,
                 Routes.REASSESSMENT_HISTORY, Routes.REASSESSMENT_RECORD) &&
             ordinalArg == done.ordinal) nav.popBackStack(Routes.HOME, false)
-        viewModel.dismissDeletionNotice()
+        // The new-plan preview reads this deletion itself and dismisses it once it has reopened the inputs.
+        if (previewedNewPlan != done.ordinal) viewModel.dismissDeletionNotice()
     }
     val calendarExport by viewModel.calendarExport.collectAsStateWithLifecycle()
     val calendarRead by viewModel.calendarRead.collectAsStateWithLifecycle()
@@ -619,9 +625,11 @@ fun AppNavigation(
     // A new plan deleted from its calendar preview leaves the preview and its deletion notice.
     LaunchedEffect(deletion) {
         val done = deletion?.takeIf { it.status == PlanDeletionStatus.Deleted } ?: return@LaunchedEffect
-        if (viewModel.calendarHome.newPlan == done.ordinal) {
+        if (previewedNewPlan == done.ordinal) {
+            previewedNewPlan = null
             viewModel.calendarHome.newPlan = null
             viewModel.dismissDeletionNotice()
+            if (viewModel.reopenInputsAfterNewPlanDeleted()) nav.resumeCreation(CreationStep.AVAILABILITY)
         }
     }
     // The plan detail to return to once an exam preview shown on the calendar ends.
@@ -762,7 +770,7 @@ fun AppNavigation(
                             deleting = deletingThis == PlanDeletionStatus.Deleting,
                             error = (deletingThis as? PlanDeletionStatus.Failed)?.let { "${it.title} ${it.body}" }
                                 ?: viewModel.planDeletionBlockReason(ordinal)?.takeIf { deletingThis != PlanDeletionStatus.Deleting },
-                            onConfirm = { viewModel.calendarHome.newPlan = null },
+                            onConfirm = { viewModel.calendarHome.newPlan = null; previewedNewPlan = null },
                             onDelete = { viewModel.deletePlan(ordinal) },
                             name = plan.displayName)
                     }

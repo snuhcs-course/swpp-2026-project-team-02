@@ -146,13 +146,18 @@ three stages (자격증 선택, 진단 평가, 시간·날짜 설정), with back
 toolbar: select 컴퓨터활용능력 2급 → choose current level and answer example
 questions → see the result → enter preparation start and exam dates → paint the
 weekly study time on the half-hour grid (a stroke from an empty cell paints, from
-a painted cell erases; drag the hour rail to scroll; 실행 취소 undoes the last
-stroke; 분 단위로 직접 입력하기 opens the exact window editor) with optional
+a painted cell erases; a stroke changes only the windows it touches, so minute-exact
+windows elsewhere in the day stay as entered; drag the hour rail to scroll; 실행 취소
+restores the exact earlier windows for 6 s and disappears when the week, its
+source or the edited week changes or the day is edited another way;
+분 단위로 직접 입력하기 opens the exact window editor) with optional
 per-week changes (see [Study availability](#study-availability)) → generate a
 plan. The new plan opens on the calendar month of its first session, every
 session blinking, with 새 학습 계획 미리보기 below: 확정 keeps it; 취소 asks
 first and then deletes it from the server and this device (the plan is saved as
-soon as it is generated). The drawer and 저장된 계획 open the plan detail.
+soon as it is generated) and returns to 공부 시간 with every entered input and
+the earlier availability kept, no draft written; a failed or uncertain deletion
+keeps the preview with its message. The drawer and 저장된 계획 open the plan detail.
 Adjustment starts there:
 일정 조정하기 → 일정 조정 → mark one missed study session → see the updated
 plan, or move that session to a time you choose (시간 직접 옮기기); Back returns

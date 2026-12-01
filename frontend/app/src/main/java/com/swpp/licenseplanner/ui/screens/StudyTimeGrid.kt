@@ -45,6 +45,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.swpp.licenseplanner.domain.DayAvailability
+import com.swpp.licenseplanner.domain.WeekSource
 import com.swpp.licenseplanner.domain.Weekday
 import com.swpp.licenseplanner.domain.WindowSpec
 import kotlinx.coroutines.delay
@@ -83,6 +84,85 @@ internal fun gridWindows(cells: BooleanArray): List<WindowSpec> {
 }
 
 /**
+ * The window list of one weekday after a stroke that turned [before] into [after]. Only the flipped
+ * cells edit the list: a window no flipped cell overlaps or touches keeps its exact start and length
+ * (including the part after midnight); painted cells merge with the windows they touch and erased
+ * cells trim at the cell edge. A fragment keeps the part after midnight only while it reaches midnight.
+ */
+internal fun strokeWindows(stored: List<WindowSpec>, before: BooleanArray, after: BooleanArray): List<WindowSpec> {
+    val flipped = (0 until CELLS).filter { before[it] != after[it] }
+    if (flipped.isEmpty()) return stored
+    fun touches(window: WindowSpec, cell: Int): Boolean {
+        val start = window.start.toSecondOfDay() / 60
+        val end = start + window.durationMinutes
+        return start <= (cell + 1) * CELL_MINUTES && end >= cell * CELL_MINUTES
+    }
+    val affected = stored.filter { window -> flipped.any { touches(window, it) } }
+    val untouched = stored - affected.toSet()
+    val pieces = affected.map { window ->
+        val start = window.start.toSecondOfDay() / 60
+        start to start + window.durationMinutes
+    } + flipped.filter { after[it] }.map { it * CELL_MINUTES to (it + 1) * CELL_MINUTES }
+    val merged = mutableListOf<Pair<Int, Int>>()
+    for (piece in pieces.sortedBy { it.first }) {
+        val last = merged.lastOrNull()
+        if (last != null && piece.first <= last.second) merged[merged.lastIndex] = last.first to maxOf(last.second, piece.second)
+        else merged += piece
+    }
+    var fragments: List<Pair<Int, Int>> = merged
+    for (cell in flipped.filter { !after[it] }) {
+        val from = cell * CELL_MINUTES
+        val to = from + CELL_MINUTES
+        fragments = fragments.flatMap { (start, end) ->
+            if (end <= from || start >= to) listOf(start to end)
+            else listOfNotNull((start to from).takeIf { start < from }, (to to end).takeIf { end > to })
+        }
+    }
+    val rebuilt = fragments.filter { it.first < CELLS * CELL_MINUTES }.map { (start, end) ->
+        WindowSpec(LocalTime.MIN.plusMinutes(start.toLong()), minOf(end - start, WindowSpec.MAX_DURATION_MINUTES))
+    }
+    return (untouched + rebuilt).sortedWith(compareBy({ it.start }, { it.durationMinutes }))
+}
+
+/** The complete window lists of the days a stroke flipped a cell on; other days are not part of the result. */
+internal fun strokeCommit(
+    days: Map<Weekday, DayAvailability>,
+    before: Map<Weekday, BooleanArray>,
+    after: Map<Weekday, BooleanArray>,
+): Map<Weekday, List<WindowSpec>> = Weekday.entries
+    .filter { !after.getValue(it).contentEquals(before.getValue(it)) }
+    .associateWith { strokeWindows(days[it]?.windows().orEmpty(), before.getValue(it), after.getValue(it)) }
+
+/** The latest stroke: where it was made and the lists of the changed days before and after it. */
+internal data class StrokeUndo(
+    val week: LocalDate?,
+    val weekSource: WeekSource,
+    val target: LocalDate?,
+    val before: Map<Weekday, List<WindowSpec>>,
+    val produced: Map<Weekday, List<WindowSpec>>,
+)
+
+internal fun strokeUndo(
+    week: LocalDate?,
+    weekSource: WeekSource,
+    target: LocalDate?,
+    days: Map<Weekday, DayAvailability>,
+    committed: Map<Weekday, List<WindowSpec>>,
+) = StrokeUndo(week, weekSource, target,
+    committed.mapValues { days[it.key]?.windows().orEmpty() },
+    committed.mapValues { DayAvailability.of(it.value).windows() })
+
+/** Whether the undo still applies: same week, source and target, and the changed days hold what the stroke produced. */
+internal fun undoApplies(
+    undo: StrokeUndo,
+    week: LocalDate?,
+    weekSource: WeekSource,
+    target: LocalDate?,
+    days: Map<Weekday, DayAvailability>,
+): Boolean = undo.week == week && undo.weekSource == weekSource && undo.target == target &&
+    undo.produced.all { (day, windows) -> days[day]?.windows().orEmpty() == windows }
+
+/**
  * The prototype's 공부 선호 시간표: seven weekday columns of half-hour cells. A stroke that starts on
  * an empty cell paints and one that starts on a painted cell erases; it is committed when the finger
  * lifts, as complete window lists of the changed days. The left hour rail scrolls the grid.
@@ -91,6 +171,8 @@ internal fun gridWindows(cells: BooleanArray): List<WindowSpec> {
 internal fun StudyTimeGrid(
     days: Map<Weekday, DayAvailability>,
     monday: LocalDate?,
+    weekSource: WeekSource,
+    target: LocalDate?,
     enabled: Boolean,
     onCommit: (Map<Weekday, List<WindowSpec>>) -> Unit,
 ) {
@@ -99,10 +181,15 @@ internal fun StudyTimeGrid(
     val source = remember(days) { Weekday.entries.associateWith { gridCells(days[it]?.windows().orEmpty()) } }
     // The stroke in progress, over a copy of the shown cells; null between strokes.
     var stroke by remember { mutableStateOf<Map<Weekday, BooleanArray>?>(null) }
-    var undo by remember { mutableStateOf<Map<Weekday, List<WindowSpec>>?>(null) }
+    var undo by remember { mutableStateOf<StrokeUndo?>(null) }
     val scroll = rememberScrollState()
     LaunchedEffect(Unit) { scroll.scrollTo((cellPx * 36 - cellPx * 2).toInt()) }
     LaunchedEffect(undo) { if (undo != null) { delay(6000); undo = null } }
+    // Once the shown week, its source, the target or the changed days differ, the undo is gone for good.
+    LaunchedEffect(monday, weekSource, target, days) {
+        val recorded = undo
+        if (recorded != null && !undoApplies(recorded, monday, weekSource, target, days)) undo = null
+    }
     val shown = stroke ?: source
 
     Column(Modifier.padding(top = 14.dp).fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color.White)
@@ -135,7 +222,7 @@ internal fun StudyTimeGrid(
                 }
                 Canvas(Modifier.weight(1f).height(CellHeight * CELLS)
                     .semantics { contentDescription = gridDescription(shown) }
-                    .pointerInput(enabled, source) {
+                    .pointerInput(enabled, source, monday, weekSource, target) {
                         if (!enabled) return@pointerInput
                         awaitEachGesture {
                             val down = awaitFirstDown()
@@ -148,10 +235,8 @@ internal fun StudyTimeGrid(
                             val first = cellAt(down.position) ?: return@awaitEachGesture
                             val working = source.mapValues { it.value.copyOf() }
                             val paint = !working.getValue(first.first)[first.second]
-                            val touched = mutableSetOf<Weekday>()
                             fun mark(target: Pair<Weekday, Int>) {
                                 working.getValue(target.first)[target.second] = paint
-                                touched += target.first
                             }
                             var last = first
                             mark(first)
@@ -172,10 +257,10 @@ internal fun StudyTimeGrid(
                                 last = target
                                 stroke = working.mapValues { it.value.copyOf() }
                             }
-                            val changed = touched.filter { !working.getValue(it).contentEquals(source.getValue(it)) }
-                            if (changed.isNotEmpty()) {
-                                undo = changed.associateWith { days[it]?.windows().orEmpty() }
-                                onCommit(changed.associateWith { gridWindows(working.getValue(it)) })
+                            val committed = strokeCommit(days, source, working)
+                            if (committed.isNotEmpty()) {
+                                undo = strokeUndo(monday, weekSource, target, days, committed)
+                                onCommit(committed)
                             }
                             stroke = null
                         }
@@ -197,13 +282,13 @@ internal fun StudyTimeGrid(
             }
         }
         HorizontalDivider(color = Color(0xFFE9E9EC))
-        val pending = undo
+        val pending = undo?.takeIf { undoApplies(it, monday, weekSource, target, days) }
         if (pending != null) Row(Modifier.fillMaxWidth().background(Color(0xFF333A35)).padding(horizontal = 9.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Text("공부 시간을 변경했어요", Modifier.weight(1f), fontSize = 11.sp, color = Color.White)
             Text("실행 취소", Modifier.clip(RoundedCornerShape(6.dp)).clickable {
                 undo = null
-                onCommit(pending)
+                onCommit(pending.before)
             }.padding(horizontal = 8.dp, vertical = 6.dp), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFB9E4C7))
         } else Text("빈칸에서 시작하면 칠하기, 칠해진 칸에서 시작하면 지우기예요. 30분 단위로 칠하거나 지워요. 왼쪽 시간 눈금을 끌면 위아래로 움직여요.",
             Modifier.padding(horizontal = 9.dp, vertical = 9.dp), fontSize = 10.sp, lineHeight = 16.sp, color = Color(0xFF999999),

@@ -40,7 +40,7 @@ class CreationDraftTest {
 
     @Test fun everyInputStepIsACheckpointEvenBeforeAnythingIsEntered() {
         assertEquals(
-            listOf("CERTIFICATION", "DATES", "LEVEL", "QUESTIONS", "RESULTS", "AVAILABILITY"),
+            listOf("CERTIFICATION", "LEVEL", "QUESTIONS", "RESULTS", "DATES", "AVAILABILITY"),
             CreationStep.entries.map { it.name },
         )
         for (step in CreationStep.entries) {

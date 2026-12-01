@@ -3292,6 +3292,19 @@ class PlanFormViewModel(
     }
 
     /**
+     * After the plan shown in the new-plan preview was deleted, frees the held inputs for another
+     * generation: the outcome of the deleted plan is dropped and no input-edit source is kept, while
+     * the form, answers, dates and availability stay as entered and nothing is stored. Returns
+     * whether there is entered content to reopen.
+     */
+    fun reopenInputsAfterNewPlanDeleted(): Boolean {
+        if (generating) return false
+        _generation.value = GenerationState.Idle
+        _inputEditSource.value = null
+        return _form.value.hasInputBeyondDefaults(today)
+    }
+
+    /**
      * Saves the current inputs and resume position as this device's only creation draft, then
      * leaves for home once it is saved. Saving what is already saved writes nothing. Refused while
      * anything that changes the inputs or the stored collection runs. Returns whether it started.

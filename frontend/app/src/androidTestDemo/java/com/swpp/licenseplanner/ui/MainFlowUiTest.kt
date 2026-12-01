@@ -3294,6 +3294,116 @@ class MainFlowUiTest {
         compose.onNodeWithTag("quick-overview-sheet").assertDoesNotExist()
     }
 
+    /** Weekday inputs entered through the view model and saved as the creation draft, then reopened at the study-time step. */
+    private fun reopenStudyTimeStep(host: DemoUiHost, windows: List<WindowSpec>) {
+        val model = host.viewModel
+        compose.runOnIdle {
+            model.selectCertification(com.swpp.licenseplanner.domain.CERTIFICATION_ID)
+            model.setPreparationStart(LocalDate.of(2026, 11, 16))
+            model.setExamDate(EXAM)
+            model.setLevel(CurrentLevel.BEGINNER)
+            model.loadQuestions()
+        }
+        compose.waitUntil("The example questions load", 10_000) { model.questionLoad.value == QuestionLoadState.Loaded }
+        compose.runOnIdle {
+            model.form.value.questions.forEach { model.answer(it.id, UNKNOWN_KEY) }
+            assertTrue(model.setDayWindows(null, Weekday.entries.filter { it.dayOfWeek.value <= 5 }.associateWith { windows }))
+        }
+        host.seedDraft(CreationDraft(model.form.value, CreationStep.AVAILABILITY, model.questionIndex.value))
+        host.recreate()
+        resumeFromCalendar()
+        waitForText("나에게 맞는 학습 시간")
+    }
+
+    private fun mondayWindows(host: DemoUiHost) = host.viewModel.form.value.availability.getValue(Weekday.MONDAY).windows()
+
+    private fun awaitNoUndo() = compose.waitUntil("The undo bar is gone", 5_000) {
+        compose.onAllNodesWithText("실행 취소").fetchSemanticsNodes().isEmpty()
+    }
+
+    @Test fun studyTimeGridKeepsAnExactWindowAfterAStrokeOnAnotherCellAndEndsItsUndoWithTheWeek() = withApp { host ->
+        val exact = WindowSpec(LocalTime.of(19, 10), 70)
+        reopenStudyTimeStep(host, listOf(exact))
+        assertEquals(listOf(exact), mondayWindows(host))
+        compose.onNodeWithTag("study-time-grid").performScrollTo()
+        val grid = compose.onNode(hasContentDescription("주간 공부 시간표", substring = true))
+        grid.assert(hasContentDescription("월 19:00–20:30", substring = true))
+
+        // The grid opens scrolled to 17:00, so the cell at 18:00 starts two rows under the visible top.
+        val visible = grid.fetchSemanticsNode().boundsInRoot
+        val cell = 24 * compose.density.density
+        val at = Offset(visible.left + visible.width / 14f, visible.top + 2 * cell + cell / 2)
+        compose.onRoot().performTouchInput {
+            down(at)
+            moveBy(Offset(0f, 1f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(listOf(WindowSpec(LocalTime.of(18, 0), 30), exact), mondayWindows(host))
+        assertEquals(listOf(exact), host.viewModel.form.value.availability.getValue(Weekday.TUESDAY).windows())
+        show("공부 시간을 변경했어요")
+        show("실행 취소")
+        host.capture("study-time-grid-after-stroke")
+
+        clickDescription("다음 주")
+        awaitNoUndo()
+        compose.onAllNodesWithText("공부 시간을 변경했어요").assertCountEquals(0)
+        assertEquals(listOf(WindowSpec(LocalTime.of(18, 0), 30), exact), mondayWindows(host))
+        clickDescription("이전 주")
+        compose.waitForIdle()
+        awaitNoUndo()
+        assertEquals(listOf(WindowSpec(LocalTime.of(18, 0), 30), exact), mondayWindows(host))
+    }
+
+    /** The entered inputs generated into a new plan, shown on the calendar with its preview sheet. */
+    private fun generateIntoNewPlanPreview(host: DemoUiHost): PlanFormState {
+        reopenStudyTimeStep(host, listOf(WindowSpec(LocalTime.of(18, 0), 240)))
+        val inputs = host.viewModel.form.value
+        click("학습 계획 생성하기")
+        compose.waitUntil("The new plan preview is shown", 20_000) {
+            compose.onAllNodesWithTag("new-plan-sheet").fetchSemanticsNodes().isNotEmpty()
+        }
+        host.awaitSaved()
+        assertEquals(1, host.snapshot().plans.size)
+        return inputs
+    }
+
+    @Test fun cancellingTheNewPlanPreviewDeletesItAndReturnsToTheStudyTimeStepWithTheEarlierInputs() = withApp { host ->
+        val inputs = generateIntoNewPlanPreview(host)
+        val draftBefore = host.snapshot().creationDraft
+        host.capture("new-plan-preview")
+
+        click("취소")
+        compose.onNode(hasText("만든 계획을 삭제할까요?", substring = true)).assertIsDisplayed()
+        click("삭제하기")
+        waitForText("나에게 맞는 학습 시간")
+        compose.onNodeWithTag("study-time-grid").performScrollTo()
+        compose.onNode(hasContentDescription("주간 공부 시간표", substring = true))
+            .assert(hasContentDescription("월 18:00–22:00", substring = true))
+        compose.onAllNodesWithTag("new-plan-sheet").assertCountEquals(0)
+        host.awaitSaved()
+        assertTrue(host.snapshot().plans.isEmpty())
+        assertEquals(draftBefore, host.snapshot().creationDraft)
+        assertEquals(inputs, host.viewModel.form.value)
+        assertEquals(GenerationState.Idle, host.viewModel.generation.value)
+        host.capture("study-time-step-after-new-plan-cancel")
+    }
+
+    @Test fun newPlanPreviewStaysWithItsFailureMessageWhenTheDeletionIsRefused() = withApp { host ->
+        generateIntoNewPlanPreview(host)
+        host.failSaves.set(true)
+
+        click("취소")
+        click("삭제하기")
+        compose.waitUntil("The refusal is shown", 10_000) {
+            compose.onAllNodes(hasText("이 기기에서 계획을 지우지 못했어요.", substring = true)).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("new-plan-sheet").assertIsDisplayed()
+        compose.onAllNodesWithText("나에게 맞는 학습 시간").assertCountEquals(0)
+        assertEquals(1, host.snapshot().plans.size)
+        host.capture("new-plan-preview-deletion-refused")
+    }
+
     /** Seeds one live-looking plan whose only report is on today's 19:00 session, with the clock set after it. */
     private fun seedTodayReportedPlan(host: DemoUiHost, status: StudyCheckInStatus) {
         host.deviceDate = LocalDate.of(2026, 11, 27)

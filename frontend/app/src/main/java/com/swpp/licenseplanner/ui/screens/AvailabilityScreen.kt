@@ -211,7 +211,7 @@ fun AvailabilityScreen(
                 }
             }
             if (source != WeekSource.EMPTY) {
-                StudyTimeGrid(days, week, enabled = !generating && !readingCalendar && plansSaved,
+                StudyTimeGrid(days, week, source, editWeek, enabled = !generating && !readingCalendar && plansSaved,
                     onCommit = { actions.onSetDays(editWeek, it) })
                 val totals = weekTotals(days.toWeekWindows())
                 if (totals.days > 0) Text("주 ${totals.days}일 · ${PlanGrouping.formatDuration(totals.minutes.toLong())}",

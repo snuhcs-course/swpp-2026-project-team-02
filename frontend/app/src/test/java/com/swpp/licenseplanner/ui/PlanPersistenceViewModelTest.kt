@@ -385,6 +385,63 @@ class PlanPersistenceViewModelTest {
         assertEquals(listOf(1, 3), restarted.plans.value.map { it.ordinal })
     }
 
+    @Test fun deletingTheGeneratedPlanKeepsEveryInputAndFreesTheGenerationOutcome() = runTest(dispatcher) {
+        val adjustment = FakeAdjustment().apply { deletions.add(DeleteOutcome.Gone) }
+        val (vm, store) = open(FakePlanning(PlanOutcome.Success(planA, false)), adjustment)
+        assertTrue(vm.replaceWeek(LocalDate.of(2026, 10, 12)))
+        assertTrue(vm.showAvailabilityWeek(LocalDate.of(2026, 10, 12)))
+        val form = vm.form.value
+        val week = vm.availabilityWeek.value
+        val step = vm.creationStep.value
+        val questionIndex = vm.questionIndex.value
+        assertTrue(form.questions.isNotEmpty() && form.answers.isNotEmpty())
+        assertTrue(vm.generateAfterCalendarCheck())
+        advanceUntilIdle()
+        assertTrue(vm.generation.value is GenerationState.Success)
+        assertEquals(1, vm.generatedPlan.value)
+        val versionBefore = Regex("\"version\":\\s*(\\d+)").find(String(disk.committed!!))!!.groupValues[1]
+
+        assertTrue(vm.deletePlan(1))
+        advanceUntilIdle()
+        assertEquals(PlanDeletion(1, PlanDeletionStatus.Deleted), vm.planDeletion.value)
+        assertTrue(vm.reopenInputsAfterNewPlanDeleted())
+
+        assertEquals(GenerationState.Idle, vm.generation.value)
+        assertNull(vm.inputEditSource.value)
+        assertNull(vm.generatedPlan.value)
+        assertEquals(form, vm.form.value)
+        assertEquals(week, vm.availabilityWeek.value)
+        assertEquals(step, vm.creationStep.value)
+        assertEquals(questionIndex, vm.questionIndex.value)
+        assertTrue(vm.plans.value.isEmpty())
+        val stored = String(disk.committed!!)
+        assertFalse(stored.contains("creation_draft\":{"))
+        assertEquals(versionBefore, Regex("\"version\":\\s*(\\d+)").find(stored)!!.groupValues[1])
+        assertEquals(PlanStorage.Ready, vm.storage.value)
+        assertTrue(store.saves >= 2)
+    }
+
+    @Test fun reopeningAfterAFailedOrUncertainDeletionLeavesThePlanAndItsOutcome() = runTest(dispatcher) {
+        val adjustment = FakeAdjustment().apply { deletions.addAll(listOf(DeleteOutcome.Uncertain)) }
+        val (vm, _) = open(FakePlanning(PlanOutcome.Success(planA, false)), adjustment)
+        assertTrue(vm.generateAfterCalendarCheck())
+        advanceUntilIdle()
+        assertTrue(vm.deletePlan(1))
+        advanceUntilIdle()
+        assertTrue(vm.planDeletion.value?.status is PlanDeletionStatus.Failed)
+        assertEquals(listOf(1), vm.plans.value.map { it.ordinal })
+        assertTrue(vm.generation.value is GenerationState.Success)
+        assertEquals(1, vm.generatedPlan.value)
+    }
+
+    @Test fun reopeningWithNothingEnteredReportsNothingToRestore() = runTest(dispatcher) {
+        val vm = PlanFormViewModel(FakeQuestions(), FakePlanning(), FakeAdjustment(), LocalDate.of(2026, 10, 5),
+            ControlledStore(liveScope), calendarReadRepository = ClearCalendarForTest)
+        assertFalse(vm.reopenInputsAfterNewPlanDeleted())
+        assertEquals(GenerationState.Idle, vm.generation.value)
+        assertNull(vm.inputEditSource.value)
+    }
+
     @Test fun deletionIsBlockedWhileAnAdjustmentIsInFlight() = runTest(dispatcher) {
         val adjustment = FakeAdjustment(AdjustmentOutcome.Success(adjustedA)).apply { gate = CompletableDeferred() }
         val (vm, _) = open(FakePlanning(PlanOutcome.Success(planA, false)), adjustment)
