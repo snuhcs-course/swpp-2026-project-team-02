@@ -109,4 +109,16 @@ class ReassessmentTest {
         invalid(good.filterNot { it.scheduleId == "external-1" })
         assertFalse(Reassessment.isValidRevision(rows, keep, replanFrom, "study-6", good))
     }
+
+    @Test fun resplitNeverGivesARetiredFollowUpIdToNewWork() {
+        // study-9 was an unreported follow-up of study-4 that a reload dropped; its link keeps the ID reserved.
+        val plan = SessionPlan.register(1, RemainingStudyFixtures.original, StudyPlanResponse(rows), true)
+            .copy(followUps = mapOf("study-9" to FollowUpLink("study-4", 30)))
+        val first = Reassessment.firstNewStudyId(plan)
+        assertEquals("study-10", first)
+        assertEquals(first, com.swpp.licenseplanner.data.ReassessmentInput(plan, emptyList(), emptyMap(), replanFrom).firstNewStudyId)
+        val result = Reassessment.resplit(rows, keep, answers, replanFrom, replanFrom, first) as ResplitResult.Revised
+        val fresh = result.rows.map { it.scheduleId } - rows.map { it.scheduleId }.toSet()
+        assertEquals(listOf("study-10", "study-11", "study-12"), fresh)
+    }
 }

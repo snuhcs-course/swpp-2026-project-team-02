@@ -84,6 +84,11 @@ internal fun DeleteSessionDialog(title: String, onCancel: () -> Unit, onDelete: 
     )
 }
 
+/** The draft the dialog's fields describe; a prefilled follow-up source stays while its plan is chosen. */
+internal fun editedSessionDraft(ordinal: Int, topic: String, start: java.time.LocalDateTime, minutes: Int, initial: SessionDraft?) =
+    SessionDraft(ordinal, topic, start, start.plusMinutes(minutes.toLong()),
+        followUpSource = initial?.takeIf { it.ordinal == ordinal }?.followUpSource)
+
 /**
  * The prototype's 학습 일정 추가 dialog: plan, topic (one of the plan's or typed), date, start time
  * and length. A refused time shows the server's question with 그래도 추가 for consent.
@@ -115,7 +120,7 @@ internal fun AddSessionDialog(
     var picking by rememberSaveable { mutableStateOf<String?>(null) }
     val date = LocalDate.ofEpochDay(dateDay)
     val start = date.atStartOfDay().plusMinutes(startMinute.toLong())
-    val draft = plan?.let { SessionDraft(it.ordinal, topic, start, start.plusMinutes(minutes.toLong())) }
+    val draft = plan?.let { editedSessionDraft(it.ordinal, topic, start, minutes, initial) }
     val sending = state is SessionAddState.Sending
     val consent = state as? SessionAddState.NeedsConsent
     val failure = (state as? SessionAddState.Failed)?.message

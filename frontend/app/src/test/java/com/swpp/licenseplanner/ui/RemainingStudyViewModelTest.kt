@@ -560,6 +560,7 @@ class RemainingStudyViewModelTest {
                     // Versions 3 to 6 saved the reports as minutes.
                     if (version in 3 until PlanSnapshotCodec.PERCENT_VERSION) put("check_ins", minutesReports(plans[index]))
                     if (version < 5) remove("kept_conflicts")
+                    if (version < PlanSnapshotCodec.PROGRESS_VERSION) listOf("follow_ups", "carried_work", "reassessments").forEach { remove(it) }
                 })
             })
             val bytes = JsonObject(root).toString().encodeToByteArray()

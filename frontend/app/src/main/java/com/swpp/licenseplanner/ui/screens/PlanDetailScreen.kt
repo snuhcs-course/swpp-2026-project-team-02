@@ -76,6 +76,8 @@ internal class PlanDetailActions(
     val exportEnabled: Boolean,
     val onTopics: () -> Unit,
     val onTopic: (String) -> Unit,
+    val onReassessmentRecord: (Int) -> Unit,
+    val onReassessmentHistory: () -> Unit,
     val onLocate: (PlanStudy) -> Unit,
     /** Opens the exam-date dialog; null where the exam cannot be changed. */
     val onEditExam: (() -> Unit)? = null,
@@ -87,10 +89,10 @@ internal class PlanDetailActions(
     val onEditInputs: (() -> Unit)? = null,
 )
 
-private val DetailBackground = Color(0xFFF7F7F8)
-private val DetailGreen = Color(0xFF2B8A57)
+internal val DetailBackground = Color(0xFFF7F7F8)
+internal val DetailGreen = Color(0xFF2B8A57)
 private val ReferenceBlue = Color(0xFF516D94)
-private val NoteGray = Color(0xFF999999)
+internal val NoteGray = Color(0xFF999999)
 internal val TopicColors = listOf(
     Color(0xFF559C6D), Color(0xFF668DB7), Color(0xFFB7985B), Color(0xFF987DB3), Color(0xFFC17F7F), Color(0xFF77A6A4),
 )
@@ -142,6 +144,7 @@ internal fun PlanDetailScreen(plan: SessionPlan, stats: PlanStatistics, today: L
         }
         Spacer(Modifier.height(18.dp))
         AllocationCard(stats.topics, overall.minutes, actions.onTopic, onDetails = actions.onTopics)
+        ReassessmentHistorySection(plan.reassessments, plan.isDemo, actions.onReassessmentRecord, actions.onReassessmentHistory)
         ScheduleSection(overall.studies, filter, expanded, onToggle = { expanded = !expanded }, onLocate = actions.onLocate,
             note = if (filter != null) "선택한 상태를 다시 누르면 전체 일정을 보여줘요. 일정을 누르면 해당 주 보기로 이동해요."
             else "상태별 개수를 누르면 상태별 일정을 볼 수 있어요. 일정을 누르면 해당 주 보기로 이동해요.")
@@ -364,7 +367,7 @@ internal fun ProgressTrack(progress: StudyProgress, label: String, modifier: Mod
 }
 
 @Composable
-private fun StatRow(label: String, value: String) {
+internal fun StatRow(label: String, value: String) {
     Row(Modifier.fillMaxWidth().padding(vertical = 7.dp).semantics(mergeDescendants = true) {},
         verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f), fontSize = 13.sp, color = Color(0xFF777777))
@@ -384,7 +387,7 @@ private fun CardHeading(title: String, onDetails: (() -> Unit)?) {
 
 /** The status donut and legend; a legend row or the center filters by state, null for all. */
 @Composable
-private fun StatusCard(title: String, progress: StudyProgress, filter: StudyState?, onFilter: (StudyState?) -> Unit) {
+internal fun StatusCard(title: String, progress: StudyProgress, filter: StudyState?, onFilter: (StudyState?) -> Unit) {
     val total = progress.studies.size
     val counts = StudyState.entries.associateWith { state -> progress.studies.count { StudyState.of(it) == state } }
     Card {
@@ -549,7 +552,7 @@ private fun ScheduleSection(
 }
 
 @Composable
-private fun ScheduleRow(study: PlanStudy, dot: Boolean, onClick: () -> Unit) {
+internal fun ScheduleRow(study: PlanStudy, dot: Boolean, planName: String? = null, onClick: () -> Unit) {
     val state = StudyState.of(study)
     val session = study.session
     val time = "${calendarTimeLabel(session.start)}–${calendarTimeLabel(session.end)}"
@@ -558,6 +561,8 @@ private fun ScheduleRow(study: PlanStudy, dot: Boolean, onClick: () -> Unit) {
         .semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
         if (dot) { Box(Modifier.size(9.dp).clip(CircleShape).background(state.color)); Spacer(Modifier.width(11.dp)) }
         Column(Modifier.weight(1f)) {
+            if (planName != null) Text(planName, Modifier.padding(bottom = 3.dp), fontSize = 10.sp, color = DetailGreen, maxLines = 1,
+                overflow = TextOverflow.Ellipsis)
             Text(PlanStatsName(session.topic), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2,
                 overflow = TextOverflow.Ellipsis)
             Text(if (dot) "${calendarLongDate(session.start.toLocalDate())}\n$time · ${PlanGrouping.formatDuration(session.durationMinutes)}"

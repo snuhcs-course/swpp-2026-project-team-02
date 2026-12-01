@@ -20,6 +20,10 @@ object TestFixtures {
     fun versionSixPlanStore(): String =
         checkNotNull(javaClass.classLoader?.getResource("plan-store-version-6.json")) { "missing fixture" }.readText()
 
+    /** A saved-plan store as the previous build wrote it (version 7, percent reports, plan names), for the live scope of the emulator host. */
+    fun versionSevenPlanStore(): String =
+        checkNotNull(javaClass.classLoader?.getResource("plan-store-version-7.json")) { "missing fixture" }.readText()
+
     fun publicQuestions(): List<Question> = QuestionAdapter.parse(publicResponseJson(), CERTIFICATION_ID)
 
     /** The bank's original five spreadsheet questions, a fixed three-label set for workload rules. */

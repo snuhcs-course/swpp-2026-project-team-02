@@ -23,24 +23,61 @@ to the detail. Topics open their own progress and sessions. 주별 일정 · 계
 is gone; the plan management box at the bottom offers 이 계획 다시 만들기 and, for the plan just made, 입력 바꿔 새 계획 만들기. The drawer marks a
 plan that is behind with a red dot.
 
+Progress counts work rather than rows. A session's workload is its scheduled
+minutes less the minutes that follow-up sessions took over, and its credit is its
+reported percent of its scheduled minutes, at most its workload; unreported counts
+as 0%. When a session leaves the plan because a remaining-study re-plan, a reload,
+an adjustment, an exam-date change or a deletion replaced it, the whole minutes it
+had credited stay in the plan's, the topic's and the expected progress as carried
+minutes, so a 60-minute session at 50% still counts 30 of 60 minutes after its
+rest is placed again under a new ID. Credit rounds down to whole minutes only when
+a session leaves, and the unfinished rest takes the fraction: a 61-minute session
+at 50% shows 50% while it is in the plan and 49% (30 of 61) after it is replaced;
+sessions still in the plan are not rounded. A topic whose only work was carried is
+listed after the current topics. Deleting a session that has a report keeps its
+credited minutes and drops the unfinished rest; deleting an unreported or 못 했어요
+session drops its workload, since the learner chose not to study it.
+
+The detail also lists 재진단 기록, the newest five reassessments (1차 재진단,
+numbered from the oldest) with date and score such as 12/18 (67%), and
+전체 진단 기록 for every record, newest first. Each plan keeps its own records.
+A record is added when 이대로 바꾸기 succeeds, stored with the plan, and opens a
+read-only page with the date and score, each topic as 처음 진단 N% → 이번 진단 M%
+(기록 없음 where the first diagnostic did not cover the topic), and every question
+as it was shown with its options, the chosen and correct answers and the
+explanation. Records from a demo plan carry 예시 기록. Viewing a record sends no
+request and changes nothing.
+
 The detail's ✎ renames the plan (1–40 characters, kept only on this device;
 clearing it restores 계획 N) and 🗑 deletes it: the plan disappears from the
 calendar with 실행 취소 for 8 s, and only then is it deleted from the server and
 this device. A failed deletion shows the plan again with the reason.
 
-수정 next to the exam date changes it (live plans only). When no study session
-ends after the new date it is saved at once; otherwise the server places those
-sessions again before the new date (`remaining_preview`) and the calendar shows
-the unsaved proposal, blinking, with the before and after exam dates. 적용하기
+수정 next to the exam date changes it (live plans only). A study session that
+ends after the new date and has no remaining minutes (done, or taken over by a
+linked follow-up) stays where it is, also after the exam. When no other session
+ends after the new date the exam date is saved at once; otherwise the server
+places those sessions again before the new date (`remaining_preview`), each with
+its remaining minutes (partly keeps only its rest, missed and unreported count in
+full), and the calendar shows the unsaved proposal, blinking, with the before and
+after exam dates. The kept sessions are named by `keep_after_exam_ids` on the
+saving `batch`, and while any stay, the preview and the result dialog say 「남은
+공부 시간이 없는 일정은 시험일 뒤에 있어도 그대로 둬요.」 적용하기
 saves the exam date and the placements together (`batch`). Both requests carry
 the plan's current server revision, read first from `GET /study-plans`; when the
-stored rows differ from the rows shown, nothing is sent.
+stored rows differ from the rows shown, nothing is sent. 적용하기 also checks
+that the placed sessions, their minutes and the kept sessions are still the ones
+previewed; if a report or follow-up changed meanwhile, nothing is sent and the
+date must be previewed again. The preview of 남은 진행도로 일정 다시 짜기 is
+checked the same way.
 
 남은 진행도로 일정 다시 짜기 on a live plan's detail uses the same preview: it
 places every session's remaining study (unreported counts as not done, partly
 keeps only its rest, done stays) again from now until the exam, shows the
 proposal on the calendar and saves it with 적용하기. Demo plans keep the
-previous remaining-study screen.
+previous remaining-study screen. Each session the server places again takes a new
+ID, so the credited minutes of the sessions it replaces stay in progress as carried
+minutes.
 
 `+` → 오늘의 일정 lists today's exam dates and entries; a study session's slider
 (or 못 했어요 / 일부 / 다 했어요) records its progress on release through the same
@@ -105,7 +142,11 @@ calendar while the session can still move), the progress bar and 얼마나
 학습했나요? choices, which save the report at once, and 🗑 in the toolbar.
 After 일부 했어요 or 못 했어요 on a live plan, 남은 N분 이어서 공부하기 opens
 학습 일정 추가 prefilled with the topic, the remaining minutes and the first free
-time; the original session and its report stay.
+time; the original session and its report stay, and the minutes added (at most
+the remaining ones) count as taken over from that session, and any minutes beyond
+that are new work. The
+offer after saving a report (see [Remaining study re-planning](#remaining-study-re-planning))
+is a different flow that replaces the session.
 Open a study session from the calendar or search to see its plan, topic, time,
 duration, and report. 공부 기록하기 uses the same editor as the plan view.
 Future unreported sessions show their record-from date. After an eligible
@@ -788,8 +829,12 @@ created before this storage existed, cannot be recovered from the server,
 whose list lacks the original creation inputs. Form input that was not
 explicitly saved as a draft, navigation and the moved-session tag are not saved.
 
-**Snapshot versions.** Saving writes snapshot version 7, which retains the next
-plan number even when the newest plan is deleted. Version 5 added plan-scoped
+**Snapshot versions.** Saving writes snapshot version 8, which retains the next
+plan number even when the newest plan is deleted. Version 8 adds three per-plan
+fields: the follow-up links (for each follow-up session, the source session, the
+minutes it took over and, while an add or delete request has no known outcome, a
+pending marker), the minutes carried from sessions that left the plan (by their
+old ID, with their topic) and the reassessment records, oldest first. Version 5 added plan-scoped
 timing-only conflict digests. Each entry keeps that plan's study-session reports (status and progress percent) by study-row ID;
 identical IDs in two plans never share a report, and a report whose row is no
 longer in the plan is kept but not shown as a current session's. Next to the
@@ -836,12 +881,14 @@ outcome write fails, the result stays unsaved in memory and local retry writes t
 same plan plus draft removal without another generation. Ending the process before
 that succeeds restores the earlier saved draft, not the unsaved result or request.
 
-Versions 1 through 6 still load. Versions 1 and 2 load without reports, v3
+Versions 1 through 7 still load. Versions 1 and 2 load without reports, v3
 retains reports, v4 also retains drafts, v5 retains conflict decisions, and v6
 retains the next plan number. Older snapshots without that number use the
 highest saved plan number plus one; plan numbers, the saved draft and kept
-conflict decisions of a version 6 file load unchanged. The next save writes
-version 7. Version 3 to 6 reports saved actual minutes, so they convert when
+conflict decisions of a version 6 file load unchanged. Versions 1 to 7 load
+with no follow-up links, no carried minutes and no reassessment records, so
+their progress figures are unchanged. The next save writes version 8.
+Version 3 to 6 reports saved actual minutes, so they convert when
 loaded: 다 했어요 becomes 100% and 못 했어요 0%, and 일부 했어요 becomes its
 actual minutes ÷ the row's scheduled minutes as a percent, rounded to the
 nearest whole percent and kept between 1% and 99%. For example, 20 minutes on
@@ -850,8 +897,10 @@ estimates of the earlier effort as progress. A 일부 했어요 report whose row
 no longer in the plan keeps its minutes, is neither shown nor counted, and
 converts the same way if a validated reload or adjustment restores that row.
 Loading does not rewrite the file. Downgrading is not supported: an older build
-cannot open plans saved as version 7, and using one requires clearing the
-app's data, which deletes its saved plans and draft.
+cannot open plans saved as version 8, and using one requires clearing the
+app's data, which deletes its saved plans and draft. A version 8 file whose
+three fields are missing or invalid, and a version before 8 that has them, fails
+to load like any other corruption.
 
 To delete a plan, scroll to 「계획 삭제」 in its plan view and confirm. Live
 mode removes the server copy before saving the removal on this device. Demo
@@ -1723,10 +1772,16 @@ skip (이미 아는 내용이에요) action and no history of earlier reports.
 ## Remaining study re-planning
 
 Saving **못 했어요** or **일부 했어요** on a ready plan with entered study windows
-offers **빈 시간에 이어서 공부하기** when that topic has minutes left. Saving the
+offers **빈 시간에 이어서 공부하기** when that session has minutes left: its
+scheduled minutes less the reported percent of them, less any minutes that a
+follow-up session already took over. Saving the
 report reads no calendar and sends no request. **나중에** returns to the plan
 view or session detail where the editor was opened, with the report saved and
 the schedule unchanged.
+
+This offer replaces the session with a fresh row for the remainder. It is not the
+session page's 남은 N분 이어서 공부하기 (live plans only), which keeps the session
+and adds one session for its rest through the add request.
 
 Opening the offer checks calendar read access and lists up to three times on
 different dates in the usual study band before the exam. Each suggestion shows
@@ -1804,16 +1859,18 @@ and requires a fresh review. Lost/malformed responses, conflicts and server/stor
 failures require explicit selected-plan reload, with no mutation replay after
 restart. Accepted rows show saving, saved, or unsaved accurately; **다시 저장하기**
 retries only that captured local snapshot and settles only its matching result.
-Existing v1–v6 collections still load without rewriting; explicit saves use v7.
+Existing v1–v7 collections still load without rewriting; explicit saves use v8.
 Replaced partly/missed source reports remain stored under their old IDs and leave
-the current schedule. The fresh remainder starts unreported. Calendar copies need
+the current schedule, and the minutes they had credited stay in progress as
+carried minutes. The fresh remainder starts unreported. Calendar copies need
 the existing separate export flow and are never synchronized by this action.
 
 ## Remaining study calculation
 
 Remaining work uses each current study row's scheduled whole minutes: done → 0,
 missed or unreported → the full duration, partly → planned × (100 − percent) ÷ 100
-rounded up to whole minutes. A done (100%), partly 25%, missed (0%) and unreported
+rounded up to whole minutes, in every case less the minutes that follow-up
+sessions took over and never below zero. A done (100%), partly 25%, missed (0%) and unreported
 set of four 60-minute rows contributes 0 + 45 + 60 + 60 = 165 minutes, and a
 45-minute row at 33% contributes 31. A partly report never leaves zero: at 99% a
 60-minute row leaves 1 minute and a 120-minute row leaves 2. This includes older
@@ -1823,9 +1880,11 @@ placed only under the existing short-remainder rules. Overdue, in-progress and f
 unreported rows all contribute their full duration; external rows and reports for
 absent rows contribute nothing.
 
-Unreported rows retain their IDs. Positive reported remainders receive fresh IDs
-above current study rows and all historical report and calendar acknowledgment
-keys. Reports and acknowledgment maps stay under their original IDs; new rows
+In this calculation (the demo screen and the offer after a report) unreported rows
+retain their IDs; the live plan-view re-plan gives every placement a fresh ID.
+Positive reported remainders receive fresh IDs above current study rows, all
+historical report and calendar acknowledgment keys, and the IDs of follow-up
+links and carried minutes. Reports and acknowledgment maps stay under their original IDs; new rows
 start unreported. Re-planning an unreported remainder uses its current duration,
 so previous progress is not subtracted again. Unsupported durations or
 exhausted numeric IDs are refused visibly.
@@ -1853,7 +1912,8 @@ first diagnostic and as neither an official nor a validated assessment, and
 each question offers 모르겠음. **결과 보기** needs every answer. The results
 show each question's answer, correct answer and explanation, and each topic as
 **처음 진단 N%** → **이번 진단 M%**, with no pass or mastery prediction. Results
-are discarded on leaving; no reassessment history is kept.
+are discarded on leaving unless the update is confirmed; a confirmed update is
+kept as a record in the plan's 재진단 기록 (see the plan detail above).
 
 **남은 공부에 반영해 보기** previews the change without saving it. Only future
 unreported study rows change, and only their topics: dates, times and total

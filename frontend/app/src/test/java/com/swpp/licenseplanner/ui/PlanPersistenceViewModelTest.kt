@@ -273,7 +273,7 @@ class PlanPersistenceViewModelTest {
         val current = ApiJson.parseToJsonElement(PlanSnapshotCodec.encode(plans, liveScope)).jsonObject
         val v1 = JsonObject(current - "next_plan_ordinal" + ("version" to JsonPrimitive(1)) + ("entries" to JsonArray(current.getValue("entries").jsonArray.map { entry ->
             val original = entry.jsonObject.getValue("original").jsonObject
-            JsonObject(entry.jsonObject - "check_ins" - "kept_conflicts" + ("original" to JsonObject(original - "availability_overrides")))
+            JsonObject(entry.jsonObject - "check_ins" - "kept_conflicts" - "follow_ups" - "carried_work" - "reassessments" + ("original" to JsonObject(original - "availability_overrides")))
         })))
         val legacyBytes = v1.toString().encodeToByteArray()
         disk.committed = legacyBytes.copyOf()
@@ -287,7 +287,7 @@ class PlanPersistenceViewModelTest {
         assertTrue(vm.generateAfterCalendarCheck())
         advanceUntilIdle()
         val saved = ApiJson.parseToJsonElement(disk.committed!!.decodeToString()).jsonObject
-        assertEquals(JsonPrimitive(7), saved["version"])
+        assertEquals(JsonPrimitive(8), saved["version"])
         assertEquals(plans.plans + vm.plan(3), restoredNow())
         assertEquals(mapOf("monday" to listOf(TimeWindow("18:00", "20:00"))), restoredNow()[0].original.weeklyAvailability)
     }
@@ -319,7 +319,7 @@ class PlanPersistenceViewModelTest {
         advanceUntilIdle()
         assertEquals(listOf(1, 3, 4, 9), vm.plans.value.map { it.ordinal })
         val saved = ApiJson.parseToJsonElement(disk.committed!!.decodeToString()).jsonObject
-        assertEquals(JsonPrimitive(7), saved["version"])
+        assertEquals(JsonPrimitive(8), saved["version"])
         assertEquals(JsonPrimitive(10), saved["next_plan_ordinal"])
         assertEquals(setOf("study-2"), diskSnapshot().plans[0].keptConflicts.keys)
         assertEquals(mapOf("study-5" to 20), diskSnapshot().plans[0].legacyReportMinutes)
@@ -334,7 +334,7 @@ class PlanPersistenceViewModelTest {
         first.chooseCheckInStatus(StudyCheckInStatus.Done)
         assertTrue(first.saveCheckIn())
         advanceUntilIdle()
-        assertEquals(JsonPrimitive(7), ApiJson.parseToJsonElement(disk.committed!!.decodeToString()).jsonObject["version"])
+        assertEquals(JsonPrimitive(8), ApiJson.parseToJsonElement(disk.committed!!.decodeToString()).jsonObject["version"])
         assertEquals(mapOf("study-5" to 20), diskSnapshot().plans[0].legacyReportMinutes)
 
         // After a restart a reload that shows the row again, as 40 minutes, turns the report into a percent.

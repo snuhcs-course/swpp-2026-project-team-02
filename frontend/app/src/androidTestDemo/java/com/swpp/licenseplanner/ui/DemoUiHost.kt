@@ -25,12 +25,14 @@ import com.swpp.licenseplanner.data.DemoAdjustmentRepository
 import com.swpp.licenseplanner.data.DeleteOutcome
 import com.swpp.licenseplanner.data.FlavorRepositories
 import com.swpp.licenseplanner.data.LocalPlanStore
+import com.swpp.licenseplanner.data.PlanEditRepository
 import com.swpp.licenseplanner.data.PlanSnapshot
 import com.swpp.licenseplanner.data.PlanOutcome
 import com.swpp.licenseplanner.data.PlanStorageScope
 import com.swpp.licenseplanner.data.PlanStoreLoad
 import com.swpp.licenseplanner.data.PlanningRepository
 import com.swpp.licenseplanner.data.ReloadOutcome
+import com.swpp.licenseplanner.data.UnavailablePlanEdit
 import com.swpp.licenseplanner.data.CalendarReadRepository
 import com.swpp.licenseplanner.data.CalendarDisplayOutcome
 import com.swpp.licenseplanner.data.CalendarReadOutcome
@@ -96,6 +98,8 @@ internal class DemoUiHost(private val rule: UiRule, private val testName: String
     val destination = CalendarDestination(91, "테스트 전용 캘린더")
     val saveCalls = AtomicInteger()
     var storageScope = PlanStorageScope.DEMO
+    /** Read when the view model is created, so set it before [recreate]; demo plans have no server edit by default. */
+    var planEditRepository: PlanEditRepository = UnavailablePlanEdit
     var reloadOutcome: ReloadOutcome? = null
     var returnedTopic: String? = null
     /** The device date the report gate reads; by default later than every demo session. */
@@ -199,6 +203,7 @@ internal class DemoUiHost(private val rule: UiRule, private val testName: String
                     }
                 },
                 planningRepository = countedPlanning,
+                planEditRepository = planEditRepository,
                 adjustmentRepository = countedAdjustment,
                 today = today,
                 planStore = failableStore,

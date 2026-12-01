@@ -5,9 +5,15 @@ import com.swpp.licenseplanner.data.ReassessmentInput
 import com.swpp.licenseplanner.data.ReassessmentQuestion
 import com.swpp.licenseplanner.data.model.ScheduleRow
 import com.swpp.licenseplanner.domain.LocalTopics
+import com.swpp.licenseplanner.domain.ReassessmentRecord
+import com.swpp.licenseplanner.domain.ReassessmentRecordAnswer
+import com.swpp.licenseplanner.domain.ReassessmentResult
+import com.swpp.licenseplanner.domain.ReassessmentTopicScore
 import com.swpp.licenseplanner.domain.ReassessmentPreview
 import com.swpp.licenseplanner.domain.Scoring
 import com.swpp.licenseplanner.domain.SessionPlan
+import com.swpp.licenseplanner.domain.UNKNOWN_KEY
+import java.time.LocalDate
 import kotlin.math.roundToInt
 
 /** The plan-view action is disabled with this note when no future unreported study could change. */
@@ -103,17 +109,51 @@ data class TopicComparison(val topic: String, val earned: Double, val possible: 
  * Topics in served question order. The first diagnostic is the plan's own creation answers,
  * labeled by their onboarding topics; a topic it did not cover has no first percent.
  */
-internal fun topicComparisons(state: ReassessmentState.Results): List<TopicComparison> {
-    val first = state.source.original.assessmentResults.results.groupBy { LocalTopics.labelFor(it.problemId) }
+internal fun topicComparisons(state: ReassessmentState.Results): List<TopicComparison> =
+    topicComparisons(state.source, state.questions, state.answers)
+
+internal fun topicComparisons(source: SessionPlan, questions: List<ReassessmentQuestion>, answers: Map<Int, String>): List<TopicComparison> {
+    val first = source.original.assessmentResults.results.groupBy { LocalTopics.labelFor(it.problemId) }
         .mapValues { (_, items) ->
             val possible = items.sumOf { it.possibleScore }
             if (possible > 0) percent(items.filter { it.isCorrect }.sumOf { it.possibleScore }, possible) else null
         }
-    return state.questions.groupBy { it.topic }.map { (topic, items) ->
+    return questions.groupBy { it.topic }.map { (topic, items) ->
         val possible = items.sumOf { it.question.possibleScore }
-        val earned = items.filter { Scoring.isCorrect(it.question, state.answers[it.question.id]) }.sumOf { it.question.possibleScore }
+        val earned = items.filter { Scoring.isCorrect(it.question, answers[it.question.id]) }.sumOf { it.question.possibleScore }
         TopicComparison(topic, earned, possible, first[topic], if (possible > 0) percent(earned, possible) else 0)
     }
+}
+
+/** The record kept on the plan for a confirmed reassessment: every question as shown, the scores and the day. */
+internal fun reassessmentRecord(input: ReassessmentInput, date: LocalDate): ReassessmentRecord {
+    val answers = input.questions.map { item ->
+        val question = item.question
+        val chosen = input.answers.getValue(question.id)
+        ReassessmentRecordAnswer(
+            questionId = question.id,
+            prompt = question.prompt,
+            options = question.answerChoices,
+            chosen = chosen,
+            correctAnswer = question.correctAnswer,
+            result = when {
+                Scoring.isCorrect(question, chosen) -> ReassessmentResult.CORRECT
+                chosen == UNKNOWN_KEY -> ReassessmentResult.UNKNOWN
+                else -> ReassessmentResult.WRONG
+            },
+            topic = item.topic,
+            possibleScore = question.possibleScore,
+            explanation = item.explanation,
+        )
+    }
+    return ReassessmentRecord(
+        date = date,
+        correct = answers.count { it.result == ReassessmentResult.CORRECT },
+        total = answers.size,
+        topics = topicComparisons(input.source, input.questions, input.answers)
+            .map { ReassessmentTopicScore(it.topic, it.firstPercent, it.newPercent) },
+        answers = answers,
+    )
 }
 
 private fun percent(earned: Double, possible: Double): Int = (earned / possible * 100).roundToInt()

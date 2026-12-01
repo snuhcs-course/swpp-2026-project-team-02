@@ -109,7 +109,7 @@ class CreationDraftCodecTest {
         store.load()
         assertTrue(store.save(snapshot))
         val saved = Json.parseToJsonElement(bytes.committed!!.decodeToString()).jsonObject
-        assertEquals(JsonPrimitive(7), saved["version"])
+        assertEquals(JsonPrimitive(8), saved["version"])
         assertTrue("creation_draft" in saved)
 
         val restored = (BytesPlanStore(bytes, live, StandardTestDispatcher(testScheduler)).load() as PlanStoreLoad.Loaded).snapshot
@@ -170,7 +170,7 @@ class CreationDraftCodecTest {
                     val status = report.jsonObject.getValue("status").jsonPrimitive.content
                     JsonObject(mapOf("status" to JsonPrimitive(status), "actual_minutes" to JsonPrimitive(if (status == "done") 20 else 0)))
                 }
-                JsonObject(entry.jsonObject - "kept_conflicts" + ("check_ins" to JsonObject(reports)))
+                JsonObject(entry.jsonObject - "kept_conflicts" - "follow_ups" - "carried_work" - "reassessments" + ("check_ins" to JsonObject(reports)))
             })).toString()
         assertEquals(PlanStoreLoad.Loaded(snapshot), decode(legacy))
         val kept = snapshot.copy(plans = plans.map { it.copy(keptConflicts = mapOf("study-1" to setOf("a".repeat(64)))) })

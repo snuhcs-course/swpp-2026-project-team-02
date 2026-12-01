@@ -9,11 +9,20 @@ import com.swpp.licenseplanner.data.model.StudyPlanRequest
 import com.swpp.licenseplanner.data.model.StudyPlanResponse
 import com.swpp.licenseplanner.data.model.TimeWindow
 import com.swpp.licenseplanner.domain.CERTIFICATION_ID
+import com.swpp.licenseplanner.domain.CarriedWork
 import com.swpp.licenseplanner.domain.CreationStep
+import com.swpp.licenseplanner.domain.FollowUpLink
+import com.swpp.licenseplanner.domain.FollowUpPending
 import com.swpp.licenseplanner.domain.PlanRecovery
+import com.swpp.licenseplanner.domain.ReassessmentRecord
+import com.swpp.licenseplanner.domain.ReassessmentRecordAnswer
+import com.swpp.licenseplanner.domain.ReassessmentResult
+import com.swpp.licenseplanner.domain.ReassessmentTopicScore
 import com.swpp.licenseplanner.domain.SessionPlan
 import com.swpp.licenseplanner.domain.StudyCheckIn
 import com.swpp.licenseplanner.domain.StudyCheckInStatus
+import com.swpp.licenseplanner.domain.UNKNOWN_KEY
+import java.time.LocalDate
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -103,6 +112,14 @@ class PlanSnapshotTest {
         root.with("entries", JsonArray(entries))
     }
 
+    /** An entry as a build before version 8 wrote it, without the progress and history fields. */
+    private fun JsonElement.withoutProgressFields(): JsonObject = JsonObject(jsonObject - "follow_ups" - "carried_work" - "reassessments")
+
+    /** The collection as a build before version 8 wrote it, at [version]. */
+    private fun beforeProgress(text: String, version: Int): String = edit(text) { root ->
+        root.with("version", JsonPrimitive(version)).with("entries", JsonArray(root.getValue("entries").jsonArray.map { it.withoutProgressFields() }))
+    }
+
     private fun JsonObject.withRow(index: Int, key: String, value: String): JsonObject {
         val current = getValue("current")
         val rows = current.jsonObject.getValue("schedules").jsonArray.toMutableList()
@@ -142,7 +159,8 @@ class PlanSnapshotTest {
 
     @Test fun versionFiveDefaultsTheNextOrdinalAndDeletionKeepsItOnReload() {
         val legacy = edit(encoded(demoPlans, demo)) { root ->
-            JsonObject(root - "next_plan_ordinal").with("version", JsonPrimitive(5))
+            JsonObject(root - "next_plan_ordinal").with("version", JsonPrimitive(5)).with("entries",
+                JsonArray(root.getValue("entries").jsonArray.map { it.withoutProgressFields() }))
         }
         val restored = (decode(legacy, demo) as PlanStoreLoad.Loaded).snapshot
         assertEquals(3, restored.nextOrdinal)
@@ -166,12 +184,12 @@ class PlanSnapshotTest {
 
     @Test fun versionFourLoadsWithoutKeptDigestsAndWithoutRewritingBytes() = runTest {
         val old = edit(encoded()) { root -> JsonObject(root - "next_plan_ordinal").with("version", JsonPrimitive(4)).with("entries",
-            JsonArray(root.getValue("entries").jsonArray.map { JsonObject(it.jsonObject - "kept_conflicts") })) }
+            JsonArray(root.getValue("entries").jsonArray.map { JsonObject(it.withoutProgressFields() - "kept_conflicts") })) }
         val bytes = MemoryPlanBytes(old.encodeToByteArray())
         assertEquals(PlanStoreLoad.Loaded(live), store(bytes).load())
         assertEquals(0, bytes.writes)
         assertArrayEquals(old.encodeToByteArray(), bytes.committed)
-        assertEquals(PlanStoreLoad.Failed(PlanLoadFailure.Invalid), decode(edit(encoded()) { it.with("version", JsonPrimitive(4)) }))
+        assertEquals(PlanStoreLoad.Failed(PlanLoadFailure.Invalid), decode(beforeProgress(encoded(), 4)))
     }
 
     // --- Scope ---
@@ -271,7 +289,7 @@ class PlanSnapshotTest {
         for ((case, corrupted) in malformed) {
             assertEquals(case, PlanStoreLoad.Failed(PlanLoadFailure.Malformed), decode(corrupted))
         }
-        for (version in listOf(0, 8)) {
+        for (version in listOf(0, 9)) {
             assertEquals("version $version", PlanStoreLoad.Failed(PlanLoadFailure.Unsupported), decode(edit(text) { it.with("version", JsonPrimitive(version)) }))
         }
     }
@@ -290,7 +308,7 @@ class PlanSnapshotTest {
             Triple("unreadable", text.encodeToByteArray(), PlanLoadFailure.Unreadable),
             Triple("malformed", "{\"version\":1,".encodeToByteArray(), PlanLoadFailure.Malformed),
             Triple("invalid utf-8", byteArrayOf(0x7b, 0xff.toByte(), 0x7d), PlanLoadFailure.Malformed),
-            Triple("future version", edit(text) { it.with("version", JsonPrimitive(8)) }.encodeToByteArray(), PlanLoadFailure.Unsupported),
+            Triple("future version", edit(text) { it.with("version", JsonPrimitive(9)) }.encodeToByteArray(), PlanLoadFailure.Unsupported),
             Triple("other scope", encoded(scope = PlanStorageScope.of(false, "http://other/api/v1")).encodeToByteArray(), PlanLoadFailure.Invalid),
         )
         for ((case, saved, reason) in cases) {
@@ -339,7 +357,7 @@ class PlanSnapshotTest {
     private fun versionThree(text: String = encoded()): String = edit(text) { root ->
         JsonObject(root - "creation_draft" - "next_plan_ordinal").with("version", JsonPrimitive(3)).with("entries",
             JsonArray(root.getValue("entries").jsonArray.map { entry ->
-                JsonObject(entry.jsonObject - "kept_conflicts").with("check_ins", minutesReports(entry.jsonObject.getValue("check_ins")))
+                JsonObject(entry.withoutProgressFields() - "kept_conflicts").with("check_ins", minutesReports(entry.jsonObject.getValue("check_ins")))
             }))
     }
 
@@ -383,7 +401,7 @@ class PlanSnapshotTest {
         "d.csv",
     )
 
-    @Test fun versionOneCollectionLoadsWithoutRewriteAndTheNextSaveIsVersionSeven() = runTest {
+    @Test fun versionOneCollectionLoadsWithoutRewriteAndTheNextSaveIsVersionEight() = runTest {
         val legacy = versionOne().encodeToByteArray()
         val bytes = MemoryPlanBytes(legacy.copyOf())
         val first = store(bytes)
@@ -394,11 +412,11 @@ class PlanSnapshotTest {
         val updated = PlanSnapshot(live.plans + contextPlan)
         assertTrue(first.save(updated))
         val saved = Json.parseToJsonElement(bytes.committed!!.decodeToString()).jsonObject
-        assertEquals(JsonPrimitive(7), saved["version"])
+        assertEquals(JsonPrimitive(8), saved["version"])
         assertEquals(PlanStoreLoad.Loaded(updated), store(bytes).load())
     }
 
-    @Test fun versionTwoCollectionLoadsUnreportedWithoutRewriteAndTheNextSaveIsVersionSeven() = runTest {
+    @Test fun versionTwoCollectionLoadsUnreportedWithoutRewriteAndTheNextSaveIsVersionEight() = runTest {
         val legacy = versionTwo(encoded(PlanSnapshot(live.plans + contextPlan))).encodeToByteArray()
         val bytes = MemoryPlanBytes(legacy.copyOf())
         val first = store(bytes)
@@ -415,11 +433,11 @@ class PlanSnapshotTest {
         })
         assertTrue(first.save(reported))
         val saved = Json.parseToJsonElement(bytes.committed!!.decodeToString()).jsonObject
-        assertEquals(JsonPrimitive(7), saved["version"])
+        assertEquals(JsonPrimitive(8), saved["version"])
         assertEquals(PlanStoreLoad.Loaded(reported), store(bytes).load())
     }
 
-    @Test fun versionThreeCollectionLoadsWithReportsAndNoDraftWithoutRewriteAndTheNextSaveIsVersionSeven() = runTest {
+    @Test fun versionThreeCollectionLoadsWithReportsAndNoDraftWithoutRewriteAndTheNextSaveIsVersionEight() = runTest {
         val reportedPlans = PlanSnapshot(live.plans.map { plan ->
             if (plan.ordinal == 2) plan.withCheckIn("study-1", StudyCheckIn(StudyCheckInStatus.Partly, 45))!! else plan
         }, inFlightAdjustmentOrdinal = 2)
@@ -436,7 +454,7 @@ class PlanSnapshotTest {
 
         assertTrue(first.save(loaded))
         val saved = Json.parseToJsonElement(bytes.committed!!.decodeToString()).jsonObject
-        assertEquals(JsonPrimitive(7), saved["version"])
+        assertEquals(JsonPrimitive(8), saved["version"])
         assertFalse("creation_draft" in saved)
         assertEquals(PlanStoreLoad.Loaded(loaded), store(bytes).load())
     }
@@ -475,7 +493,7 @@ class PlanSnapshotTest {
 
         assertTrue(first.save(loaded))
         val saved = Json.parseToJsonElement(bytes.committed!!.decodeToString()).jsonObject
-        assertEquals(JsonPrimitive(7), saved["version"])
+        assertEquals(JsonPrimitive(8), saved["version"])
         assertEquals(JsonPrimitive(9), saved["next_plan_ordinal"])
         val reports = saved.getValue("entries").jsonArray[0].jsonObject.getValue("check_ins").jsonObject
         assertEquals(Json.parseToJsonElement("""{"status":"partly","percent":33}"""), reports["study-2"])
@@ -651,5 +669,187 @@ class PlanSnapshotTest {
         for ((case, corrupted) in cases) {
             assertEquals(case, PlanStoreLoad.Failed(PlanLoadFailure.Invalid), decode(corrupted))
         }
+    }
+
+    // --- Version 8 progress and history fields ---
+
+    private val record = ReassessmentRecord(
+        date = LocalDate.of(2026, 11, 20),
+        correct = 1,
+        total = 3,
+        topics = listOf(
+            ReassessmentTopicScore("스프레드시트 함수", beforePercent = null, afterPercent = 40),
+            ReassessmentTopicScore("차트", beforePercent = 20, afterPercent = 60),
+        ),
+        answers = listOf(
+            ReassessmentRecordAnswer(7, "합계를 구하는 함수는?", linkedMapOf("D" to "=SUM", "A" to "=COUNT", "C" to "=AVERAGE", "B" to "=MAX"),
+                "D", "D", ReassessmentResult.CORRECT, "스프레드시트 함수", 2.0, "SUM은 합계를 구합니다."),
+            ReassessmentRecordAnswer(8, "막대 차트의 용도는?", linkedMapOf("A" to "비교", "B" to "추세"),
+                "B", "A", ReassessmentResult.WRONG, "차트", 1.5, "막대는 값을 비교합니다."),
+            ReassessmentRecordAnswer(9, "새 문항", linkedMapOf("A" to "가", "B" to "나"),
+                UNKNOWN_KEY, "B", ReassessmentResult.UNKNOWN, "차트", 1.0, ""),
+        ),
+    )
+
+    private val progressPlan = planB.copy(
+        carriedWork = mapOf("study-7" to CarriedWork("이어서 공부할 주제", 25)),
+        followUps = mapOf(
+            "study-2" to FollowUpLink("study-1", 30),
+            "study-9" to FollowUpLink("study-1", 15, FollowUpPending.ADD),
+            "study-3" to FollowUpLink("study-2", 10, FollowUpPending.DELETE),
+        ),
+        reassessments = listOf(record, record.copy(date = LocalDate.of(2026, 11, 27))),
+    )
+    private val progressSnapshot = PlanSnapshot(listOf(planA, progressPlan, planC))
+
+    private fun progressEntry(change: (JsonObject) -> JsonObject) = editEntry(encoded(progressSnapshot), 1, change)
+
+    @Test fun progressAndHistoryRoundTripWithOptionOrderAndPendingLinks() {
+        val text = encoded(progressSnapshot)
+        val restored = (decode(text) as PlanStoreLoad.Loaded).snapshot
+        assertEquals(progressSnapshot, restored)
+        val plan = restored.plans[1]
+        assertEquals(listOf("D", "A", "C", "B"), plan.reassessments[0].answers[0].options.keys.toList())
+        assertEquals("스프레드시트 함수", plan.reassessments[1].topics[0].topic)
+        assertEquals(FollowUpPending.ADD, plan.followUps.getValue("study-9").pending)
+        assertEquals(FollowUpPending.DELETE, plan.followUps.getValue("study-3").pending)
+        // A link whose follower is not a current row is kept as saved.
+        assertFalse(plan.isStudy("study-9"))
+        val entry = Json.parseToJsonElement(text).jsonObject.getValue("entries").jsonArray[1].jsonObject
+        assertEquals(Json.parseToJsonElement("""{"source":"study-1","minutes":30}"""), entry.getValue("follow_ups").jsonObject["study-2"])
+        assertEquals(Json.parseToJsonElement("""{"source":"study-1","minutes":15,"pending":"add"}"""), entry.getValue("follow_ups").jsonObject["study-9"])
+        assertEquals(Json.parseToJsonElement("""{"topic":"이어서 공부할 주제","minutes":25}"""), entry.getValue("carried_work").jsonObject["study-7"])
+        assertEquals(JsonPrimitive("2026-11-20"), entry.getValue("reassessments").jsonArray[0].jsonObject["date"])
+        assertNull(entry.getValue("reassessments").jsonArray[0].jsonObject.getValue("topics").jsonArray[0].jsonObject["before_percent"])
+        assertEquals(PlanStoreLoad.Loaded(progressSnapshot), decode(encoded(restored)))
+    }
+
+    @Test fun everyEntryWritesTheThreeFieldsEvenWhenEmpty() {
+        for (entry in Json.parseToJsonElement(encoded()).jsonObject.getValue("entries").jsonArray) {
+            assertEquals(JsonObject(emptyMap()), entry.jsonObject["follow_ups"])
+            assertEquals(JsonObject(emptyMap()), entry.jsonObject["carried_work"])
+            assertEquals(JsonArray(emptyList()), entry.jsonObject["reassessments"])
+        }
+    }
+
+    @Test fun versionSevenStoreLoadsWithoutProgressDataAndTheNextSaveWritesVersionEight() = runTest {
+        val legacy = TestFixtures.versionSevenPlanStore().encodeToByteArray()
+        val bytes = MemoryPlanBytes(legacy.copyOf())
+        val first = store(bytes)
+        val loaded = (first.load() as PlanStoreLoad.Loaded).snapshot
+        assertEquals(0, bytes.writes)
+        assertArrayEquals(legacy, bytes.committed)
+        assertEquals(listOf(1, 3, 4), loaded.plans.map { it.ordinal })
+        assertEquals("자격증 대비", loaded.plans[0].name)
+        assertEquals(9, loaded.nextOrdinal)
+        assertTrue(loaded.plans.all { it.carriedWork.isEmpty() && it.followUps.isEmpty() && it.reassessments.isEmpty() })
+        assertEquals(StudyCheckIn(StudyCheckInStatus.Done, 100), loaded.plans[0].checkInFor("study-1"))
+        assertEquals(mapOf("study-5" to 20), loaded.plans[0].legacyReportMinutes)
+        assertEquals(setOf("study-2"), loaded.plans[0].keptConflicts.keys)
+
+        assertTrue(first.save(loaded))
+        val saved = Json.parseToJsonElement(bytes.committed!!.decodeToString()).jsonObject
+        assertEquals(JsonPrimitive(8), saved["version"])
+        assertTrue(saved.getValue("entries").jsonArray.all { it.jsonObject["follow_ups"] == JsonObject(emptyMap()) })
+        assertEquals(PlanStoreLoad.Loaded(loaded), store(bytes).load())
+    }
+
+    @Test fun versionSixStoreLoadsWithoutProgressDataAndKeepsItsBytes() = runTest {
+        val legacy = versionSixFixture.encodeToByteArray()
+        val bytes = MemoryPlanBytes(legacy.copyOf())
+        val loaded = (store(bytes).load() as PlanStoreLoad.Loaded).snapshot
+        assertEquals(0, bytes.writes)
+        assertArrayEquals(legacy, bytes.committed)
+        assertTrue(loaded.plans.all { it.carriedWork.isEmpty() && it.followUps.isEmpty() && it.reassessments.isEmpty() })
+    }
+
+    @Test fun progressFieldsAreRejectedBeforeVersionEightAndRequiredFromIt() {
+        val fixture = TestFixtures.versionSevenPlanStore()
+        assertTrue(decode(fixture) is PlanStoreLoad.Loaded)
+        val withFields = mapOf(
+            "follow_ups" to Json.parseToJsonElement("""{"study-2":{"source":"study-1","minutes":30}}"""),
+            "carried_work" to Json.parseToJsonElement("""{"study-7":{"topic":"주제","minutes":25}}"""),
+            "reassessments" to JsonArray(emptyList()),
+        )
+        for ((key, value) in withFields) {
+            assertEquals(key, PlanStoreLoad.Failed(PlanLoadFailure.Invalid), decode(editEntry(fixture, 0) { it.with(key, value) }))
+        }
+        val current = encoded()
+        for (key in withFields.keys) {
+            assertEquals("missing $key", PlanStoreLoad.Failed(PlanLoadFailure.Invalid), decode(editEntry(current, 0) { JsonObject(it - key) }))
+            assertEquals("null $key", PlanStoreLoad.Failed(PlanLoadFailure.Invalid), decode(editEntry(current, 0) { it.with(key, JsonNull) }))
+        }
+    }
+
+    private fun JsonObject.withFollowUps(raw: String) = with("follow_ups", Json.parseToJsonElement(raw))
+    private fun JsonObject.withCarried(raw: String) = with("carried_work", Json.parseToJsonElement(raw))
+
+    private fun JsonObject.withRecord(change: (JsonObject) -> JsonObject): JsonObject {
+        val records = getValue("reassessments").jsonArray.toMutableList()
+        records[0] = change(records[0].jsonObject)
+        return with("reassessments", JsonArray(records))
+    }
+
+    private fun JsonObject.withAnswer(index: Int, change: (JsonObject) -> JsonObject): JsonObject = withRecord { r ->
+        val answers = r.getValue("answers").jsonArray.toMutableList()
+        answers[index] = change(answers[index].jsonObject)
+        r.with("answers", JsonArray(answers))
+    }
+
+    @Test fun invalidProgressDataIsRejectedWithoutRepair() {
+        val invalid = mapOf(
+            "link source equals follower" to progressEntry { it.withFollowUps("""{"study-2":{"source":"study-2","minutes":30}}""") },
+            "link with zero minutes" to progressEntry { it.withFollowUps("""{"study-2":{"source":"study-1","minutes":0}}""") },
+            "link with negative minutes" to progressEntry { it.withFollowUps("""{"study-2":{"source":"study-1","minutes":-5}}""") },
+            "unknown pending value" to progressEntry { it.withFollowUps("""{"study-2":{"source":"study-1","minutes":30,"pending":"confirmed"}}""") },
+            "link follower is an external event" to progressEntry { it.withFollowUps("""{"external-1":{"source":"study-1","minutes":30}}""") },
+            "link source is an external event" to progressEntry { it.withFollowUps("""{"study-2":{"source":"external-1","minutes":30}}""") },
+            "link source is blank" to progressEntry { it.withFollowUps("""{"study-2":{"source":"","minutes":30}}""") },
+            "carried work with an external ID" to progressEntry { it.withCarried("""{"external-1":{"topic":"주제","minutes":25}}""") },
+            "carried work with zero minutes" to progressEntry { it.withCarried("""{"study-7":{"topic":"주제","minutes":0}}""") },
+            "stored score above the answers" to progressEntry { it.withRecord { r -> r.with("correct", JsonPrimitive(2)) } },
+            "stored total below the answers" to progressEntry { it.withRecord { r -> r.with("total", JsonPrimitive(2)) } },
+            "unparsable date" to progressEntry { it.withRecord { r -> r.with("date", JsonPrimitive("2026-02-30")) } },
+            "wire date format" to progressEntry { it.withRecord { r -> r.with("date", JsonPrimitive("2026/11/20")) } },
+            "result disagrees with the choice" to progressEntry { it.withAnswer(0) { a -> a.with("result", JsonPrimitive("wrong")) } },
+            "wrong choice marked correct" to progressEntry { it.withAnswer(1) { a -> a.with("result", JsonPrimitive("correct")) } },
+            "unknown choice marked wrong" to progressEntry { it.withAnswer(2) { a -> a.with("result", JsonPrimitive("wrong")) } },
+            "unrecognised result" to progressEntry { it.withAnswer(0) { a -> a.with("result", JsonPrimitive("right")) } },
+            "chosen key is not an option" to progressEntry { it.withAnswer(1) { a -> a.with("chosen", JsonPrimitive("Z")) } },
+            "correct answer is not an option" to progressEntry { it.withAnswer(1) { a -> a.with("correct_answer", JsonPrimitive("Z")) } },
+            "percent above 100" to progressEntry { it.withRecord { r ->
+                r.with("topics", Json.parseToJsonElement("""[{"topic":"차트","after_percent":101}]"""))
+            } },
+        )
+        for ((case, corrupted) in invalid) {
+            assertEquals(case, PlanStoreLoad.Failed(PlanLoadFailure.Invalid), decode(corrupted))
+        }
+        assertTrue(decode(encoded(progressSnapshot)) is PlanStoreLoad.Loaded)
+    }
+
+    @Test fun invalidProgressDataKeepsItsBytesAndRefusesSaving() = runTest {
+        val saved = progressEntry { it.withFollowUps("""{"study-2":{"source":"study-2","minutes":30}}""") }.encodeToByteArray()
+        val bytes = MemoryPlanBytes(saved.copyOf())
+        val store = store(bytes)
+        assertEquals(PlanStoreLoad.Failed(PlanLoadFailure.Invalid), store.load())
+        assertFalse(store.save(progressSnapshot))
+        assertEquals(0, bytes.writes)
+        assertArrayEquals(saved, bytes.committed)
+    }
+
+    @Test fun failedWriteKeepsTheEarlierFileAndALaterSaveWritesProgressAndHistory() = runTest {
+        val bytes = MemoryPlanBytes()
+        val store = store(bytes)
+        store.load()
+        assertTrue(store.save(live))
+        val committed = bytes.committed
+        bytes.failWrites = true
+        assertFalse(store.save(progressSnapshot))
+        assertArrayEquals(committed, bytes.committed)
+        assertEquals(PlanStoreLoad.Loaded(live), store(bytes).load())
+
+        bytes.failWrites = false
+        assertTrue(store.save(progressSnapshot))
+        assertEquals(PlanStoreLoad.Loaded(progressSnapshot), store(bytes).load())
     }
 }

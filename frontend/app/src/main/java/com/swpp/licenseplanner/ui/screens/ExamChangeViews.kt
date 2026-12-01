@@ -48,6 +48,9 @@ private val ExamGreen = Color(0xFF2B8A57)
 private val ExamInk = Color(0xFF202124)
 private val ExamMuted = Color(0xFF777777)
 
+/** Said when the new exam leaves sessions with no remaining study time after it. */
+internal const val ExamKeptNotice = "남은 공부 시간이 없는 일정은 시험일 뒤에 있어도 그대로 둬요."
+
 /** What the exam-date dialog says about a picked date. */
 internal sealed interface ExamPick {
     data object Unchanged : ExamPick
@@ -144,6 +147,8 @@ internal class CalendarExamPreview(
     val onCancel: () -> Unit,
     /** Only the remaining study moves; the exam date stays. */
     val remaining: Boolean = false,
+    /** Sessions with no remaining study time that stay after the new exam. */
+    val kept: Int = 0,
     /** Texts for other previews on the same sheet (자가 진단); null keeps the exam or replan texts. */
     val eyebrow: String? = null,
     val summary: String? = null,
@@ -169,6 +174,8 @@ internal fun ExamPreviewSheet(preview: CalendarExamPreview) {
                 else "새 시험일 뒤의 학습 일정 ${preview.moved}개를$pieces 다시 배치해요.") +
                 (if (preview.shortened > 0) " 30분보다 짧아지는 일정 ${preview.shortened}개가 있어요." else ""),
                 Modifier.padding(top = 12.dp), fontSize = 12.sp, lineHeight = 19.sp, color = Color(0xFF555555))
+            if (preview.kept > 0) Text(ExamKeptNotice, Modifier.padding(top = 4.dp).testTag("exam-kept-notice"), fontSize = 12.sp,
+                lineHeight = 19.sp, color = Color(0xFF555555))
             Text("깜빡이는 일정이 바뀔 자리예요. ${preview.applyLabel}를 눌러야 실제 일정이 바뀝니다.", Modifier.padding(top = 4.dp),
                 fontSize = 11.sp, lineHeight = 18.sp, color = Color(0xFF999999))
             Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

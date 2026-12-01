@@ -172,4 +172,71 @@ class RemainingStudyTest {
         val boxed = unreported(*rows, external(1, "2026/11/16/18/55", "2026/11/16/19/30")).copy(checkIns = done)
         assertNull(placeAll(boxed, now))
     }
+
+    private fun withLinks(links: Map<String, FollowUpLink>, vararg rows: ScheduleRow, reports: Map<String, StudyCheckIn> = emptyMap()) =
+        unreported(*rows).copy(checkIns = reports, followUps = links)
+
+    @Test fun aSourceCoveredByItsFollowUpHasNothingLeftToPlan() {
+        val source = withLinks(mapOf("study-2" to FollowUpLink("study-1", 30)),
+            fixture.row(1, "2026/11/16/18/00", "2026/11/16/19/00"), fixture.row(2, "2026/11/17/18/00", "2026/11/17/18/30"),
+            reports = mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Partly, 50)))
+        val work = RemainingStudy.calculate(source)
+        assertEquals(listOf(0, 30), work.contributions.map { it.remainingMinutes })
+        assertEquals(30L, work.totalMinutes)
+        assertEquals(listOf("study-2"), work.instructions.map { it.scheduleId })
+        assertEquals("study-1", work.contributions.first().replacementId)
+        assertEquals(0, RemainingStudy.calculate(source, "study-1").contributions.single().remainingMinutes)
+    }
+
+    @Test fun aShorterFollowUpLeavesTheRestOfTheSource() {
+        val report = StudyCheckIn(StudyCheckInStatus.Partly, 50)
+        val source = withLinks(mapOf("study-2" to FollowUpLink("study-1", 20)),
+            fixture.row(1, "2026/11/16/18/00", "2026/11/16/19/00"), fixture.row(2, "2026/11/17/18/00", "2026/11/17/18/20"),
+            reports = mapOf("study-1" to report))
+        val contribution = RemainingStudy.calculate(source, "study-1").contributions.single()
+        assertEquals(10, contribution.remainingMinutes)
+        assertEquals("study-3", contribution.replacementId)
+    }
+
+    @Test fun linkedMinutesComeOffAnUnreportedSourceWithoutChangingItsId() {
+        val source = withLinks(mapOf("study-2" to FollowUpLink("study-1", 25)), fixture.row(1))
+        val contribution = RemainingStudy.calculate(source).contributions.single()
+        assertEquals(35, contribution.remainingMinutes)
+        assertEquals("study-1", contribution.replacementId)
+    }
+
+    @Test fun aLinkStillCountsWhenItsFollowUpRowIsGoneAndIgnoresPendingAdditions() {
+        val rows = arrayOf(fixture.row(1))
+        val reports = mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Missed, 0))
+        fun remaining(link: FollowUpLink) = RemainingStudy.calculate(withLinks(mapOf("study-9" to link), *rows, reports = reports))
+            .contributions.single().remainingMinutes
+        assertEquals(30, remaining(FollowUpLink("study-1", 30)))
+        assertEquals(30, remaining(FollowUpLink("study-1", 30, FollowUpPending.DELETE)))
+        assertEquals(60, remaining(FollowUpLink("study-1", 30, FollowUpPending.ADD)))
+        assertEquals(0, remaining(FollowUpLink("study-1", 90)))
+    }
+
+    @Test fun aLinkWhoseSourceIsNotShownChangesNothing() {
+        val source = withLinks(mapOf("study-2" to FollowUpLink("study-7", 30)), fixture.row(1), fixture.row(2, "2026/11/17/18/00", "2026/11/17/19/00"))
+        assertEquals(listOf(60, 60), RemainingStudy.calculate(source).contributions.map { it.remainingMinutes })
+    }
+
+    @Test fun aFreshIdNeverRepeatsAnIdThatALinkOrCarriedEntryStillNames() {
+        val reports = mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Missed, 0))
+        // The follow-up study-9 was the highest ID; a reload dropped its row while the source stays.
+        val dropped = withLinks(mapOf("study-9" to FollowUpLink("study-1", 20)), fixture.row(1), reports = reports)
+        assertEquals(9L, dropped.highestReservedStudyNumber())
+        assertEquals(10, com.swpp.licenseplanner.data.highestReservedStudyId(dropped) + 1)
+        assertEquals("study-10", RemainingStudy.calculate(dropped).contributions.single().replacementId)
+        assertEquals("study-10", Reassessment.firstNewStudyId(dropped))
+        assertEquals("study-10", com.swpp.licenseplanner.data.ReassessmentInput(dropped, emptyList(), emptyMap(),
+            LocalDateTime.of(2026, 11, 16, 12, 0)).firstNewStudyId)
+
+        // A source that is no longer shown still reserves its ID, as does a carried entry.
+        val sourceGone = withLinks(mapOf("study-3" to FollowUpLink("study-12", 20)), fixture.row(3))
+            .copy(carriedWork = mapOf("study-15" to CarriedWork("함수", 10)))
+        assertEquals(15L, sourceGone.highestReservedStudyNumber())
+        assertEquals("study-16", Reassessment.firstNewStudyId(sourceGone))
+        assertEquals(0L, unreported().highestReservedStudyNumber())
+    }
 }

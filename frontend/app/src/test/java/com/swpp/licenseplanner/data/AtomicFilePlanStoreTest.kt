@@ -119,6 +119,9 @@ class AtomicFilePlanStoreTest {
     private fun String.asMinutes() = replace("\"percent\":50", "\"actual_minutes\":15").replace("\"percent\":100", "\"actual_minutes\":20")
         .replace("\"percent\":0", "\"actual_minutes\":0")
 
+    /** An entry as a build before version 8 wrote it, without the progress and history fields. */
+    private fun String.withoutProgressFields() = replace(",\"follow_ups\":{},\"carried_work\":{},\"reassessments\":[]", "")
+
     @Test fun reportsAreReplacedWithTheWholeCollection() = runTest {
         val first = store(liveX)
         assertEquals(PlanStoreLoad.Loaded(PlanSnapshot.EMPTY), first.load())
@@ -217,7 +220,7 @@ class AtomicFilePlanStoreTest {
     }
 
     @Test fun unusableSavedDataIsNotOverwrittenWithReports() = runTest {
-        val unsupported = String(encoded(earlier)).replaceFirst("\"version\":7", "\"version\":8").encodeToByteArray()
+        val unsupported = String(encoded(earlier)).replaceFirst("\"version\":8", "\"version\":9").encodeToByteArray()
         val cases = mapOf(
             "unsupported version" to (unsupported to PlanLoadFailure.Unsupported),
             "malformed" to ("{\"version\":3,".encodeToByteArray() to PlanLoadFailure.Malformed),
@@ -328,8 +331,8 @@ class AtomicFilePlanStoreTest {
         val cases = mapOf(
             "unknown step" to (text.replaceFirst("\"step\":\"questions\"", "\"step\":\"generate\"") to PlanLoadFailure.Malformed),
             "cursor past the end" to (text.replaceFirst("\"question_index\":0", "\"question_index\":4") to PlanLoadFailure.Invalid),
-            "draft in version 3" to (text.replaceFirst("\"version\":7", "\"version\":3").asMinutes().replace(Regex(",\"next_plan_ordinal\":[0-9]+"), "").replace("\"kept_conflicts\":{},", "").replace(",\"kept_conflicts\":{}", "") to PlanLoadFailure.Invalid),
-            "unsupported version" to (text.replaceFirst("\"version\":7", "\"version\":8") to PlanLoadFailure.Unsupported),
+            "draft in version 3" to (text.replaceFirst("\"version\":8", "\"version\":3").withoutProgressFields().asMinutes().replace(Regex(",\"next_plan_ordinal\":[0-9]+"), "").replace("\"kept_conflicts\":{},", "").replace(",\"kept_conflicts\":{}", "") to PlanLoadFailure.Invalid),
+            "unsupported version" to (text.replaceFirst("\"version\":8", "\"version\":9") to PlanLoadFailure.Unsupported),
         )
         for ((case, value) in cases) {
             val (savedText, reason) = value
@@ -347,7 +350,7 @@ class AtomicFilePlanStoreTest {
     }
 
     @Test fun loadingAnEarlierVersionDoesNotRewriteIt() = runTest {
-        val legacy = String(encoded(earlier)).replaceFirst("\"version\":7", "\"version\":3").asMinutes().replace(Regex(",\"next_plan_ordinal\":[0-9]+"), "").replace("\"kept_conflicts\":{},", "").replace(",\"kept_conflicts\":{}", "").encodeToByteArray()
+        val legacy = String(encoded(earlier)).replaceFirst("\"version\":8", "\"version\":3").withoutProgressFields().asMinutes().replace(Regex(",\"next_plan_ordinal\":[0-9]+"), "").replace("\"kept_conflicts\":{},", "").replace(",\"kept_conflicts\":{}", "").encodeToByteArray()
         val file = atomic(liveX)
         file.baseFile.writeBytes(legacy)
         assertTrue(file.baseFile.setLastModified(1_000_000L))

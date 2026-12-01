@@ -68,6 +68,8 @@ import com.swpp.licenseplanner.ui.components.CalendarExportDialog
 import com.swpp.licenseplanner.domain.PlanStats
 import com.swpp.licenseplanner.domain.PlanStudy
 import com.swpp.licenseplanner.ui.screens.PlanDetailActions
+import com.swpp.licenseplanner.ui.screens.ReassessmentHistoryScreen
+import com.swpp.licenseplanner.ui.screens.ReassessmentRecordScreen
 import com.swpp.licenseplanner.ui.screens.CalendarExamPreview
 import com.swpp.licenseplanner.ui.screens.HomeCalendarNotice
 import com.swpp.licenseplanner.ui.screens.RenamePlanDialog
@@ -78,6 +80,7 @@ import com.swpp.licenseplanner.ui.screens.AddSessionDialog
 import com.swpp.licenseplanner.ui.screens.CalendarNewPlanPreview
 import com.swpp.licenseplanner.ui.screens.ExamDateDialog
 import com.swpp.licenseplanner.ui.screens.RemainingReplanDialog
+import com.swpp.licenseplanner.ui.screens.ExamKeptNotice
 import com.swpp.licenseplanner.ui.screens.ExamPick
 import com.swpp.licenseplanner.ui.screens.calendarLongDate
 import com.swpp.licenseplanner.domain.WireDateTime
@@ -146,6 +149,11 @@ private object Routes {
     fun planTopics(ordinal: Int) = "plan-topics/$ordinal"
     const val PLAN_TOPIC = "plan-topic/{$PLAN_ORDINAL}/{$TOPIC}"
     fun planTopic(ordinal: Int, topic: String) = "plan-topic/$ordinal/${Uri.encode(topic)}"
+    const val REASSESSMENT_INDEX = "index"
+    const val REASSESSMENT_HISTORY = "reassessment-history/{$PLAN_ORDINAL}"
+    fun reassessmentHistory(ordinal: Int) = "reassessment-history/$ordinal"
+    const val REASSESSMENT_RECORD = "reassessment-record/{$PLAN_ORDINAL}/{$REASSESSMENT_INDEX}"
+    fun reassessmentRecord(ordinal: Int, index: Int) = "reassessment-record/$ordinal/$index"
     const val SHORTFALL = "shortfall"
     const val EDIT_EXAM_DATE = "edit-exam-date"
     const val CHECK_IN = "check-in"
@@ -282,7 +290,8 @@ fun AppNavigation(
         val done = deletion?.takeIf { it.status == PlanDeletionStatus.Deleted } ?: return@LaunchedEffect
         val route = nav.currentBackStackEntry?.destination?.route
         val ordinalArg = nav.currentBackStackEntry?.arguments?.getInt(Routes.PLAN_ORDINAL, -1)
-        if (route in setOf(Routes.PLAN, Routes.PLAN_DETAIL, Routes.PLAN_TOPICS, Routes.PLAN_TOPIC, Routes.SESSION) &&
+        if (route in setOf(Routes.PLAN, Routes.PLAN_DETAIL, Routes.PLAN_TOPICS, Routes.PLAN_TOPIC, Routes.SESSION,
+                Routes.REASSESSMENT_HISTORY, Routes.REASSESSMENT_RECORD) &&
             ordinalArg == done.ordinal) nav.popBackStack(Routes.HOME, false)
         viewModel.dismissDeletionNotice()
     }
@@ -635,7 +644,8 @@ fun AppNavigation(
             text = {
                 Text(if (state.kind == PlanEditKind.Remaining) "남은 공부를 일정 ${state.placed}개로 배치했어요."
                 else "새 시험일은 ${calendarLongDate(state.examDate)}이에요." +
-                    if (state.placed > 0) " 학습 일정 ${state.placed}개를 새 시험일 전으로 옮겼어요." else "")
+                    (if (state.placed > 0) " 학습 일정 ${state.placed}개를 새 시험일 전으로 옮겼어요." else "") +
+                    (if (state.kept > 0) " $ExamKeptNotice" else ""))
             },
         )
         is ExamChangeState.Failed -> AlertDialog(
@@ -767,7 +777,7 @@ fun AppNavigation(
                         before, shown.examDate, shown.moved.size, shown.preview.shortened.size,
                         saving = examChange is ExamChangeState.Saving,
                         onApply = { viewModel.applyExamChange() }, onCancel = ::finishExamChange,
-                        remaining = shown.kind == PlanEditKind.Remaining)
+                        remaining = shown.kind == PlanEditKind.Remaining, kept = shown.split.keep.size)
                 },
             )
             val reportPrompt = evaluator?.reportPrompt?.collectAsStateWithLifecycle()?.value == true
@@ -900,7 +910,7 @@ fun AppNavigation(
                     conflict = conflict,
                     conflictFix = fix,
                     ordinal = ordinal,
-                    planName = viewModel.plans.value.firstOrNull { it.ordinal == ordinal }?.displayName,
+                    planName = plan?.displayName,
                     session = sessions.firstOrNull { it.scheduleId == scheduleId && !it.isExternal } ?: receipt?.source,
                     report = report,
                     canReport = viewModel.canReport(ordinal, scheduleId),
@@ -1129,6 +1139,7 @@ fun AppNavigation(
         // The plan detail screens read the stored plan by ordinal; a missing plan returns.
         screen(nav, Routes.PLAN_DETAIL, arguments = listOf(navArgument(Routes.PLAN_ORDINAL) { type = NavType.IntType })) { entry ->
             val plans by viewModel.plans.collectAsStateWithLifecycle()
+            val generatedPlan by viewModel.generatedPlan.collectAsStateWithLifecycle()
             val ordinal = entry.arguments?.getInt(Routes.PLAN_ORDINAL)
             val plan = plans.firstOrNull { it.ordinal == ordinal }
             if (plan == null) {
@@ -1157,11 +1168,13 @@ fun AppNavigation(
                     exportEnabled = exportBlocks.blockFor(plan.ordinal) == null && exportCount(plan) > 0,
                     onTopics = { nav.go(Routes.planTopics(plan.ordinal)) },
                     onTopic = { nav.go(Routes.planTopic(plan.ordinal, it)) },
+                    onReassessmentRecord = { nav.go(Routes.reassessmentRecord(plan.ordinal, it)) },
+                    onReassessmentHistory = { nav.go(Routes.reassessmentHistory(plan.ordinal)) },
                     onLocate = { locateFromPlan(plan.ordinal, it, listOf(route)) },
                     onEditExam = if (plan.isDemo) null else ({ examDialog = true }),
                     onRegenerate = { viewModel.startRegeneration(plan.ordinal) },
                     regenerationReason = viewModel.regenerationBlockReason(plan.ordinal),
-                    onEditInputs = if (viewModel.generatedPlan.value == plan.ordinal) ({
+                    onEditInputs = if (generatedPlan == plan.ordinal) ({
                         if (viewModel.startInputEdit(plan.ordinal)) nav.resumeCreation(CreationStep.AVAILABILITY)
                     }) else null,
                     onRename = { renameDialog = true },
@@ -1190,7 +1203,7 @@ fun AppNavigation(
                         when (val impact = viewModel.examChangeImpact(plan.ordinal, date)) {
                             ExamChangeImpact.Unchanged -> ExamPick.Unchanged
                             is ExamChangeImpact.Invalid -> ExamPick.Invalid(impact.message)
-                            is ExamChangeImpact.Ready -> ExamPick.Ready(impact.beyond)
+                            is ExamChangeImpact.Ready -> ExamPick.Ready(impact.sources)
                         }
                     },
                     busy = examChange.let { it is ExamChangeState.Loading || it is ExamChangeState.Saving },
@@ -1210,6 +1223,29 @@ fun AppNavigation(
                     onTopic = { nav.go(Routes.planTopic(plan.ordinal, it)) })
             }
         }
+        // Both history routes read the stored plan; a missing plan or record returns to the previous screen.
+        screen(nav, Routes.REASSESSMENT_HISTORY, arguments = listOf(navArgument(Routes.PLAN_ORDINAL) { type = NavType.IntType })) { entry ->
+            val plans by viewModel.plans.collectAsStateWithLifecycle()
+            val plan = plans.firstOrNull { it.ordinal == entry.arguments?.getInt(Routes.PLAN_ORDINAL) }
+            if (plan == null) {
+                LaunchedEffect(entry) { nav.goBackAfterResume(entry) }
+            } else {
+                ReassessmentHistoryScreen(plan, onOpenRecord = { nav.go(Routes.reassessmentRecord(plan.ordinal, it)) },
+                    onBack = { nav.goBack(entry) })
+            }
+        }
+        screen(nav, Routes.REASSESSMENT_RECORD, arguments = listOf(navArgument(Routes.PLAN_ORDINAL) { type = NavType.IntType },
+            navArgument(Routes.REASSESSMENT_INDEX) { type = NavType.IntType })) { entry ->
+            val plans by viewModel.plans.collectAsStateWithLifecycle()
+            val plan = plans.firstOrNull { it.ordinal == entry.arguments?.getInt(Routes.PLAN_ORDINAL) }
+            val index = entry.arguments?.getInt(Routes.REASSESSMENT_INDEX) ?: -1
+            val record = plan?.reassessments?.getOrNull(index)
+            if (plan == null || record == null) {
+                LaunchedEffect(entry) { nav.goBackAfterResume(entry) }
+            } else {
+                ReassessmentRecordScreen(plan, index, record, onBack = { nav.goBack(entry) })
+            }
+        }
         screen(nav, Routes.PLAN_TOPIC, arguments = listOf(navArgument(Routes.PLAN_ORDINAL) { type = NavType.IntType },
             navArgument(Routes.TOPIC) { type = NavType.StringType })) { entry ->
             val plans by viewModel.plans.collectAsStateWithLifecycle()
@@ -1221,10 +1257,12 @@ fun AppNavigation(
                 LaunchedEffect(entry) { nav.goBackAfterResume(entry) }
             } else {
                 PlanTopicScreen(plan, topic, onBack = { nav.goBack(entry) }, onLocate = {
-                    val routes = nav.currentBackStack.value.mapNotNull { stacked ->
-                        stacked.destination.route?.takeIf { it == Routes.PLAN_DETAIL || it == Routes.PLAN_TOPICS }
-                            ?.let { if (it == Routes.PLAN_DETAIL) Routes.planDetail(plan.ordinal) else Routes.planTopics(plan.ordinal) }
-                    }.distinct()
+                    val routes = listOf(Routes.PLAN_DETAIL, Routes.PLAN_TOPICS).mapNotNull { route ->
+                        val stacked = runCatching { nav.getBackStackEntry(route) }.getOrNull()
+                        stacked?.destination?.route?.let {
+                            if (it == Routes.PLAN_DETAIL) Routes.planDetail(plan.ordinal) else Routes.planTopics(plan.ordinal)
+                        }
+                    }
                     locateFromPlan(plan.ordinal, it, routes + Routes.planTopic(plan.ordinal, topic.name))
                 })
             }

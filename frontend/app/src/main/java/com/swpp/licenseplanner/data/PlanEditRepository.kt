@@ -78,9 +78,12 @@ interface PlanEditRepository {
         confirmOverlap: Boolean, busy: List<BusyInterval>,
     ): PlanEditOutcome<StudyPlanResponse>
 
-    /** Saves [preview]'s placements with the new [examDate] (null keeps it); a null preview changes only the date. */
+    /**
+     * Saves [preview]'s placements with the new [examDate] (null keeps it); a null preview changes only the date.
+     * [keepAfterExam] are the untouched study rows that stay after the new exam; they are sent only with an exam date.
+     */
     suspend fun applyExamChange(
-        plan: SessionPlan, examDate: String?, preview: PlanEditPreview?, busy: List<BusyInterval>,
+        plan: SessionPlan, examDate: String?, preview: PlanEditPreview?, keepAfterExam: List<String>, busy: List<BusyInterval>,
     ): PlanEditOutcome<StudyPlanResponse>
 }
 
@@ -91,8 +94,9 @@ object UnavailablePlanEdit : PlanEditRepository {
         plan: SessionPlan, examDate: String?, sources: List<PlanEditSource>, replanFrom: LocalDateTime, busy: List<BusyInterval>,
     ) = unsupported
 
-    override suspend fun applyExamChange(plan: SessionPlan, examDate: String?, preview: PlanEditPreview?, busy: List<BusyInterval>) =
-        unsupported
+    override suspend fun applyExamChange(
+        plan: SessionPlan, examDate: String?, preview: PlanEditPreview?, keepAfterExam: List<String>, busy: List<BusyInterval>,
+    ) = unsupported
 
     override suspend fun editSessions(
         plan: SessionPlan, additions: List<PlanEditPlacement>, deletions: List<String>, confirmOutside: Boolean,
@@ -189,6 +193,7 @@ private data class BatchRequest(
     val deletions: List<String>? = null,
     @SerialName("busy_intervals") val busyIntervals: List<BusyWire>,
     @SerialName("confirm_shortened_sessions") val confirmShortenedSessions: List<ShortenedWire>? = null,
+    @SerialName("keep_after_exam_ids") val keepAfterExamIds: List<String>? = null,
 )
 
 class LivePlanEditRepository(
@@ -230,7 +235,7 @@ class LivePlanEditRepository(
     }
 
     override suspend fun applyExamChange(
-        plan: SessionPlan, examDate: String?, preview: PlanEditPreview?, busy: List<BusyInterval>,
+        plan: SessionPlan, examDate: String?, preview: PlanEditPreview?, keepAfterExam: List<String>, busy: List<BusyInterval>,
     ): PlanEditOutcome<StudyPlanResponse> {
         val file = plan.scheduleCsvFile ?: return missingIdentity
         val revision = preview?.revision ?: when (val read = revision(plan, file)) {
@@ -246,7 +251,8 @@ class LivePlanEditRepository(
         val request = BatchRequest(scheduleCsvFile = file, baseRevision = revision, examDate = examDate, remaining = remaining,
             busyIntervals = busy.map(::wire),
             confirmShortenedSessions = preview?.shortened?.takeIf { it.isNotEmpty() }
-                ?.map { ShortenedWire(it.start, it.end, it.minutes) })
+                ?.map { ShortenedWire(it.start, it.end, it.minutes) },
+            keepAfterExamIds = keepAfterExam.takeIf { examDate != null && it.isNotEmpty() })
         val body = ApiJson.encodeToString(BatchRequest.serializer(), request)
         val response = when (val sent = post(body, ApiOperation.PlanEditApply)) {
             is PlanEditOutcome.Failure -> return sent
@@ -332,8 +338,5 @@ class LivePlanEditRepository(
     }
 }
 
-/** The highest study number in use; reports and kept conflicts reserve the IDs of rows no longer shown. */
-fun highestReservedStudyId(plan: SessionPlan): Int {
-    val ids = plan.current.schedules.map { it.scheduleId } + plan.checkIns.keys + plan.legacyReportMinutes.keys + plan.keptConflicts.keys
-    return ids.filter { it.startsWith("study-") }.mapNotNull { it.removePrefix("study-").toIntOrNull() }.maxOrNull() ?: 0
-}
+/** The highest study number in use; reports, conflicts, follow-up links and carried work reserve the IDs of rows no longer shown. */
+fun highestReservedStudyId(plan: SessionPlan): Int = plan.highestReservedStudyNumber().coerceAtMost(Int.MAX_VALUE.toLong()).toInt()

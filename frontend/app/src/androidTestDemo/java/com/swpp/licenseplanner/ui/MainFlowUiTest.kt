@@ -1,9 +1,11 @@
 package com.swpp.licenseplanner.ui
 
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
@@ -3141,16 +3143,181 @@ class MainFlowUiTest {
         host.capture("reassessment-declined")
     }
 
+    private fun clickTag(tag: String) {
+        scrollTo(hasTestTag(tag))
+        compose.onNode(hasTestTag(tag)).performClick()
+    }
+
+    /** The seeded demo plan's detail page, then a self-assessment answered 「모르겠음」 and confirmed from the calendar preview. */
+    private fun confirmDemoSelfAssessment(host: DemoUiHost) {
+        host.deviceMinute = LocalDate.of(2026, 11, 16).atStartOfDay()
+        val rows = listOf(
+            ScheduleRow("study-1", "2026/11/12/18/00", "2026/11/12/19/00", "공부 주제 1"),
+            ScheduleRow("study-2", "2026/11/13/18/00", "2026/11/13/19/00", "공부 주제 2"),
+            ScheduleRow("study-3", "2026/11/23/18/00", "2026/11/23/20/00", "매크로 활용"),
+        ) + (4..6).map { id -> ScheduleRow("study-$id", "2026/11/${20 + id}/18/00", "2026/11/${20 + id}/20/00", "공부 주제 $id") }
+        val plan = com.swpp.licenseplanner.domain.SessionPlan.register(1, seededRequest(),
+            com.swpp.licenseplanner.data.model.StudyPlanResponse(rows), true)
+            .copy(checkIns = mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Done, 100)))
+        host.seedSnapshot(PlanSnapshot(listOf(plan)))
+        host.recreate()
+        clickDescription("계획 목록")
+        clickDescription("계획 1 열기")
+        waitForText("학습 계획 상세")
+        compose.onAllNodesWithText("재진단 기록").assertCountEquals(1)
+        show(REASSESSMENT_HISTORY_EMPTY_TEXT)
+
+        click("자가 진단")
+        val questions = com.swpp.licenseplanner.data.DemoReassessmentFixture.questions
+        for ((index, item) in questions.withIndex()) {
+            waitForText(item.question.prompt)
+            click("잘 모르겠어요")
+            click(if (index == questions.lastIndex) "결과 보기" else "다음")
+        }
+        waitForText("진단 결과 · 0 / ${questions.size}")
+        click("남은 공부에 반영해 보기")
+        waitForText("이대로 바꾸기")
+        assertEquals(1, host.reassessmentPreviews.get())
+        click("이대로 바꾸기")
+        waitForText("자가 진단을 반영했어요")
+        host.awaitSaved()
+        click("확인")
+        waitForText("학습 계획 상세")
+    }
+
+    @Test fun confirmedDemoReassessmentAddsAHistoryRowWithAReadOnlyRecord() = withApp { host ->
+        confirmDemoSelfAssessment(host)
+        val saved = host.snapshot().plans.single()
+        assertEquals(1, saved.reassessments.size)
+        assertEquals(1, host.reassessmentCommits.get())
+
+        show("1차 재진단")
+        show("예시 기록")
+        compose.onAllNodesWithText(REASSESSMENT_HISTORY_EMPTY_TEXT).assertCountEquals(0)
+        host.capture("reassessment-history-section")
+        val bytes = host.snapshotBytes()
+
+        clickTag("reassessment-record-1")
+        waitForText("진단 결과")
+        show("1차 재진단")
+        show("이 기록은 이 기기에 저장된 결과예요. 보기만 할 수 있고, 계획을 바꾸거나 서버에 요청하지 않아요.")
+        show("문항별 결과")
+        host.capture("reassessment-record")
+        clickDescription("뒤로 가기")
+        waitForText("학습 계획 상세")
+
+        clickTag("reassessment-history-all")
+        waitForText("전체 진단 기록")
+        show("총 1회 · 기록을 누르면 그날의 결과를 볼 수 있어요.")
+        host.capture("reassessment-history-list")
+        clickTag("reassessment-record-1")
+        waitForText("진단 결과")
+        clickDescription("뒤로 가기")
+        waitForText("전체 진단 기록")
+        clickDescription("뒤로 가기")
+        waitForText("학습 계획 상세")
+        show("1차 재진단")
+
+        assertArrayEquals(bytes, host.snapshotBytes())
+        assertEquals(1, host.reassessmentCommits.get())
+        assertEquals(1, host.reassessmentPreviews.get())
+        assertEquals(0, host.calendarWrites.get())
+    }
+
+    /** A saved plan with a server identity, three study rows and the given reports, behind a scripted plan edit. */
+    private fun seedExamChangePlans(host: DemoUiHost, vararg reports: Map<String, StudyCheckIn>): RecordingPlanEdit {
+        val edit = RecordingPlanEdit(LocalDate.of(2026, 11, 24))
+        host.deviceDate = LocalDate.of(2026, 11, 16)
+        host.deviceMinute = LocalDate.of(2026, 11, 16).atStartOfDay()
+        host.storageScope = PlanStorageScope.of(demo = false, apiBaseUrl = "http://test.invalid/api/v1")
+        host.planEditRepository = edit
+        val rows = listOf(
+            ScheduleRow("study-1", "2026/11/20/18/00", "2026/11/20/19/00", "함수 복습"),
+            ScheduleRow("study-2", "2026/11/26/18/00", "2026/11/26/19/00", "차트 복습"),
+            ScheduleRow("study-3", "2026/11/27/18/00", "2026/11/27/19/00", "수식 복습"),
+        )
+        val plans = reports.mapIndexed { index, report ->
+            com.swpp.licenseplanner.domain.SessionPlan.register(index + 1, seededRequest(),
+                StudyPlanResponse(rows, scheduleCsvFile = "exam-plan-${index + 1}.csv"), false).copy(checkIns = report)
+        }
+        host.seedSnapshot(PlanSnapshot(plans))
+        host.recreate()
+        return edit
+    }
+
+    /** From the plan's detail, picks 11/25 as the new exam date and opens the preview on the calendar. */
+    private fun openExamChangePreview(ordinal: Int) {
+        clickDescription("계획 목록")
+        clickDescription("계획 $ordinal 열기")
+        waitForText("학습 계획 상세")
+        clickDescription("시험일 수정")
+        waitForText("시험일 변경")
+        compose.onNode(hasText("November 25, 2026", substring = true) and hasAnyAncestor(isDialog())).performClick()
+        click("변경 예정 보기")
+        compose.waitUntil("The exam preview is shown", 10_000) {
+            compose.onAllNodesWithTag("exam-preview-sheet").fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    @Test fun examPreviewAndResultNameSessionsWithNoRemainingStudyOnlyWhenThereAreSome() = withApp { host ->
+        val done = StudyCheckIn(StudyCheckInStatus.Done, 100)
+        val edit = seedExamChangePlans(host,
+            mapOf("study-2" to done, "study-3" to StudyCheckIn(StudyCheckInStatus.Partly, 50)),
+            mapOf("study-2" to StudyCheckIn(StudyCheckInStatus.Partly, 50), "study-3" to StudyCheckIn(StudyCheckInStatus.Partly, 25)))
+
+        openExamChangePreview(1)
+        compose.onNodeWithTag("exam-preview-sheet").assertIsDisplayed()
+        compose.onNodeWithTag("exam-kept-notice").assertTextEquals(KEPT_NOTICE)
+        compose.onNode(hasText("새 시험일 뒤의 학습 일정 1개를", substring = true)).assertIsDisplayed()
+        assertEquals(listOf(RecordedPreview("2026/11/25/00/00", listOf(com.swpp.licenseplanner.data.PlanEditSource("study-3", 30)))),
+            edit.previews.toList())
+        host.capture("exam-preview-with-kept-session")
+        assertEquals(0, edit.saves.size)
+
+        click("적용하기")
+        waitForText("시험일을 변경했어요")
+        compose.onNode(hasText(KEPT_NOTICE, substring = true) and hasAnyAncestor(isDialog())).assertExists()
+        assertEquals(listOf(RecordedSave("2026/11/25/00/00", true, listOf("study-2"))), edit.saves.toList())
+        host.capture("exam-result-with-kept-session")
+        click("확인")
+        waitForText("학습 계획 상세")
+        assertEquals("2026/11/25/00/00", host.snapshot().plans.first { it.ordinal == 1 }.original.examDate)
+
+        clickDescription("뒤로 가기")
+        awaitCalendarHome()
+        openExamChangePreview(2)
+        compose.onNodeWithTag("exam-preview-sheet").assertIsDisplayed()
+        compose.onAllNodesWithTag("exam-kept-notice").assertCountEquals(0)
+        compose.onAllNodesWithText(KEPT_NOTICE, substring = true).assertCountEquals(0)
+        compose.onNode(hasText("새 시험일 뒤의 학습 일정 2개를", substring = true)).assertIsDisplayed()
+        assertEquals(listOf(com.swpp.licenseplanner.data.PlanEditSource("study-2", 30),
+            com.swpp.licenseplanner.data.PlanEditSource("study-3", 45)), edit.previews.last().sources)
+        click("적용하기")
+        waitForText("시험일을 변경했어요")
+        compose.onAllNodesWithText(KEPT_NOTICE, substring = true).assertCountEquals(0)
+        assertEquals(RecordedSave("2026/11/25/00/00", true, emptyList()), edit.saves.last())
+        host.capture("exam-result-without-kept-session")
+    }
+
     private fun withApp(block: (DemoUiHost) -> Unit) {
         val host = DemoUiHost(compose, testName.methodName)
+        var failure: Throwable? = null
         try {
             host.start()
             block(host)
-        } catch (failure: Throwable) {
-            try { host.capture("failure") } catch (diagnostic: Throwable) { failure.addSuppressed(diagnostic) }
-            throw failure
+        } catch (thrown: Throwable) {
+            failure = thrown
+            try { host.capture("failure") } catch (diagnostic: Throwable) { thrown.addSuppressed(diagnostic) }
+            throw thrown
         } finally {
-            host.close()
+            try {
+                host.close()
+            } catch (closing: Throwable) {
+                // A failed test reports its own failure, not the cleanup's.
+                failure?.addSuppressed(closing) ?: throw closing
+            } finally {
+                compose.mainClock.autoAdvance = true
+            }
         }
     }
 
@@ -3664,6 +3831,8 @@ class MainFlowUiTest {
         private val EXAM = LocalDate.of(2027, 1, 11)
         private const val PLAN_LIST_HEADING = "어떤 계획을 볼까요?"
         private const val ADJUSTMENT_TITLE = "일정 조정"
+        private const val KEPT_NOTICE = "남은 공부 시간이 없는 일정은 시험일 뒤에 있어도 그대로 둬요."
+        private const val REASSESSMENT_HISTORY_EMPTY_TEXT = "아직 재진단 기록이 없어요."
         private const val PERCENT_ERROR = "진행률을 0에서 100 사이의 정수(%)로 적어 주세요."
         private const val EDIT_INPUTS = "입력 바꿔 새 계획 만들기"
         private const val TOPIC_TOTALS = "topic-totals"
