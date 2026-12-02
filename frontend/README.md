@@ -229,7 +229,7 @@ implemented.
 - The topic budgets from `feat/p10-topic-budget` are merged. Diagnosed live
   plans use free time in continuous stretches of at least 30 minutes; with six
   or more study dates the backend keeps recovery time and a final review (P9,
-  see the root README). The backend sets each date's total and splits it across
+  see [P9 v2 results](../docs/iter5-plan-quality/P9_V2_RESULTS.md)). The backend sets each date's total and splits it across
   topics by score. The demo planner fills every such free minute locally. Android displays the
   returned study rows through the existing plan screen.
 - **Remaining study re-plan.** The [backend batch endpoint](../backend/FRONTEND_INTEGRATION_GUIDE.md#remaining-work-re-planning)
@@ -2041,6 +2041,13 @@ older servers show **서버 업데이트가 필요해요** and never substitute 
   in [Validation errors](#validation-errors), with retry and “입력 수정하기”. It
   does not open the demo shortfall screen; the warning-origin exam-date editor
   remains demo-only.
+- Open question: whether learners mean the entered study time as a limit or a
+  target, and how they prefer work spread across weekdays. Plans currently
+  use the usable entered time, less P9 recovery time where it applies; user
+  testing has not settled this.
+- Proven insufficient time is explained only in the free-text 422
+  `error.message`; whether to add structured shortfall fields to the API is
+  undecided.
 - Validation wording depends on the backend's free-text `error.message`. If that
   text changes, the app shows the neutral fallback until the mapping is updated.
 - The app shows them under “계획 요약” in a plain gray box, without the AI tag, so the label does not claim model authorship.
