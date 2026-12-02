@@ -2664,8 +2664,10 @@ class PlanFormViewModel(
     /**
      * Reads the selected plan's latest saved rows when it needs a reload; a second call while
      * reading does nothing. Never resends the adjustment. Returns whether a request was sent.
+     * [fromAdjustment] is false for a reload started elsewhere, which leaves no 불러왔어요 for the
+     * adjustment screen to show later.
      */
-    fun reloadPlan(): Boolean {
+    fun reloadPlan(fromAdjustment: Boolean = true): Boolean {
         _freeTimeSearch.value = null
         if (generating || busy || !storageReady) return false
         val plan = selectedPlan()?.takeIf { it.recovery == PlanRecovery.ReloadRequired } ?: return false
@@ -2682,7 +2684,9 @@ class PlanFormViewModel(
                         )
                     }
                     pendingAdjustment = null
-                    _adjustment.update { it.copy(failedScheduleId = null, state = AdjustmentState.Reloaded) }
+                    _adjustment.update {
+                        it.copy(failedScheduleId = null, state = if (fromAdjustment) AdjustmentState.Reloaded else AdjustmentState.Idle)
+                    }
                     commit(_plans.value)
                 }
                 ReloadOutcome.Missing -> {

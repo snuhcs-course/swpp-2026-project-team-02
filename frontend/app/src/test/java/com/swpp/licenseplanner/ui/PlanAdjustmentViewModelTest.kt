@@ -828,6 +828,16 @@ class PlanAdjustmentViewModelTest {
         assertTrue(vm.plan(1).canAdjust)
     }
 
+    @Test fun aReloadStartedFromAPlanViewLeavesNoReloadedBannerForTheAdjustmentScreen() = runTest(dispatcher) {
+        val adjustment = FakeAdjustment()
+        val vm = failA(ApiError.PlanConflict, adjustment)
+        adjustment.reloads += ReloadOutcome.Loaded(movedA)
+        assertTrue(vm.selectPlan(1) && vm.reloadPlan(fromAdjustment = false))
+        advanceUntilIdle()
+        assertTrue(vm.plan(1).canAdjust)
+        assertEquals(AdjustmentSelection(1, null, AdjustmentState.Idle), vm.adjustment.value)
+    }
+
     @Test fun demoPlansNeverOfferAReload() {
         val demo = SessionPlan.register(1, routeRequest, StudyPlanResponse(listOf(routeRow("study-1", at(19, 0)))), true)
             .copy(recovery = PlanRecovery.ReloadRequired)

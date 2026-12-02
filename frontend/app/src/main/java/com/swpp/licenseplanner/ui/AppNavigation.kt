@@ -724,7 +724,7 @@ fun AppNavigation(
                 onResume = ::resumeDraft,
                 onCreate = ::createPlan,
                 onAdjust = { nav.fromHome(Routes.PLAN_LIST) },
-                onReloadPlan = { ordinal -> if (viewModel.selectPlan(ordinal)) viewModel.reloadPlan() },
+                onReloadPlan = { ordinal -> if (viewModel.selectPlan(ordinal)) viewModel.reloadPlan(fromAdjustment = false) },
                 onOpenPlan = { ordinal ->
                     viewModel.openSavedPlan(ordinal)
                     nav.go(Routes.planDetail(ordinal))
@@ -1221,7 +1221,7 @@ fun AppNavigation(
                     onRename = { renameDialog = true },
                     onDelete = { deleteDialog = true },
                     reload = planReload(plan, detailAdjustment),
-                    onReload = { if (viewModel.selectPlan(plan.ordinal)) viewModel.reloadPlan() },
+                    onReload = { if (viewModel.selectPlan(plan.ordinal)) viewModel.reloadPlan(fromAdjustment = false) },
                 ))
                 if (renameDialog) RenamePlanDialog(plan.displayName, onCancel = { renameDialog = false }) { name ->
                     if (viewModel.renamePlan(plan.ordinal, name)) renameDialog = false
