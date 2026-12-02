@@ -44,7 +44,6 @@ import com.swpp.licenseplanner.domain.SessionPlan
 import com.swpp.licenseplanner.domain.Question
 import com.swpp.licenseplanner.domain.StudyCheckIn
 import com.swpp.licenseplanner.domain.StudyCheckInStatus
-import com.swpp.licenseplanner.domain.UNKNOWN_LABEL
 import com.swpp.licenseplanner.domain.UNKNOWN_KEY
 import com.swpp.licenseplanner.domain.Weekday
 import com.swpp.licenseplanner.domain.WireDateTime
@@ -1475,11 +1474,11 @@ class MainFlowUiTest {
     @Test
     fun savedQuizResumesTheSameQuestionAfterAFailedWriteAndLocalRetry() = withApp { host ->
         startQuestions(host)
-        click(UNKNOWN_LABEL)
+        click(UNKNOWN_CHOICE_LABEL)
         click("다음")
-        click(UNKNOWN_LABEL)
+        click(UNKNOWN_CHOICE_LABEL)
         click("다음")
-        click(UNKNOWN_LABEL)
+        click(UNKNOWN_CHOICE_LABEL)
         val expected = host.viewModel.form.value
         val question = expected.questions[2]
         leaveQuizForCertification()
@@ -1515,7 +1514,7 @@ class MainFlowUiTest {
         resumeFromCalendar()
         show(question.prompt)
         show("${expected.questions.size}문항 중 3번째")
-        compose.onNodeWithText(UNKNOWN_LABEL).assertIsSelected()
+        compose.onNodeWithText(UNKNOWN_CHOICE_LABEL).assertIsSelected()
         assertEquals(expected, host.viewModel.form.value)
         host.capture("draft-quiz-resumed")
         pressBack()
@@ -1640,7 +1639,7 @@ class MainFlowUiTest {
         click(firstChoice)
         click("다음")
         show("${questions.size}문항 중 2번째")
-        click(UNKNOWN_LABEL)
+        click(UNKNOWN_CHOICE_LABEL)
         click("이전 문항")
         show("${questions.size}문항 중 1번째")
         show(questions[0].prompt)
@@ -1649,7 +1648,7 @@ class MainFlowUiTest {
         compose.onAllNodesWithText("다음").assertCountEquals(1)
         click("다음")
         show("${questions.size}문항 중 2번째")
-        compose.onNodeWithText(UNKNOWN_LABEL).assertIsSelected()
+        compose.onNodeWithText(UNKNOWN_CHOICE_LABEL).assertIsSelected()
         assertEquals(1, host.questionCalls.get())
     }
 
@@ -1657,9 +1656,9 @@ class MainFlowUiTest {
     fun closingAnsweredQuizAsksAndReopeningKeepsAnswersWithoutReloading() = withApp { host ->
         startQuestions(host)
         val questions = host.viewModel.form.value.questions
-        click(UNKNOWN_LABEL)
+        click(UNKNOWN_CHOICE_LABEL)
         click("다음")
-        click(UNKNOWN_LABEL)
+        click(UNKNOWN_CHOICE_LABEL)
         click("다음")
         show("${questions.size}문항 중 3번째")
         clickDescription("닫기")
@@ -1678,7 +1677,7 @@ class MainFlowUiTest {
         click("예시 문항 풀기")
         show("${questions.size}문항 중 1번째")
         show(questions[0].prompt)
-        compose.onNodeWithText(UNKNOWN_LABEL).assertIsSelected()
+        compose.onNodeWithText(UNKNOWN_CHOICE_LABEL).assertIsSelected()
         assertEquals(answers, host.viewModel.form.value.answers)
         assertEquals(1, host.questionCalls.get())
     }
@@ -1758,7 +1757,7 @@ class MainFlowUiTest {
         host.recreate()
         resumeFromCalendar()
         show("예시 문항 결과")
-        show("3문항 중 1문항 정답. ‘모르겠음’은 0점이에요.")
+        show("3문항 중 1문항 정답. ‘잘 모르겠어요’는 0점이에요.")
         show("단원별 예시 문항 점수예요. 공부 계획의 단원 구분은 이 결과와 다를 수 있어요.")
         show("문항별 결과")
         for (description in listOf("문항 1 정답", "문항 2 오답, 내 답 B. 둘째 선택지, 정답 C. 셋째 선택지",
@@ -1943,7 +1942,7 @@ class MainFlowUiTest {
         awaitQuestions(host)
         compose.onNodeWithText("다음").assertIsNotEnabled().performClick()
         show("${host.viewModel.form.value.questions.size}문항 중 1번째")
-        click(UNKNOWN_LABEL)
+        click(UNKNOWN_CHOICE_LABEL)
         compose.onNodeWithText("다음").assertIsEnabled()
         answerAll(host)
         click("공부 시간 정하기")
@@ -1964,7 +1963,7 @@ class MainFlowUiTest {
         val normal = first.answerChoices.entries.first().value
         click(normal)
         compose.onNodeWithText(normal).assertIsSelected()
-        click(UNKNOWN_LABEL)
+        click(UNKNOWN_CHOICE_LABEL)
         assertUnknownOnly(normal)
         click("다음")
         show(questions[1].prompt)
@@ -3049,15 +3048,15 @@ class MainFlowUiTest {
         return snapshot
     }
 
-    /** 「다시 진단하기」 on the shown plan, every example answered 「모르겠음」, then the results' preview. */
+    /** 「다시 진단하기」 on the shown plan, every example answered 「잘 모르겠어요」, then the results' preview. */
     private fun reassessToPreview(host: DemoUiHost) {
         clickPlanAction("다시 진단하기")
         val questions = com.swpp.licenseplanner.data.DemoReassessmentFixture.questions
         for ((index, item) in questions.withIndex()) {
             waitForText(item.question.prompt)
             show("${questions.size}문항 중 ${index + 1}번째")
-            click(UNKNOWN_LABEL)
-            compose.onNodeWithText(UNKNOWN_LABEL).assertIsSelected()
+            click(UNKNOWN_CHOICE_LABEL)
+            compose.onNodeWithText(UNKNOWN_CHOICE_LABEL).assertIsSelected()
             click(if (index == questions.lastIndex) "결과 보기" else "다음")
         }
         waitForText("다시 진단 결과")
@@ -3148,7 +3147,7 @@ class MainFlowUiTest {
         compose.onNode(hasTestTag(tag)).performClick()
     }
 
-    /** The seeded demo plan's detail page, then a self-assessment answered 「모르겠음」 and confirmed from the calendar preview. */
+    /** The seeded demo plan's detail page, then a self-assessment answered 「잘 모르겠어요」 and confirmed from the calendar preview. */
     private fun confirmDemoSelfAssessment(host: DemoUiHost) {
         host.deviceMinute = LocalDate.of(2026, 11, 16).atStartOfDay()
         val rows = listOf(
@@ -3765,14 +3764,14 @@ class MainFlowUiTest {
         for ((index, question) in questions.withIndex()) {
             show(question.prompt)
             show("${questions.size}문항 중 ${index + 1}번째")
-            show("예시로 만든 문항이에요. 실제 기출이나 검증된 진단이 아니에요. 모르면 ‘모르겠음’을 골라 주세요. 0점으로 계산돼요.")
-            click(UNKNOWN_LABEL)
-            compose.onNodeWithText(UNKNOWN_LABEL).assertIsSelected()
+            show("예시로 만든 문항이에요. 실제 기출이나 검증된 진단이 아니에요. 모르면 ‘잘 모르겠어요’를 골라 주세요. 0점으로 계산돼요.")
+            click(UNKNOWN_CHOICE_LABEL)
+            compose.onNodeWithText(UNKNOWN_CHOICE_LABEL).assertIsSelected()
             compose.onAllNodes(isSelected()).assertCountEquals(1)
             click(if (index == questions.lastIndex) "결과 보기" else "다음")
         }
         show("예시 문항 결과")
-        show("${questions.size}문항 중 0문항 정답. ‘모르겠음’은 0점이에요.")
+        show("${questions.size}문항 중 0문항 정답. ‘잘 모르겠어요’는 0점이에요.")
     }
 
     private fun generatePlan(host: DemoUiHost) {
@@ -3846,7 +3845,7 @@ class MainFlowUiTest {
     }
 
     private fun assertUnknownOnly(normal: String) {
-        compose.onNodeWithText(UNKNOWN_LABEL).assertIsSelected()
+        compose.onNodeWithText(UNKNOWN_CHOICE_LABEL).assertIsSelected()
         compose.onNodeWithText(normal).assertIsNotSelected()
         compose.onAllNodes(isSelected()).assertCountEquals(1)
     }
@@ -4117,6 +4116,7 @@ class MainFlowUiTest {
 
     companion object {
         private val EXAM = LocalDate.of(2027, 1, 11)
+        private const val UNKNOWN_CHOICE_LABEL = "잘 모르겠어요"
         private const val PLAN_LIST_HEADING = "어떤 계획을 볼까요?"
         private const val ADJUSTMENT_TITLE = "일정 조정"
         private const val KEPT_NOTICE = "남은 공부 시간이 없는 일정은 시험일 뒤에 있어도 그대로 둬요."
