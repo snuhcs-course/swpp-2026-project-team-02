@@ -2,6 +2,7 @@ import copy
 import itertools
 import json
 import unittest
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from unittest.mock import patch
 
@@ -118,6 +119,13 @@ class UsableCapacityTests(unittest.TestCase):
                          [(at(MONDAY, 19, 15), at(MONDAY, 20, 30))])
         with self.assertRaisesRegex(ValueError, "NOT_ENOUGH_TIME: 76 planned minutes exceed 75"):
             generate_schedule(request, CERT, stats, minutes(("2026/10/19", CHARTS, 76)))
+
+    def test_time_before_the_earliest_start_is_not_usable(self):
+        request = make_request(start=at(MONDAY, 0), exam=at(MONDAY + timedelta(days=1), 0),
+                               windows={"monday": [{"start": "18:00", "end": "21:00"}]})
+
+        self.assertEqual(usable_minutes_by_date(replace(request, earliest_start=at(MONDAY, 19, 7)))[MONDAY], 110)
+        self.assertEqual(usable_minutes_by_date(replace(request, earliest_start=at(MONDAY, 17)))[MONDAY], 180)
 
     def test_nested_and_adjacent_busy_periods_are_subtracted_once(self):
         windows = {"monday": [{"start": "18:00", "end": "21:00"}]}

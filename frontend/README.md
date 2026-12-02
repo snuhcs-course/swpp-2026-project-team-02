@@ -227,9 +227,10 @@ implemented.
   available/assigned time, and a link from an adjustment's original position to
   its destination. The HE branch's review rounds were not merged.
 - The topic budgets from `feat/p10-topic-budget` are merged. Diagnosed live
-  plans use every free minute in continuous stretches of at least 30 minutes.
-  The backend sets each date's total and splits it across topics by score. The
-  demo planner fills the same free minutes locally. Android displays the
+  plans use free time in continuous stretches of at least 30 minutes; with six
+  or more study dates the backend keeps recovery time and a final review (P9,
+  see the root README). The backend sets each date's total and splits it across
+  topics by score. The demo planner fills every such free minute locally. Android displays the
   returned study rows through the existing plan screen.
 - **Remaining study re-plan.** The [backend batch endpoint](../backend/FRONTEND_INTEGRATION_GUIDE.md#remaining-work-re-planning)
   is implemented on this branch. The Android flow is available for new and
@@ -498,7 +499,7 @@ about the model or the deployed server.
 | `live` | Yes | `GET /certifications/computer_specialist_level_2/questions` | `POST /study-plans` (OpenRouter `openai/gpt-6-luna`, server-side) | `POST /schedules/adjust`; `GET /study-plans` only to reload the selected plan |
 
 **Use `demo` for evaluation without a backend.** Its plans are a demonstration
-calculation, not backend or AI output. Demo workload: like a live plan, it
+calculation, not backend or AI output. Demo workload: it
 fills free stretches of at least 30 continuous minutes inside the entered
 windows and preparation period, outside imported busy rows. Adjacent topic
 blocks form one session and can each be shorter than 30 minutes. It splits
@@ -2029,8 +2030,9 @@ older servers show **서버 업데이트가 필요해요** and never substitute 
 - Unsaved form edits are held in memory. An explicitly saved creation draft and
   the generated-plan list can be reopened on the same device.
 - Live plans pass through the OpenRouter Luna model, but with the 18 reviewed
-  questions it decides neither the amount nor the dates: the backend fills every
-  usable entered minute and splits it by score. A model failure or timeout still
+  questions it decides neither the amount nor the dates: the backend sets each
+  date's minutes from the usable entered time, keeping P9 recovery time on plans
+  with six or more study dates, and splits them by score. A model failure or timeout still
   fails generation, and unreviewed questions still need model classification.
 - Demo plans follow the local rule in [Flavors](#flavors). They fill every free
   minute and are not an estimate of the preparation the exam needs. The

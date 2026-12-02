@@ -63,7 +63,7 @@ def _entered_free_segments_by_day(request: PlanRequest) -> dict[date, list[tuple
     final_day = request.exam_date.date()
     while current_day <= final_day:
         day_start = datetime.combine(current_day, time())
-        lower = max(day_start, request.preparation_start)
+        lower = max(day_start, request.preparation_start, request.earliest_start or request.preparation_start)
         upper = min(day_start + timedelta(days=1), request.exam_date)
         day_segments: list[tuple[datetime, datetime]] = []
         for window_start, window_end in (context.windows_for(current_day) if context else ()):

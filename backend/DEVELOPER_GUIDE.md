@@ -98,7 +98,7 @@ API를 실행하는 명령은 `python api_server.py`입니다. 기본 서버 설
 
 ## License Planner
 
-License Planner MVP는 자기평가, 문항별 시험 결과, 준비 기간, 기존 일정을 받아 취약 토픽을 먼저 배치한 학습 일정을 CSV로 반환합니다. 날짜·시간 형식은 `YYYY/MM/DD/HH/MM`입니다. OpenRouter Agent는 도구 호출 순서를 진행하고 검토되지 않은 문항의 토픽만 분류하며, 공부량·날짜·분은 정하지 않습니다. 진단 요청에서는 BE가 날짜별 가용 시간을 모두 학습량으로 쓰고, P10 v2가 그 날짜별 합계 안에서 진단 점수 기반 토픽 예산을 계산하며, Python 코드가 시간표·기존 일정과 실제 배치 결과의 약점 순서를 검증합니다.
+License Planner MVP는 자기평가, 문항별 시험 결과, 준비 기간, 기존 일정을 받아 취약 토픽을 먼저 배치한 학습 일정을 CSV로 반환합니다. 날짜·시간 형식은 `YYYY/MM/DD/HH/MM`입니다. OpenRouter Agent는 도구 호출 순서를 진행하고 검토되지 않은 문항의 토픽만 분류하며, 공부량·날짜·분은 정하지 않습니다. 진단 요청에서는 BE가 날짜별 가용 시간에서 학습량을 정하고(학습일이 6일 이상이면 `plan_quality.py`가 회복용 빈 날짜·마지막 날 60분·마감 복습을 남김), P10 v2가 그 날짜별 합계 안에서 진단 점수 기반 토픽 예산을 계산하며, Python 코드가 시간표·기존 일정과 실제 배치 결과의 약점 순서를 검증합니다.
 
 ## 현재 구현 범위
 
@@ -537,7 +537,7 @@ CLI는 오류를 stderr에 `ERROR: 메시지` 형식으로 출력하고 종료 �
 | `schedule_adjuster/models.py` | 일정 행, 조정 요청, 결과, 도구 trace 데이터 객체 |
 | `schedule_adjuster/csv_io.py` | CSV 파싱/검증 및 출력 CSV 생성 |
 | `schedule_adjuster/schedule_logic.py` | ID 판정, 기간 충돌 검사, 사용자 가능 시간 안에서 공부 일정 이동, 외부 일정 제거 규칙 |
-| `schedule_adjuster/remaining_study.py` | 여러 공부 일정의 남은 분을 원래 순서대로 가장 이른 빈 가능 구간에 통째로 배치하는 결정적 일괄 규칙(API `mode: "remaining"`, 모델 없음) |
+| `schedule_adjuster/remaining_study.py` | 여러 공부 일정의 남은 분을 원래 순서대로 가장 이른 빈 가능 구간에 통째로 배치하되, 기간이 충분하면 새 계획과 같은 회복 시간(`plan_quality.replan_reserves`)을 먼저 비워 두는 결정적 일괄 규칙(API `mode: "remaining"`, 모델 없음) |
 | `schedule_adjuster/availability.py` | 공유 개인 시간 JSON 로드 및 형식 검증 |
 | `schedule_adjuster/tools.py` | Agent 도구 함수, 입력 검증, 도구 스키마 및 호출 이력 |
 | `schedule_adjuster/agent.py` | OpenRouter function calling ReAct 루프 |

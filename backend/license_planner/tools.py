@@ -191,7 +191,7 @@ class PlannerTools:
                              daily_minutes: list[dict[str, Any]] | None = None) -> dict[str, Any] | str:
         """입력 값: 레거시 날짜·주제별 입력 (진단 요청에서는 두 인자 모두 무시)
         출력 값: 공부 일정 목록 또는 일정 생성 오류 메시지
-        기능: 진단 요청은 날짜별 가용 시간을 모두 쓰고, 레거시 제안은 검증 후 가용 시간 안에 배치합니다.
+        기능: 진단 요청은 날짜별 가용 시간에서 학습량을 정하고(학습일이 많으면 회복용 시간을 남김), 레거시 제안은 검증 후 가용 시간 안에 배치합니다.
         """
         if not self.results_analyzed:
             return "PREREQUISITE: call analyze_exam_results before build_study_schedule."

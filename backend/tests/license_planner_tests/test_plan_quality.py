@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 
 from license_planner.models import PlanRequest, ProblemResult, StudyBlock
 from license_planner.plan_quality import (MAX_SESSION_MINUTES, MIN_DATES_FOR_BUFFER, add_final_review,
-                                          final_window_dates, split_long_blocks)
+                                          final_window_dates, replan_reserves, split_long_blocks)
 from license_planner.tools import PlannerTools
 from license_planner.user_availability import parse_weekly_availability
 from schedule_adjuster.models import ScheduleEntry
@@ -126,6 +126,25 @@ class PlanQualityIntegrationTests(unittest.TestCase):
         target = next(e for e in moved if e.schedule_id == first.schedule_id)
         self.assertGreater(target.start_datetime, first.start_datetime)
         self.assertLessEqual(target.end_datetime, request.exam_date)
+
+
+class ReplanReserveTests(unittest.TestCase):
+    @staticmethod
+    def evenings(days, start=datetime(2026, 11, 9)):
+        return [(start + timedelta(days=i, hours=18), start + timedelta(days=i, hours=20)) for i in range(days)]
+
+    def test_short_periods_and_short_free_time_reserve_nothing(self):
+        self.assertEqual(replan_reserves(self.evenings(MIN_DATES_FOR_BUFFER - 1)), [(None, frozenset())])
+        brief = [(start, start + timedelta(minutes=25)) for start, _ in self.evenings(10)]
+        self.assertEqual(replan_reserves(brief), [(None, frozenset())])
+
+    def test_a_long_period_reserves_the_tail_and_every_fourth_date_before_the_final_window(self):
+        reserves = replan_reserves(self.evenings(14))
+        self.assertEqual(reserves[-1], (None, frozenset()))
+        (full_start, dates), (tail_start, none) = reserves[:2]
+        self.assertEqual((full_start, tail_start), (datetime(2026, 11, 22, 19), datetime(2026, 11, 22, 19)))
+        self.assertEqual(sorted(day.strftime("%m/%d") for day in dates), ["11/10", "11/14", "11/18"])
+        self.assertEqual(none, frozenset())
 
 
 if __name__ == "__main__":

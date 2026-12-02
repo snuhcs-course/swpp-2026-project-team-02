@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from fractions import Fraction
 
 from schedule_adjuster.models import ScheduleEntry
@@ -37,8 +37,13 @@ def final_window_dates(workload: list[dict]) -> set[str]:
     return chosen
 
 
-def _buffered_workloads(workload: list[dict], segments_by_day: dict[date, list[tuple[datetime, datetime]]]):
-    """Reserve the tail of the last continuous interval, even across midnight."""
+def reserve_options(workload: list[dict], segments_by_day: dict[date, list[tuple[datetime, datetime]]]):
+    """Yield (buffer_start, buffer_dates): the recovery time a plan keeps free.
+
+    The tail of the last continuous interval, even across midnight, starts at
+    buffer_start. buffer_dates are the dates kept free before the final window
+    and may be empty.
+    """
     segments = [segment for day in sorted(segments_by_day) for segment in segments_by_day[day]]
     start, end = segments[-1]
     for earlier_start, earlier_end in reversed(segments[:-1]):
@@ -55,6 +60,15 @@ def _buffered_workloads(workload: list[dict], segments_by_day: dict[date, list[t
         if buffer_start in tried or (end - buffer_start).total_seconds() / 60 >= review_window_minutes:
             continue
         tried.add(buffer_start)
+        earlier = [item for item in workload if item["date"] < buffer_start.strftime("%Y/%m/%d")]
+        final = final_window_dates(earlier)
+        early = [item for item in earlier if item["date"] not in final]
+        yield buffer_start, {item["date"] for back, item in enumerate(reversed(early)) if back % BUFFER_EVERY == 0}
+
+
+def _buffered_workloads(workload: list[dict], segments_by_day: dict[date, list[tuple[datetime, datetime]]]):
+    """Workloads that leave the reserved tail and, when there are any, the buffer dates free."""
+    for buffer_start, buffers in reserve_options(workload, segments_by_day):
         late_only = []
         for item in workload:
             day = datetime.strptime(item["date"], "%Y/%m/%d").date()
@@ -62,13 +76,43 @@ def _buffered_workloads(workload: list[dict], segments_by_day: dict[date, list[t
                             for left, right in segments_by_day[day] if left < buffer_start)
             if remaining:
                 late_only.append({**item, "minutes": remaining})
-        earlier = [item for item in workload if item["date"] < buffer_start.strftime("%Y/%m/%d")]
-        final = final_window_dates(earlier)
-        early = [item for item in earlier if item["date"] not in final]
-        buffers = {item["date"] for back, item in enumerate(reversed(early)) if back % BUFFER_EVERY == 0}
         if buffers:
             yield buffer_start, [item for item in late_only if item["date"] not in buffers]
         yield buffer_start, late_only
+
+
+def replan_reserves(free: list[tuple[datetime, datetime]]) -> list[tuple[datetime | None, frozenset[date]]]:
+    """Reserves a re-plan tries over its sorted free intervals: full, tail only, then none.
+
+    Each item is (buffer_start, buffer_dates); (None, empty) reserves nothing.
+    Only continuous free time of at least MIN_STUDY_SESSION counts, and fewer
+    than MIN_DATES_FOR_BUFFER usable dates reserve nothing, as for new plans.
+    """
+    chains: list[list[datetime]] = []
+    for start, end in free:
+        if chains and start <= chains[-1][1]:
+            chains[-1][1] = max(chains[-1][1], end)
+        else:
+            chains.append([start, end])
+    segments_by_day: dict[date, list[tuple[datetime, datetime]]] = {}
+    for start, end in chains:
+        if end - start < MIN_STUDY_SESSION:
+            continue
+        while start < end:  # a kept chain contributes each minute to its own date
+            midnight = datetime.combine(start.date() + timedelta(days=1), time())
+            segments_by_day.setdefault(start.date(), []).append((start, min(end, midnight)))
+            start = midnight
+    workload = [{"date": day.strftime("%Y/%m/%d"), "minutes": sum(int((right - left).total_seconds() // 60)
+                                                                for left, right in segments)}
+                for day, segments in sorted(segments_by_day.items())]
+    reserves: list[tuple[datetime | None, frozenset[date]]] = []
+    if len(workload) >= MIN_DATES_FOR_BUFFER:
+        for buffer_start, buffers in reserve_options(workload, segments_by_day):
+            if buffers:
+                reserves.append((buffer_start, frozenset(datetime.strptime(day, "%Y/%m/%d").date()
+                                                         for day in buffers)))
+            reserves.append((buffer_start, frozenset()))
+    return [*reserves, (None, frozenset())]
 
 
 def _study_entries(schedule: list[StudyBlock]) -> tuple[ScheduleEntry, ...]:

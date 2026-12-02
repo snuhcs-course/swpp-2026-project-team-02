@@ -4,7 +4,8 @@ from datetime import datetime
 from pathlib import Path
 
 from schedule_adjuster.csv_io import parse_schedule_rows, render_schedule_csv
-from schedule_adjuster.remaining_study import RemainingSession, place_remaining_sessions, validate_remaining_destinations
+from schedule_adjuster.remaining_study import (RemainingSession, place_remaining_sessions,
+                                               preview_remaining_placements, validate_remaining_destinations)
 from study_availability import parse_availability_context
 
 # Monday 2026/11/16 starts the plan; the week of 2026/11/23 is replaced by an empty week.
@@ -203,6 +204,94 @@ class RemainingPlacementTests(unittest.TestCase):
         for name, instructions in cases.items():
             with self.subTest(name), self.assertRaises(ValueError):
                 place(entries(), *instructions)
+
+
+DAILY = parse_availability_context({"weekly_availability": {
+    day: [{"start": "18:00", "duration_minutes": 120}]
+    for day in ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")}})
+HOUR_ROWS = [row(f"study-{number}", f"2026/11/{10 + (number - 1) // 2:02d}/{18 + (number - 1) % 2}/00",
+                 f"2026/11/{10 + (number - 1) // 2:02d}/{19 + (number - 1) % 2}/00", f"주제 {number}")
+             for number in range(1, 13)]
+TODAY = datetime(2026, 11, 17, 17, 0)
+
+
+def replan(count, exam, availability=DAILY):
+    """Re-plan the first ``count`` hour-long rows, from the day after the last of them."""
+    result = place_remaining_sessions(
+        entries(HOUR_ROWS), tuple(RemainingSession(f"study-{n}", 60, f"study-{n}") for n in range(1, count + 1)),
+        availability=availability, preparation_start=datetime(2026, 11, 10, 0, 0), exam_date=exam,
+        replan_from=TODAY, now=TODAY)
+    return {e.schedule_id: e.start_datetime.strftime("%m/%d %H:%M") for e in result
+            if int(e.schedule_id.removeprefix("study-")) <= count}
+
+
+class ReplanRecoveryTests(unittest.TestCase):
+    def test_a_long_period_keeps_buffer_dates_free(self):
+        # Fourteen usable dates: the buffer dates are 11/18, 11/22 and 11/26.
+        placed = replan(3, datetime(2026, 12, 1, 0, 0))
+        self.assertEqual(placed, {"study-1": "11/17 18:00", "study-2": "11/17 19:00", "study-3": "11/19 18:00"})
+
+    def test_the_last_hour_before_the_exam_is_kept_while_everything_else_fits(self):
+        # Six usable dates: 11/20 is a buffer date and 11/22 19:00 is the reserved tail.
+        placed = replan(9, datetime(2026, 11, 23, 0, 0))
+        self.assertEqual(list(placed.values()), [
+            "11/17 18:00", "11/17 19:00", "11/18 18:00", "11/18 19:00", "11/19 18:00", "11/19 19:00",
+            "11/21 18:00", "11/21 19:00", "11/22 18:00"])
+        self.assertEqual([f"study-{n}" for n in range(1, 10)], list(placed))
+
+    def test_buffer_dates_are_used_before_the_tail_when_the_full_reserve_does_not_fit(self):
+        placed = replan(10, datetime(2026, 11, 23, 0, 0))
+        self.assertEqual(sorted(placed.values()), [f"11/{day} {hour}:00" for day in range(17, 22)
+                                                  for hour in (18, 19)])
+
+    def test_a_tight_re_plan_uses_all_the_time_as_before(self):
+        placed = replan(12, datetime(2026, 11, 23, 0, 0))
+        self.assertEqual(sorted(placed.values()), [f"11/{day} {hour}:00" for day in range(17, 23)
+                                                  for hour in (18, 19)])
+        self.assertEqual(list(placed.values()), sorted(placed.values()))
+
+    def test_a_short_period_keeps_no_buffer(self):
+        # Five usable dates are below the threshold, so the earliest times are used.
+        placed = replan(3, datetime(2026, 11, 22, 0, 0))
+        self.assertEqual(list(placed.values()), ["11/17 18:00", "11/17 19:00", "11/18 18:00"])
+        self.assertEqual(replan(5, datetime(2026, 11, 22, 0, 0))["study-5"], "11/19 18:00")
+
+    def test_confirmed_destinations_may_use_reserved_time(self):
+        schedule = entries(HOUR_ROWS[:2])
+        result = validate_remaining_destinations(
+            schedule, (RemainingSession("study-1", 60, "study-1", datetime(2026, 11, 18, 18, 0)),
+                       RemainingSession("study-2", 60, "study-2", datetime(2026, 11, 22, 19, 0))),
+            availability=DAILY, preparation_start=datetime(2026, 11, 10, 0, 0),
+            exam_date=datetime(2026, 11, 23, 0, 0), replan_from=TODAY, now=TODAY)
+        self.assertEqual(as_rows(result)["study-2"][:2], ("2026/11/22/19/00", "2026/11/22/20/00"))
+
+    def test_preview_pieces_are_at_most_an_hour_and_avoid_the_reserve(self):
+        availability = parse_availability_context({"weekly_availability": {
+            day: [{"start": "18:00", "duration_minutes": 90}]
+            for day in ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")}})
+        source = entries([row("study-1", "2026/11/16/18/00", "2026/11/16/20/30", "주제")])[0]
+        _, placements = preview_remaining_placements(
+            entries([row("study-1", "2026/11/16/18/00", "2026/11/16/20/30", "주제")]), ((source, 150),),
+            availability=availability, preparation_start=datetime(2026, 11, 10, 0, 0),
+            exam_date=datetime(2026, 12, 1, 0, 0), replan_from=TODAY, now=TODAY, first_new_study_id=2)
+        pieces = [(item.entry.start_datetime, item.entry.end_datetime) for item in placements]
+        self.assertEqual(sum(int((end - start).total_seconds() // 60) for start, end in pieces), 150)
+        self.assertTrue(all(30 <= (end - start).total_seconds() / 60 <= 60 for start, end in pieces))
+        self.assertTrue(all(item.entry.topic == "주제" and item.source_schedule_id == "study-1"
+                            for item in placements))
+        self.assertNotIn(datetime(2026, 11, 18).date(), {start.date() for start, _ in pieces})
+
+    def test_preview_without_a_reserve_still_splits_into_long_pieces(self):
+        availability = parse_availability_context({"weekly_availability": {
+            day: [{"start": "18:00", "duration_minutes": 90}]
+            for day in ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")}})
+        schedule = entries([row("study-1", "2026/11/16/18/00", "2026/11/16/20/30", "주제")])
+        _, placements = preview_remaining_placements(
+            schedule, ((schedule[0], 150),), availability=availability,
+            preparation_start=datetime(2026, 11, 10, 0, 0), exam_date=datetime(2026, 11, 22, 0, 0),
+            replan_from=TODAY, now=TODAY, first_new_study_id=2)
+        self.assertEqual([int((item.entry.end_datetime - item.entry.start_datetime).total_seconds() // 60)
+                          for item in placements], [90, 60])
 
 
 if __name__ == "__main__":

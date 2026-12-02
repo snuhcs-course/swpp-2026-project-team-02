@@ -12,7 +12,8 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from api_admission import AdmissionLimiter, DETERMINISTIC_EDIT_BUCKET, DETERMINISTIC_EDIT_MODES, REASSESSMENT_PREVIEW_BUCKET
-from api_service import (adjust_schedule, create_study_plan, delete_study_plan, owner_plan_store, read_availability,
+from api_service import (adjust_schedule, create_study_plan, current_korea_minute, delete_study_plan, owner_plan_store,
+                         read_availability,
                          read_study_plan_csv, write_availability, list_study_plans)
 from assessment_service import (AssessmentConfigurationError, get_public_certifications,
                                 get_public_questions, get_reassessment_questions)
@@ -426,7 +427,8 @@ def make_handler(config: dict[str, Any], admission: AdmissionLimiter | None = No
                         return
                     raise
                 if method == "POST" and path == f"{API_PREFIX}/study-plans":
-                    result = create_study_plan(payload, store, shared_availability=shared_availability)
+                    result = create_study_plan(payload, store, shared_availability=shared_availability,
+                                               now=current_korea_minute())
                 elif is_adjustment:
                     # Classify only the exact read-only request after bounded JSON decoding.
                     mode = payload.get("mode")

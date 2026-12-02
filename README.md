@@ -130,13 +130,23 @@ plans and the release verification sequence.
 - **Not enough study time:** proven infeasibility returns HTTP 422 with capacity,
   topic basis and recovery advice in `error.message`; the live app presents it in
   Korean. A richer structured shortfall schema remains an open decision.
-- **How much available time a plan uses:** assessed live plans and demo plans
-  fill entered windows after subtracting calendar conflicts and discarding free
-  stretches shorter than 30 continuous minutes. The backend sets each date's
-  total for assessed live plans. Automatic adjustment and app-suggested times
-  follow the same session minimum. A manual move may form a shorter session.
-  An earlier evaluation observed about 60% median use. Review
-  rounds from the HE branch were not merged. User testing still needs to establish whether
+- **How much available time a plan uses:** the usable time is the entered
+  windows after subtracting calendar conflicts and discarding free stretches
+  shorter than 30 continuous minutes. Assessed live plans with at least six study
+  dates keep recovery time (P9): every 4th date before the final review and the
+  last 60 minutes of the last study date stay free, the last 20% of study time
+  is a final review, weakest topic first, and blocks over 60 minutes are split.
+  The offline evaluation measured about 74% median use
+  ([P9 v2 results](docs/iter5-plan-quality/P9_V2_RESULTS.md)). Shorter live
+  plans and demo plans use all usable time. Live remaining-study and changed-date
+  re-plans place work at the earliest free time, but with at least 6 usable
+  dates left they first keep the same recovery time: the last 60 minutes (else
+  30) of the last study interval and every 4th date before the final review
+  stay free, and previewed pieces are at most 60 minutes. If the work does not
+  fit that way, the tail only is kept free, then no recovery time. Free-time
+  follow-ups, manual moves and confirmed times may use it. Automatic
+  adjustment and app-suggested times follow the same session minimum. A manual
+  move may form a shorter session. User testing still needs to establish whether
   learners mean the entered time as a limit or a target and how they prefer to
   distribute work across weekdays.
 - **Summary labeling:** generation summaries are composed by server code from

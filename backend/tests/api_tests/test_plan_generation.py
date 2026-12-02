@@ -16,6 +16,7 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
+import api_server
 import api_service
 from api_server import DEFAULT_API_CONFIG, make_handler
 from assessment_service import _onboarding_selection
@@ -146,6 +147,19 @@ class PlanGenerationHttpTests(unittest.TestCase):
         self.assertIn("0분", body["error"]["message"])
         self.assertEqual(self.model_requests, 0)
         self.assertEqual(self.saved_files(), [])
+
+    def test_time_already_past_when_the_plan_is_made_is_not_planned(self):
+        payload = copy.deepcopy(RECORDED["one_minute_with_three_assessed_topics"]["request"])
+        payload.update({"preparation_start": "2026/11/16/00/00", "exam_date": "2026/11/19/00/00",
+                        "weekly_availability": {"wednesday": [{"start": "19:00", "duration_minutes": 60}]}})
+        payload.pop("availability_overrides", None)
+
+        with patch.object(api_server, "current_korea_minute", lambda: datetime(2026, 11, 18, 19, 40)):
+            status, body = self.post(payload)
+
+        self.assert_infeasible(status, body, "학습 주제 1개에도")
+        self.assertIn("15분", body["error"]["message"])
+        self.assertEqual(self.model_requests, 0)
 
     def test_free_time_only_in_short_segments_stops_before_model_call(self):
         payload = copy.deepcopy(RECORDED["one_minute_with_three_assessed_topics"]["request"])
