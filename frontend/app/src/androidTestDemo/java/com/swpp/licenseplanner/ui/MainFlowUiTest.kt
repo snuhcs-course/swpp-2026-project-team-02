@@ -1761,7 +1761,7 @@ class MainFlowUiTest {
         show("단원별 예시 문항 점수예요. 공부 계획의 단원 구분은 이 결과와 다를 수 있어요.")
         show("문항별 결과")
         for (description in listOf("문항 1 정답", "문항 2 오답, 내 답 B. 둘째 선택지, 정답 C. 셋째 선택지",
-            "문항 3 모르겠음, 내 답 모르겠음, 정답 A. 첫 선택지")) {
+            "문항 3 잘 모르겠어요, 내 답 잘 모르겠어요, 정답 A. 첫 선택지")) {
             compose.onNodeWithContentDescription(description, substring = true).performScrollTo().assertIsDisplayed()
         }
         compose.onNodeWithText("내 답 B. 둘째 선택지", useUnmergedTree = true).assertExists()

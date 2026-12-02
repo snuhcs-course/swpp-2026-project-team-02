@@ -142,6 +142,16 @@ fun QuestionsScreen(
     }
 }
 
+/** What the learner sees for the reserved unknown choice; the submitted label stays [UNKNOWN_LABEL]. */
+internal const val UNKNOWN_CHOICE_TEXT = "잘 모르겠어요"
+
+/** A result row's status, the learner's answer and the correct answer as shown on screen. */
+internal fun questionResultTexts(result: QuestionResult, correctAnswer: String?): Triple<String, String?, String?> = when (result) {
+    QuestionResult.Correct -> Triple("정답", correctAnswer, correctAnswer)
+    is QuestionResult.Wrong -> Triple("오답", result.chosen, result.correct)
+    is QuestionResult.Unknown -> Triple(UNKNOWN_CHOICE_TEXT, UNKNOWN_CHOICE_TEXT, result.correct)
+}
+
 /** The prototype's diagnosis question: a numbered legend and radio-style answer rows, ending with 잘 모르겠어요. */
 @Composable
 internal fun CreationQuestion(
@@ -159,7 +169,7 @@ internal fun CreationQuestion(
         Text(question.prompt, fontSize = 15.sp, lineHeight = 25.sp, fontWeight = FontWeight.SemiBold, color = CreationInk)
     }
     Column(Modifier.selectableGroup()) {
-        (question.answerChoices.toList() + (UNKNOWN_KEY to "잘 모르겠어요")).forEach { (key, choice) ->
+        (question.answerChoices.toList() + (UNKNOWN_KEY to UNKNOWN_CHOICE_TEXT)).forEach { (key, choice) ->
             val chosen = selected == key
             val shape = RoundedCornerShape(9.dp)
             Row(Modifier.padding(bottom = 7.dp).fillMaxWidth().clip(shape).background(if (chosen) Color(0xFFF0F7F2) else Color.White)
@@ -215,7 +225,7 @@ internal fun QuizQuestion(
                 }
             }
         }
-        SecondaryButton(UNKNOWN_LABEL, onClick = { onAnswer(question.id, UNKNOWN_KEY) }, selected = selected == UNKNOWN_KEY)
+        SecondaryButton(UNKNOWN_CHOICE_TEXT, onClick = { onAnswer(question.id, UNKNOWN_KEY) }, selected = selected == UNKNOWN_KEY)
     }
     Note(label)
 }
@@ -273,11 +283,7 @@ fun ResultsScreen(form: PlanFormState, onBack: () -> Unit, onContinue: () -> Uni
 @Composable
 internal fun QuestionResultRow(number: Int, prompt: String, result: QuestionResult, correctAnswer: String? = null,
                                explanation: String? = null) {
-    val (status, chosen, correct) = when (result) {
-        QuestionResult.Correct -> Triple("정답", correctAnswer, correctAnswer)
-        is QuestionResult.Wrong -> Triple("오답", result.chosen, result.correct)
-        is QuestionResult.Unknown -> Triple(UNKNOWN_LABEL, UNKNOWN_LABEL, result.correct)
-    }
+    val (status, chosen, correct) = questionResultTexts(result, correctAnswer)
     val color = if (result == QuestionResult.Correct) CorrectGreen else WrongRed
     val icon = if (result == QuestionResult.Correct) R.drawable.ic_result_correct else R.drawable.ic_result_wrong
     Column(
