@@ -3063,16 +3063,31 @@ class PlanFormViewModel(
         planDeletionJob = null
         _pendingPlanDeletion.value = null
         if (!deletePlan(ordinal)) {
-            _sessionEditNotice.value = "계획을 삭제하지 못했어요. " + (planDeletionBlockReason(ordinal) ?: "다시 시도해 주세요.")
+            showPlanDeletionNotice(ordinal, "계획을 삭제하지 못했어요. " + (planDeletionBlockReason(ordinal) ?: "다시 시도해 주세요."))
             return
         }
         // The plan stays hidden while it is being deleted; a failure shows it again with the reason.
         viewModelScope.launch {
             val settled = _planDeletion.first { it?.ordinal != ordinal || it.status != PlanDeletionStatus.Deleting }
             val failed = settled?.takeIf { it.ordinal == ordinal }?.status as? PlanDeletionStatus.Failed
-            if (failed != null) _sessionEditNotice.value = "${failed.title} ${failed.body}"
+            if (failed != null) showPlanDeletionNotice(ordinal, "${failed.title} ${failed.body}")
             else if (settled?.ordinal == ordinal && settled.status == PlanDeletionStatus.Deleted) dismissDeletionNotice()
         }
+    }
+
+    /** The notice about a failed deletion of one plan, so it can be cleared once that plan is gone. */
+    private var planDeletionNotice: Pair<Int, String>? = null
+
+    private fun showPlanDeletionNotice(ordinal: Int, text: String) {
+        planDeletionNotice = ordinal to text
+        _sessionEditNotice.value = text
+    }
+
+    private fun clearPlanDeletionNotice(ordinal: Int) {
+        val (noticed, text) = planDeletionNotice ?: return
+        if (noticed != ordinal) return
+        planDeletionNotice = null
+        if (_sessionEditNotice.value == text) _sessionEditNotice.value = null
     }
 
     fun dismissDeletionNotice() {
@@ -3088,6 +3103,7 @@ class PlanFormViewModel(
             return
         }
         _plans.value = committedSnapshot.plans
+        clearPlanDeletionNotice(ordinal)
         calendarHome.retainPlans(committedSnapshot.plans.mapTo(mutableSetOf()) { it.ordinal })
         _notices.update { it - ordinal }
         if (_generatedPlan.value == ordinal) _generatedPlan.value = null

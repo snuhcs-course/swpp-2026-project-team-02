@@ -385,6 +385,39 @@ class PlanPersistenceViewModelTest {
         assertEquals(listOf(1, 3), restarted.plans.value.map { it.ordinal })
     }
 
+    @Test fun anUncertainDeletionNoticeEndsWhenALaterDeletionRemovesThePlan() = runTest(dispatcher) {
+        val adjustment = FakeAdjustment()
+        adjustment.deletions.addAll(listOf(DeleteOutcome.Uncertain, DeleteOutcome.Gone))
+        val (vm, _) = open(FakePlanning(PlanOutcome.Success(planA, false), PlanOutcome.Success(planB, false)), adjustment)
+        generateAB(vm)
+
+        assertTrue(vm.deletePlanWithUndo(2))
+        advanceUntilIdle()
+        assertEquals("서버에서 삭제됐는지 확인하지 못했어요. 계획은 그대로예요. 다시 시도해 주세요.", vm.sessionEditNotice.value)
+        assertEquals(listOf(1, 2), vm.plans.value.map { it.ordinal })
+
+        assertTrue(vm.deletePlanWithUndo(2))
+        advanceUntilIdle()
+        assertEquals(listOf(1), vm.plans.value.map { it.ordinal })
+        assertNull(vm.sessionEditNotice.value)
+    }
+
+    @Test fun aDeletionNoticeForAnotherPlanStaysWhenADifferentPlanIsRemoved() = runTest(dispatcher) {
+        val adjustment = FakeAdjustment()
+        adjustment.deletions.addAll(listOf(DeleteOutcome.Uncertain, DeleteOutcome.Gone))
+        val (vm, _) = open(FakePlanning(PlanOutcome.Success(planA, false), PlanOutcome.Success(planB, false)), adjustment)
+        generateAB(vm)
+
+        assertTrue(vm.deletePlanWithUndo(2))
+        advanceUntilIdle()
+        val notice = vm.sessionEditNotice.value
+        assertTrue(notice?.startsWith("서버에서 삭제됐는지 확인하지 못했어요.") == true)
+        assertTrue(vm.deletePlanWithUndo(1))
+        advanceUntilIdle()
+        assertEquals(listOf(2), vm.plans.value.map { it.ordinal })
+        assertEquals(notice, vm.sessionEditNotice.value)
+    }
+
     @Test fun deletingTheGeneratedPlanKeepsEveryInputAndFreesTheGenerationOutcome() = runTest(dispatcher) {
         val adjustment = FakeAdjustment().apply { deletions.add(DeleteOutcome.Gone) }
         val (vm, store) = open(FakePlanning(PlanOutcome.Success(planA, false)), adjustment)
