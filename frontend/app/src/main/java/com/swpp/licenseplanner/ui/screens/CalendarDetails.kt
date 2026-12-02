@@ -94,6 +94,8 @@ internal fun SessionDetailScreen(
     /** The rest of a partly or missed session to study later, and how to schedule it. */
     followUpMinutes: Int? = null,
     onFollowUp: (() -> Unit)? = null,
+    /** Whether the session has already started; the archived-record note applies only then. */
+    started: Boolean = true,
 ) {
     var confirmDelete by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
     if (confirmDelete && session != null && onDelete != null) DeleteSessionDialog(session.topic.ifBlank { "학습 일정" },
@@ -148,7 +150,7 @@ internal fun SessionDetailScreen(
                             }
                         }
                         if (autoMessage != null) Text(autoMessage, Modifier.padding(top = 8.dp), fontSize = 12.sp, color = Color(0xFFC23039))
-                    } else Text("지난 일정은 기록으로 보관되어 날짜와 시간을 수정할 수 없어요.", fontSize = 11.sp, color = Color(0xFF999999))
+                    } else pastSessionNote(started)?.let { Text(it, fontSize = 11.sp, color = Color(0xFF999999)) }
                 }
                 if (unsaved) Note(UNSAVED_REPORT, Modifier.padding(top = 10.dp, start = 8.dp))
                 if (!canReport) {
@@ -176,6 +178,10 @@ internal fun SessionDetailScreen(
         }
     }
 }
+
+/** Why a session cannot be moved: only a session that has started is kept as a record. */
+internal fun pastSessionNote(started: Boolean): String? =
+    if (started) "지난 일정은 기록으로 보관되어 날짜와 시간을 수정할 수 없어요." else null
 
 private fun statusColor(status: com.swpp.licenseplanner.domain.StudyCheckInStatus?): Color = when (status) {
     com.swpp.licenseplanner.domain.StudyCheckInStatus.Done -> com.swpp.licenseplanner.ui.theme.CalendarStudyDone
