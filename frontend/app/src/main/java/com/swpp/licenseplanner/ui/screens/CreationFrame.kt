@@ -79,6 +79,8 @@ internal fun CreationFrame(
     scrollState: ScrollState = rememberScrollState(),
     /** The toolbar title; 자가 진단 reuses this page outside plan creation. */
     toolbarTitle: String = "학습 계획 생성하기",
+    /** What the × button says to accessibility services. */
+    closeLabel: String = "학습 계획 생성 닫기",
     /** Shows the three-stage indicator and STEP 0N; [eyebrow] replaces STEP 0N when it is off. */
     showStages: Boolean = true,
     eyebrow: String? = null,
@@ -94,7 +96,7 @@ internal fun CreationFrame(
                 Text(toolbarTitle, Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = CreationInk)
                 trailing()
                 if (onClose != null) Box(Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClose)
-                    .semantics { contentDescription = "학습 계획 생성 닫기" }, contentAlignment = Alignment.Center) {
+                    .semantics { contentDescription = closeLabel }, contentAlignment = Alignment.Center) {
                     Text("×", fontSize = 28.sp, fontWeight = FontWeight.Light, color = CreationInk)
                 }
             }

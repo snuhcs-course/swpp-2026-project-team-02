@@ -67,7 +67,7 @@ class ReassessmentHistoryScreensTest {
     @Test fun anUnknownAnswerShowsTheUnknownResultAndTheDontKnowChoice() {
         val unknown = answer(UNKNOWN_KEY, ReassessmentResult.UNKNOWN)
         assertEquals(QuestionResult.Unknown("C. 합계"), unknown.questionResult())
-        assertEquals(listOf("A. 평균", "B. 개수", "C. 합계 (정답)", "모르겠음 (내 답)"), unknown.optionLines())
+        assertEquals(listOf("A. 평균", "B. 개수", "C. 합계 (정답)", "잘 모르겠어요 (내 답)"), unknown.optionLines())
     }
 
     @Test fun aCorrectAnswerIsCorrectAndMarksTheOneOptionAsBoth() {

@@ -58,7 +58,7 @@ import com.swpp.licenseplanner.ui.userMessage
 
 /** Quiz label: different items from the first diagnostic, authored, and not an official or validated diagnostic. */
 internal const val REASSESSMENT_QUIZ_LABEL = "처음 진단과 다른 예시 문항이에요. 팀이 직접 만든 예시이며 실제 기출이나 " +
-    "공식·검증된 진단이 아니에요. 모르면 ‘모르겠음’을 골라 주세요. 0점으로 계산돼요."
+    "공식·검증된 진단이 아니에요. 모르면 ‘잘 모르겠어요’를 골라 주세요. 0점으로 계산돼요."
 
 internal const val REASSESSMENT_RESULTS_LABEL = "처음 진단과 다른 예시 문항으로 낸 점수예요. 합격 가능성이나 실력을 " +
     "예측하지 않아요. 이 화면을 떠나면 결과는 저장되지 않아요."
@@ -234,6 +234,7 @@ private fun ReassessmentQuiz(
     CreationFrame(
         stage = CreationStage.Diagnosis,
         toolbarTitle = "자가 진단",
+        closeLabel = "자가 진단 닫기",
         showStages = false,
         eyebrow = "자가 진단",
         title = "지금 실력을 다시 확인해요",
@@ -260,6 +261,7 @@ private fun ReassessmentResults(state: ReassessmentState.Results, onApply: () ->
     CreationFrame(
         stage = CreationStage.Diagnosis,
         toolbarTitle = "자가 진단",
+        closeLabel = "자가 진단 닫기",
         showStages = false,
         eyebrow = "자가 진단 결과",
         title = "진단 결과예요",

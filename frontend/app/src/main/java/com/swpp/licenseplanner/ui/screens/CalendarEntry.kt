@@ -63,6 +63,10 @@ internal data class CalendarEntry(
     val moveOverlap: Boolean = false,
     /** Located from the conflict list and outlined for a few seconds. */
     val spotlight: Boolean = false,
+    /** The plan's shown name for accessibility; null falls back to 계획 N. */
+    val planName: String? = null,
+    /** What a [preview] entry is announced as: a proposed move unless a plan preview says otherwise. */
+    val previewLabel: String = "이동 예정",
 ) {
     val phone: Boolean get() = planOrdinal == null
 
@@ -82,7 +86,7 @@ internal fun calendarEntryTime(start: LocalDateTime, end: LocalDateTime, allDay:
 internal fun CalendarEntry.accessibilityLabel(): String {
     val time = "${start.year}년 ${calendarEntryTime(start, end, allDay)}"
     return if (phone) "휴대폰 일정, $title, $time"
-    else "계획 $planOrdinal, $title, $time, ${statusLabel()}" + if (conflict) ", 충돌" else ""
+    else "${planName ?: "계획 $planOrdinal"}, $title, $time, ${statusLabel()}" + if (conflict) ", 충돌" else ""
 }
 
 internal fun calendarEntries(
@@ -95,7 +99,7 @@ internal fun calendarEntries(
             ?.conflicts?.matches?.mapTo(mutableSetOf()) { it.target.scheduleId }.orEmpty()
         PlanGrouping.sessions(plan.current.schedules).filterNot { it.isExternal }.map { session ->
             CalendarEntry(plan.ordinal, session.scheduleId, session.topic.ifBlank { "학습 일정" }, session.start,
-                session.end, plan.checkInFor(session.scheduleId)?.status, session.scheduleId in conflicts)
+                session.end, plan.checkInFor(session.scheduleId)?.status, session.scheduleId in conflicts, planName = plan.displayName)
         }
     }
     return (study + phone.map { CalendarEntry(null, it.key, it.title, it.start, it.end, allDay = it.allDay) })
@@ -160,7 +164,7 @@ internal fun CalendarEntryChip(entry: CalendarEntry, date: LocalDate, today: Loc
         }
         .semantics {
             contentDescription = entry.accessibilityLabel() + when {
-                entry.preview -> ", 이동 예정" + if (entry.moveOverlap) ", 다른 일정과 시간 겹침" else ""
+                entry.preview -> ", ${entry.previewLabel}" + if (entry.moveOverlap) ", 다른 일정과 시간 겹침" else ""
                 entry.moveOverlap -> ", 이동 예정 일정과 시간 겹침"
                 else -> ""
             }

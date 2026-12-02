@@ -225,7 +225,11 @@ fun ManualConflictDialog(
                 Heading("선택한 시간 확인")
                 InfoRow("계획", "${state.source.displayName}")
                 val old = state.source.current.schedules.single { it.scheduleId == state.scheduleId }
-                Note("현재 · ${old.startDate}–${old.endDate}")
+                val oldStart = WireDateTime.parseOrNull(old.startDate)
+                val oldEnd = WireDateTime.parseOrNull(old.endDate)
+                Note("현재 · " + if (oldStart != null && oldEnd != null && oldEnd.isAfter(oldStart)) {
+                    intervalText(StudyInterval(oldStart, oldEnd))
+                } else "${old.startDate}–${old.endDate}")
                 Note("옮길 시간 · ${intervalText(state.targets.single().interval)}")
                 when (state.phase) {
                     ConflictPhase.RequestingPermission, ConflictPhase.AwaitingPermission, ConflictPhase.Reading -> LoadingBlock("캘린더 시간을 확인하는 중이에요")

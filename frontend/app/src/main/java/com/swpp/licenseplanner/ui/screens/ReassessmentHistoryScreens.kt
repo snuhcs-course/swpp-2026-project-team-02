@@ -90,7 +90,7 @@ internal fun ReassessmentRecordAnswer.correctOptionText(): String = optionText(c
 internal fun ReassessmentRecordAnswer.optionLines(): List<String> = options.keys.map { key ->
     val marks = listOfNotNull("내 답".takeIf { key == chosen }, "정답".takeIf { key == correctAnswer })
     optionText(key) + if (marks.isEmpty()) "" else " (${marks.joinToString(", ")})"
-}.let { lines -> if (chosen == UNKNOWN_KEY) lines + "모르겠음 (내 답)" else lines }
+}.let { lines -> if (chosen == UNKNOWN_KEY) lines + "잘 모르겠어요 (내 답)" else lines }
 
 /** The plan detail's history card: the newest records and the way to the full list. */
 @Composable

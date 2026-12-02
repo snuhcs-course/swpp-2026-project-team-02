@@ -56,6 +56,14 @@ class HomeCalendarTest {
         assertEquals(listOf(StudyCheckInStatus.Done, null), entries.map { it.status })
     }
 
+    @Test fun sessionsAreAnnouncedWithThePlansShownName() {
+        val rows = listOf(ScheduleRow("study-1", "2026/11/25/18/00", "2026/11/25/19/00", "함수"))
+        val named = SessionPlan(1, request, true, StudyPlanResponse(rows), null).copy(name = "기말 대비")
+        val unnamed = SessionPlan(2, request, true, StudyPlanResponse(rows), null)
+        assertEquals(listOf("기말 대비, 함수, 2026년 11월 25일 18:00–19:00, 기록 없음", "계획 2, 함수, 2026년 11월 25일 18:00–19:00, 기록 없음"),
+            calendarEntries(listOf(named, unnamed)).map { it.accessibilityLabel() })
+    }
+
     @Test fun studyReportsAndCurrentConflictNoticesUseTheCalendarEntryStyle() {
         val date = LocalDate.of(2026, 11, 25)
         val rows = (1..4).map { id -> ScheduleRow("study-$id", "2026/11/25/18/00", "2026/11/25/19/00", "함수 $id") }
