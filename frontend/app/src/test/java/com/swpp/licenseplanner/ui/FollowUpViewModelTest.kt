@@ -90,12 +90,15 @@ class FollowUpViewModelTest {
         var pieces: Map<String, List<Int>> = emptyMap()
         var shortened: List<ShortenedSession> = emptyList()
         var applyDelegate: PlanEditRepository? = null
+        /** Holds the next session edit's answer until completed. */
+        var gate: CompletableDeferred<Unit>? = null
 
         override suspend fun editSessions(plan: SessionPlan, additions: List<PlanEditPlacement>, deletions: List<String>,
                                           confirmOutside: Boolean, confirmOverlap: Boolean, busy: List<BusyInterval>):
             PlanEditOutcome<StudyPlanResponse> {
             requests += EditRequest(additions, deletions, confirmOutside, confirmOverlap)
             savedAtRequest = latestSaved()
+            gate?.let { gate = null; it.await() }
             return outcome ?: PlanEditOutcome.Success(StudyPlanResponse(rowsOf(plan, additions, deletions),
                 scheduleCsvFile = plan.scheduleCsvFile))
         }
@@ -384,6 +387,41 @@ class FollowUpViewModelTest {
         assertEquals(30, o.vm.followUpMinutes(1, "study-1"))
         assertFigures(after, 60, 30.0)
         assertEquals(after, saved(o))
+    }
+
+    @Test fun aDeletionAlreadySentIsNoLongerUndoneAndStaysHidden() = runTest(dispatcher) {
+        val o = open(withFollowUp())
+        val answer = CompletableDeferred<Unit>().also { o.edits.gate = it }
+        assertTrue(o.vm.deleteSession(1, "study-2", "함수"))
+        assertEquals("study-2", o.vm.sessionDeletion.value?.scheduleId)
+        advanceTimeBy(8_001)
+        runCurrent()
+        assertEquals(1, o.edits.requests.size)
+        assertNull(o.vm.sessionDeletion.value)
+        assertEquals(listOf("study-2"), o.vm.deletionsSending.value.map { it.scheduleId })
+        o.vm.undoSessionDeletion()
+        assertEquals(listOf("study-2"), o.vm.deletionsSending.value.map { it.scheduleId })
+        assertFalse(o.vm.deleteSession(1, "study-1", "함수"))
+        answer.complete(Unit)
+        advanceUntilIdle()
+        assertTrue(o.vm.deletionsSending.value.isEmpty())
+        assertTrue(o.vm.planOf().current.schedules.none { it.scheduleId == "study-2" })
+    }
+
+    @Test fun aDeletionWhoseUndoTimeEndsDuringAnotherEditIsSentAfterIt() = runTest(dispatcher) {
+        val o = open(sourceOnly())
+        val offered = requireNotNull(o.vm.followUpDraft(1, "study-1"))
+        assertTrue(o.vm.deleteSession(1, "study-1", "함수"))
+        val answer = CompletableDeferred<Unit>().also { o.edits.gate = it }
+        assertTrue(o.vm.addSession(offered))
+        advanceTimeBy(20_000)
+        runCurrent()
+        assertEquals(1, o.edits.requests.size)
+        assertTrue(o.edits.requests.single().deletions.isEmpty())
+        answer.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(listOf(listOf("study-1")), o.edits.requests.drop(1).map { it.deletions })
+        assertTrue(o.vm.deletionsSending.value.isEmpty())
     }
 
     @Test fun deletingAReportedFollowUpOffersOnlyTheUncreditedMinutesAgain() = runTest(dispatcher) {

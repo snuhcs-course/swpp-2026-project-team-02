@@ -606,7 +606,15 @@ class PlanFormViewModel(
      */
     private val busy get() = deleting || adjusting || reloading || exporting || readingCalendar || _calendarConflict.value != null ||
         _manualReview.value != null || _freeTimeSearch.value != null || _remainingStudy.value.holdsSource ||
-        _reassessment.value != null
+        _reassessment.value != null || sessionEditSending
+
+    /** A session addition or deletion is on its way to the server. */
+    private val sessionEditSending get() = _deletionsSending.value.isNotEmpty() || _sessionAdd.value is SessionAddState.Sending
+
+    /** A request that changes a plan on the server is out; a deletion is sent only after it is answered. */
+    private val planRequestInFlight get() = deleting || adjusting || reloading || _sessionAdd.value is SessionAddState.Sending ||
+        _reassessment.value is ReassessmentState.Committing || _remainingStudy.value is RemainingStudyState.Loading ||
+        _examChange.value is ExamChangeState.Saving
 
     /** Plans may change only once restored and while nothing is waiting to be saved. */
     private val storageReady get() = _storage.value == PlanStorage.Ready
@@ -1253,8 +1261,9 @@ class PlanFormViewModel(
 
     private fun sendReviewed(review: CalendarConflictState, unchecked: Boolean) {
         if (!reviewSourceCurrent(review) || !storageReady) return
-        val request = review.request.copy(busySchedules = if (unchecked) review.request.busySchedules else review.snapshot!!.schedules)
-        lastGenerationReview = review.copy(request = request)
+        val reviewed = review.request.copy(busySchedules = if (unchecked) review.request.busySchedules else review.snapshot!!.schedules)
+        lastGenerationReview = review.copy(request = reviewed)
+        val request = plannedFromNow(reviewed)
         if (review.kind == ConflictKind.Creation) {
             advanceCreationStep(CreationStep.AVAILABILITY)
             _calendarConflict.value = null
@@ -1305,6 +1314,20 @@ class PlanFormViewModel(
                 }
             }
         }
+    }
+
+    /**
+     * A plan starting today never places study before it is made: its start is sent as the next
+     * 5-minute mark after now, which the plan then keeps as its start.
+     */
+    private fun plannedFromNow(request: StudyPlanRequest): StudyPlanRequest {
+        val start = WireDateTime.parseOrNull(request.preparationStart) ?: return request
+        val exam = WireDateTime.parseOrNull(request.examDate) ?: return request
+        val now = currentMinute()
+        if (start.toLocalDate() != now.toLocalDate()) return request
+        val next = now.withSecond(0).withNano(0).plusMinutes(1)
+        val from = next.plusMinutes(((5 - next.minute % 5) % 5).toLong())
+        return if (start.isBefore(from) && from.isBefore(exam)) request.copy(preparationStart = WireDateTime.format(from)) else request
     }
 
     private fun finishReplacement(id: Int, saved: Boolean) {
@@ -2195,6 +2218,11 @@ class PlanFormViewModel(
     val sessionDeletion: StateFlow<PendingSessionDeletion?> = _sessionDeletion.asStateFlow()
     private var sessionDeletionJob: kotlinx.coroutines.Job? = null
 
+    private val _deletionsSending = MutableStateFlow<List<PendingSessionDeletion>>(emptyList())
+    /** Deletions past their undo time: hidden on the calendar, no longer undoable, sent one at a time. */
+    val deletionsSending: StateFlow<List<PendingSessionDeletion>> = _deletionsSending.asStateFlow()
+    private val deletionSendLock = Mutex()
+
     private val _sessionEditNotice = MutableStateFlow<String?>(null)
     /** Why the last session addition or deletion was not saved, until it is dismissed. */
     val sessionEditNotice: StateFlow<String?> = _sessionEditNotice.asStateFlow()
@@ -2225,19 +2253,32 @@ class PlanFormViewModel(
         return true
     }
 
+    /** Brings back the session whose undo time is not over; a deletion already sent is not undone. */
     fun undoSessionDeletion() {
         sessionDeletionJob?.cancel()
         sessionDeletionJob = null
         _sessionDeletion.value = null
     }
 
+    /**
+     * Sends [pending] once no other change of a plan is in flight, so two edits never race on one plan;
+     * the session stays hidden meanwhile. A plan that can no longer take the deletion shows it again.
+     */
     private fun flushSessionDeletion(pending: PendingSessionDeletion) {
         if (_sessionDeletion.value != pending) return
         sessionDeletionJob?.cancel()
         sessionDeletionJob = null
+        _sessionDeletion.value = null
+        _deletionsSending.update { it + pending }
         viewModelScope.launch {
-            val saved = sendSessionEdit(pending.ordinal, emptyList(), listOf(pending.scheduleId), false, false)
-            if (_sessionDeletion.value == pending) _sessionDeletion.value = null
+            val saved = deletionSendLock.withLock {
+                while (planRequestInFlight) kotlinx.coroutines.delay(SESSION_SEND_POLL_MS)
+                val plan = plan(pending.ordinal)
+                if (plan != null && !plan.isDemo && plan.canAdjust && plan.isStudy(pending.scheduleId)) {
+                    sendSessionEdit(pending.ordinal, emptyList(), listOf(pending.scheduleId), false, false)
+                } else SessionEditResult.Failed("계획을 다시 불러온 뒤 다시 시도해 주세요.")
+            }
+            _deletionsSending.update { it - pending }
             if (saved is SessionEditResult.Failed) _sessionEditNotice.value = "‘${pending.title}’ 일정을 삭제하지 못했어요. ${saved.message}"
         }
     }
@@ -2506,7 +2547,9 @@ class PlanFormViewModel(
         val review = _manualReview.value ?: return
         _manualReview.value = null
         acceptedManualReview = null
-        _adjustment.update { it.copy(state = AdjustmentState.Idle, manual = ManualDraft(review.start, origin = review.origin)) }
+        // A move started on the calendar has no adjustment screen to return to, so it ends here.
+        val draft = if (review.origin == ManualMoveOrigin.Calendar) null else ManualDraft(review.start, origin = review.origin)
+        _adjustment.update { it.copy(state = AdjustmentState.Idle, manual = draft) }
         refreshNoticesWhenIdle()
     }
 
@@ -3701,6 +3744,7 @@ enum class PlanEditKind { ExamDate, Remaining }
 data class RemainingReplanSummary(val sources: Int, val minutes: Long, val unreportedPast: Int)
 
 private const val SESSION_UNDO_MS = 8_000L
+private const val SESSION_SEND_POLL_MS = 250L
 
 data class PendingSessionDeletion(val ordinal: Int, val scheduleId: String, val title: String)
 

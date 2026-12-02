@@ -102,7 +102,8 @@ class CalendarConflictsViewModelTest {
         override suspend fun reload(scheduleCsvFile: String?) = ReloadOutcome.Failure(ApiError.Connection)
     }
     private var questionCalls = 0
-    private fun model(store: LocalPlanStore, reader: CalendarReadRepository, planning: Planning = Planning(), writer: CalendarExportRepository = Writer()) = PlanFormViewModel(
+    private fun model(store: LocalPlanStore, reader: CalendarReadRepository, planning: Planning = Planning(), writer: CalendarExportRepository = Writer(),
+                      now: java.time.LocalDateTime? = null) = PlanFormViewModel(
         object : QuestionRepository {
             override suspend fun load(certificationId: String): QuestionOutcome {
                 questionCalls++
@@ -110,6 +111,7 @@ class CalendarConflictsViewModelTest {
             }
         }, planning, adjustment, today = day, planStore = store, calendarReadRepository = reader,
         calendarExportRepository = writer, currentDate = { day.plusYears(1) },
+        currentMinute = { now ?: java.time.LocalDateTime.now() },
     )
     private fun busy(key: String = "one", second: Int = 0): CalendarReadOutcome {
         val row = ScheduleRow("7", "2031/03/03/18/30", "2031/03/03/19/30", "외부 일정")
@@ -135,6 +137,20 @@ class CalendarConflictsViewModelTest {
         assertTrue(vm.confirmRegeneration())
         vm.onConflictPermission(true)
         advanceUntilIdle()
+    }
+
+    @Test fun aPlanMadeLaterOnItsStartDateIsPlannedFromTheNextFiveMinuteMark() = runTest(dispatcher) {
+        for ((now, sent) in listOf(day.atTime(17, 9) to "2031/03/03/17/10", day.atTime(17, 10) to "2031/03/03/17/15",
+                day.minusDays(1).atTime(23, 0) to "2031/03/03/00/00")) {
+            val planning = Planning()
+            val vm = model(Store(PlanSnapshot.EMPTY), Reader(), planning, now = now)
+            creation(vm)
+            assertTrue(vm.generate())
+            assertTrue(vm.continueGenerationWithoutCalendar(vm.calendarConflict.value!!.id))
+            advanceUntilIdle()
+            assertEquals(sent, planning.requests.single().preparationStart)
+            assertEquals(sent, vm.plans.value.single().original.preparationStart)
+        }
     }
 
     @Test fun creationWithoutPermissionSendsRetainedImportOnceWithoutReading() = runTest(dispatcher) {

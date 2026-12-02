@@ -109,6 +109,8 @@ internal fun HomeScreen(
     onCreate: () -> Unit,
     onAdjust: () -> Unit,
     onOpenPlan: (Int) -> Unit,
+    /** Reads back plan [ordinal] when its last change may not have been saved. */
+    onReloadPlan: (Int) -> Unit = {},
     onRetryLoad: () -> Unit,
     onRetrySave: () -> Unit,
     conflictNotices: @Composable () -> Unit = {},
@@ -136,6 +138,7 @@ internal fun HomeScreen(
     newPlan: CalendarNewPlanPreview? = null,
     /** The session hidden until its deletion is sent, with undo meanwhile. */
     deletedSession: Pair<Int, String>? = null,
+    sendingDeletions: Set<Pair<Int, String>> = emptySet(),
     onUndoDelete: () -> Unit = {},
     /** A plan was just deleted and can still be restored. */
     deletedPlan: Boolean = false,
@@ -155,7 +158,8 @@ internal fun HomeScreen(
     val activePlans = remember(plans, hidden) { plans.filter { it.ordinal !in hidden } }
     val phone = (phoneDisplay as? CalendarDisplay.Ready)?.events.orEmpty()
     val located = calendar.spotlight?.first?.takeIf { it in hidden }
-    val listed = remember(activePlans, notices, phone, located, calendar.spotlight, examPreview, newPlan?.ordinal, deletedSession) {
+    val listed = remember(activePlans, notices, phone, located, calendar.spotlight, examPreview, newPlan?.ordinal, deletedSession,
+        sendingDeletions) {
         // An unsaved exam change shows its proposed rows; a new plan blinks whole until it is confirmed.
         val previewPlan = examPreview?.let { preview -> plans.firstOrNull { it.ordinal == preview.ordinal } }
             ?.let { it.copy(current = it.current.copy(schedules = examPreview.rows)) }
@@ -165,14 +169,16 @@ internal fun HomeScreen(
             else activePlans.filter { it.ordinal != previewPlan.ordinal } + previewPlan
         val shown = calendarEntries(visiblePlans, notices, phone).map { entry ->
             if (previewPlan != null && entry.planOrdinal == previewPlan.ordinal && entry.id in blinking) {
-                entry.copy(preview = true)
+                entry.copy(preview = true, previewLabel = if (examPreview != null) "바뀔 일정 미리보기" else "새 계획 미리보기")
             } else entry
         }
         // A session of a hidden plan located from its detail screen is shown alone while outlined.
         val extra = plans.firstOrNull { it.ordinal == located }?.let { plan ->
             calendarEntries(listOf(plan), notices).filter { it.id == calendar.spotlight?.second }
         }.orEmpty()
-        (shown + extra).filterNot { it.planOrdinal != null && it.planOrdinal to it.id == deletedSession }
+        (shown + extra).filterNot {
+            it.planOrdinal != null && (it.planOrdinal to it.id).let { key -> key == deletedSession || key in sendingDeletions }
+        }
             .sortedWith(compareBy({ it.start }, { it.planOrdinal }, { it.id }))
     }
     val conflicts = remember(listed) { calendarConflicts(listed, currentMinute()).sortedBy { it.entry.start } }
@@ -334,7 +340,8 @@ internal fun HomeScreen(
         onClose = { calendar.conflictListOpen = false })
     CalendarPlanDrawer(plans, savedPlans.size, hidden, storage, calendar.view, currentDate, phoneDisplay.drawerNote(),
         { calendar.show(it, selectedDate) },
-        onOpenPlan, onCreate, onAdjust, onToggle = calendar::setPlanVisible, conflictCount = conflicts.size,
+        onOpenPlan, onCreate, onAdjust, onToggle = calendar::setPlanVisible,
+        reload = { planReload(it, adjustment) }, onReload = onReloadPlan, conflictCount = conflicts.size,
         onConflicts = { calendar.conflictListOpen = true }, onOverview = onOverview, onEvaluator = onEvaluator) { openList ->
     Scaffold(
         modifier = Modifier.testTag("calendar-home"),

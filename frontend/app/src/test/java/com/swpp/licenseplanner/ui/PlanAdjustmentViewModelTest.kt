@@ -41,7 +41,9 @@ import com.swpp.licenseplanner.domain.PlanRecovery
 import com.swpp.licenseplanner.domain.StudyCheckIn
 import com.swpp.licenseplanner.domain.StudyCheckInStatus
 import com.swpp.licenseplanner.domain.Weekday
+import com.swpp.licenseplanner.ui.screens.PlanReload
 import com.swpp.licenseplanner.ui.screens.movedScheduleId
+import com.swpp.licenseplanner.ui.screens.planReload
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -801,6 +803,35 @@ class PlanAdjustmentViewModelTest {
             assertEquals(1, adjustment.reloadIdentities.size)
             assertEquals(1, adjustment.inputs.size)
         }
+    }
+
+    @Test fun reloadControlOfAPlanViewFollowsTheReloadAndEndsOnceItSucceeds() = runTest(dispatcher) {
+        val adjustment = FakeAdjustment()
+        val vm = failA(ApiError.PlanConflict, adjustment)
+        assertEquals(PlanReload.Idle, planReload(vm.plan(1), vm.adjustment.value))
+        assertNull(planReload(vm.plan(2), vm.adjustment.value)) // a plan that needs no reload has no control
+        assertTrue(vm.selectPlan(2)) // another plan chosen elsewhere does not hide plan 1's control
+        assertEquals(PlanReload.Idle, planReload(vm.plan(1), vm.adjustment.value))
+
+        // The control selects its own plan, then reads it back.
+        adjustment.reloads += ReloadOutcome.Failure(ApiError.Connection)
+        assertTrue(vm.selectPlan(1) && vm.reloadPlan())
+        assertEquals(PlanReload.Reloading, planReload(vm.plan(1), vm.adjustment.value))
+        advanceUntilIdle()
+        assertEquals(PlanReload.Failed(ApiError.Connection), planReload(vm.plan(1), vm.adjustment.value))
+        assertFalse(vm.plan(1).canAdjust)
+
+        adjustment.reloads += ReloadOutcome.Loaded(movedA)
+        assertTrue(vm.selectPlan(1) && vm.reloadPlan())
+        advanceUntilIdle()
+        assertNull(planReload(vm.plan(1), vm.adjustment.value))
+        assertTrue(vm.plan(1).canAdjust)
+    }
+
+    @Test fun demoPlansNeverOfferAReload() {
+        val demo = SessionPlan.register(1, routeRequest, StudyPlanResponse(listOf(routeRow("study-1", at(19, 0)))), true)
+            .copy(recovery = PlanRecovery.ReloadRequired)
+        assertNull(planReload(demo, AdjustmentSelection(1)))
     }
 
     @Test fun failedThenSuccessfulReloadRequiresAFreshSelection() = runTest(dispatcher) {
@@ -2158,9 +2189,28 @@ class PlanAdjustmentViewModelTest {
         assertTrue(vm.moveFromCalendar(1, "study-1", at(8, 0)))
         assertEquals(ManualMoveOrigin.Calendar, vm.adjustment.value.manual?.origin)
         vm.cancelManualReview()
-        assertEquals(ManualMoveOrigin.Calendar, vm.adjustment.value.manual?.origin) // kept through the review copy
-        vm.setManualStart(at(9, 0)) // chosen again on the move screen
+        assertNull(vm.adjustment.value.manual) // a calendar move has no screen to return to
+        assertTrue(vm.startManualMove())
+        vm.setManualStart(at(9, 0)) // chosen on the move screen
         assertEquals(ManualMoveOrigin.MoveScreen, vm.adjustment.value.manual?.origin)
+    }
+
+    @Test fun cancellingTheConflictReviewOfACalendarMoveEndsTheMoveAndUnblocksDeletion() = runTest(dispatcher) {
+        val rows = listOf(routeRow("study-1", at(19, 0)), routeRow("study-2", at(21, 0)), routeRow("external-1", at(15, 0)))
+        val route = Route(routePlan(rows, emptySet()), at(15, 8))
+        val vm = with(route) { open() }
+        assertTrue(vm.moveFromCalendar(1, "study-1", at(15, 10)))
+        vm.onManualPermission(true)
+        advanceUntilIdle()
+        assertEquals(ConflictPhase.Review, vm.manualReview.value?.phase)
+        assertEquals("이 계획에서 진행 중인 작업이 끝나면 삭제할 수 있어요.", vm.planDeletionBlockReason(1))
+        vm.cancelManualReview()
+        advanceUntilIdle()
+        assertNull(vm.manualReview.value)
+        assertNull(vm.adjustment.value.manual)
+        assertEquals(AdjustmentState.Idle, vm.adjustment.value.state)
+        assertNull(vm.planDeletionBlockReason(1))
+        assertTrue(route.adjustment.inputs.isEmpty() && route.edit.moves.isEmpty())
     }
 
     @Test fun demoMoveCarriesTheRouteChosenAtSend() = runTest(dispatcher) {

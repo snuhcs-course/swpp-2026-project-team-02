@@ -73,6 +73,7 @@ import com.swpp.licenseplanner.ui.screens.StudyState
 import com.swpp.licenseplanner.ui.screens.locateOverviewEntry
 import com.swpp.licenseplanner.ui.screens.shownPlans
 import com.swpp.licenseplanner.ui.screens.PlanDetailActions
+import com.swpp.licenseplanner.ui.screens.planReload
 import com.swpp.licenseplanner.ui.screens.ReassessmentHistoryScreen
 import com.swpp.licenseplanner.ui.screens.ReassessmentRecordScreen
 import com.swpp.licenseplanner.ui.screens.CalendarExamPreview
@@ -599,6 +600,7 @@ fun AppNavigation(
         else -> Unit
     }
     val sessionDeletion by viewModel.sessionDeletion.collectAsStateWithLifecycle()
+    val deletionsSending by viewModel.deletionsSending.collectAsStateWithLifecycle()
     val pendingPlanDeletion by viewModel.pendingPlanDeletion.collectAsStateWithLifecycle()
     val sessionEditNotice by viewModel.sessionEditNotice.collectAsStateWithLifecycle()
     val sessionAdd by viewModel.sessionAdd.collectAsStateWithLifecycle()
@@ -722,6 +724,7 @@ fun AppNavigation(
                 onResume = ::resumeDraft,
                 onCreate = ::createPlan,
                 onAdjust = { nav.fromHome(Routes.PLAN_LIST) },
+                onReloadPlan = { ordinal -> if (viewModel.selectPlan(ordinal)) viewModel.reloadPlan() },
                 onOpenPlan = { ordinal ->
                     viewModel.openSavedPlan(ordinal)
                     nav.go(Routes.planDetail(ordinal))
@@ -754,6 +757,7 @@ fun AppNavigation(
                 onReturnToSession = { ordinal, id -> nav.go("session/$ordinal/${Uri.encode(id)}") },
                 onReturnToPlan = { routes -> routes.forEach { nav.go(it) } },
                 deletedSession = sessionDeletion?.let { it.ordinal to it.scheduleId },
+                sendingDeletions = deletionsSending.mapTo(mutableSetOf()) { it.ordinal to it.scheduleId },
                 onUndoDelete = viewModel::undoSessionDeletion,
                 editNotice = sessionEditNotice,
                 onDismissEditNotice = viewModel::dismissSessionEditNotice,
@@ -1174,6 +1178,7 @@ fun AppNavigation(
         screen(nav, Routes.PLAN_DETAIL, arguments = listOf(navArgument(Routes.PLAN_ORDINAL) { type = NavType.IntType })) { entry ->
             val plans by viewModel.plans.collectAsStateWithLifecycle()
             val generatedPlan by viewModel.generatedPlan.collectAsStateWithLifecycle()
+            val detailAdjustment by viewModel.adjustment.collectAsStateWithLifecycle()
             val ordinal = entry.arguments?.getInt(Routes.PLAN_ORDINAL)
             val plan = plans.firstOrNull { it.ordinal == ordinal }
             if (plan == null) {
@@ -1213,6 +1218,8 @@ fun AppNavigation(
                     }) else null,
                     onRename = { renameDialog = true },
                     onDelete = { deleteDialog = true },
+                    reload = planReload(plan, detailAdjustment),
+                    onReload = { if (viewModel.selectPlan(plan.ordinal)) viewModel.reloadPlan() },
                 ))
                 if (renameDialog) RenamePlanDialog(plan.displayName, onCancel = { renameDialog = false }) { name ->
                     if (viewModel.renamePlan(plan.ordinal, name)) renameDialog = false

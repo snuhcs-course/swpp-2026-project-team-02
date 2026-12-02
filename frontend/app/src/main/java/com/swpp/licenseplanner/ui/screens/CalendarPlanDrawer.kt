@@ -33,6 +33,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.swpp.licenseplanner.domain.CERTIFICATION_NAME
 import com.swpp.licenseplanner.domain.SessionPlan
+import com.swpp.licenseplanner.ui.components.SecondaryButton
+import com.swpp.licenseplanner.ui.reloadMessage
 import com.swpp.licenseplanner.domain.WireDateTime
 import com.swpp.licenseplanner.ui.PlanStorage
 import java.time.LocalDate
@@ -53,6 +55,9 @@ internal fun CalendarPlanDrawer(
     onCreate: () -> Unit,
     onManage: () -> Unit,
     onToggle: (Int, Boolean) -> Unit,
+    /** The reload a plan awaits, if any; see [planReload]. */
+    reload: (SessionPlan) -> PlanReload? = { null },
+    onReload: (Int) -> Unit = {},
     conflictCount: Int = 0,
     onConflicts: () -> Unit = {},
     onOverview: () -> Unit = {},
@@ -132,7 +137,8 @@ internal fun CalendarPlanDrawer(
                     }
                     items(plans, key = { it.ordinal }) { plan ->
                         DrawerPlanRow(plan, visible = plan.ordinal !in hidden, today = displayDate,
-                            onOpen = { close { onOpen(plan.ordinal) } }, onToggle = { onToggle(plan.ordinal, it) })
+                            onOpen = { close { onOpen(plan.ordinal) } }, onToggle = { onToggle(plan.ordinal, it) },
+                            reload = reload(plan), onReload = { onReload(plan.ordinal) })
                     }
                     item {
                         Text("비활성화한 계획의 학습 일정과 시험일은 숨겨집니다. 다시 활성화하면 학습 기록과 함께 돌아와요.",
@@ -262,7 +268,10 @@ private fun RowScope.ViewChoice(view: CalendarView, selected: Boolean, onClick: 
 
 /** A plan card: certificate badge, name, progress against the expected line, exam date and the visibility switch. */
 @Composable
-private fun DrawerPlanRow(plan: SessionPlan, visible: Boolean, today: LocalDate, onOpen: () -> Unit, onToggle: (Boolean) -> Unit) {
+private fun DrawerPlanRow(
+    plan: SessionPlan, visible: Boolean, today: LocalDate, onOpen: () -> Unit, onToggle: (Boolean) -> Unit,
+    reload: PlanReload? = null, onReload: () -> Unit = {},
+) {
     val progress = remember(plan, today) { com.swpp.licenseplanner.domain.PlanStats.of(plan, today).overall }
     val (fill, track) = when {
         progress.progress < progress.expectedProgress -> Color(0xFFC94E59) to Color(0xFFF5E1E4)
@@ -301,6 +310,14 @@ private fun DrawerPlanRow(plan: SessionPlan, visible: Boolean, today: LocalDate,
                 if (countdown != null) Text(countdown, Modifier.padding(start = 4.dp).clip(RoundedCornerShape(6.dp))
                     .background(Color(0xFFDEECE2)).padding(horizontal = 5.dp, vertical = 2.dp),
                     fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF427651))
+            }
+            if (reload != null) {
+                Text("최신 계획을 확인해야 일정을 조정할 수 있어요.", Modifier.padding(top = 12.dp, bottom = 8.dp), fontSize = 11.sp,
+                    lineHeight = 17.sp, color = Color(0xFFAA2932))
+                if (reload is PlanReload.Failed) Text(reload.error.reloadMessage(), Modifier.padding(bottom = 8.dp), fontSize = 11.sp,
+                    lineHeight = 17.sp, color = Color(0xFF8E3A41))
+                SecondaryButton(if (reload == PlanReload.Reloading) "불러오는 중…" else "다시 불러오기", onReload,
+                    enabled = reload != PlanReload.Reloading)
             }
         }
         if (progress.behind) Box(Modifier.align(Alignment.TopEnd).padding(top = 9.dp, end = 10.dp).size(11.dp).clip(CircleShape)

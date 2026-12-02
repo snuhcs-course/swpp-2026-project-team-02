@@ -385,6 +385,7 @@ class CalendarKeepViewModelTest {
         assertEquals(ConflictPhase.Review, vm.manualReview.value!!.phase)
         assertTrue(inputs.isEmpty())
         vm.cancelManualReview()
+        assertEquals(ManualMoveOrigin.MoveScreen, vm.adjustment.value.manual?.origin) // the move screen keeps its chosen time
         assertEquals(retained, store.snapshot)
         assertTrue(store.attempts.isEmpty())
     }

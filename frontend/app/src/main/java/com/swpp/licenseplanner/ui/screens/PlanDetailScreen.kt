@@ -53,6 +53,13 @@ import com.swpp.licenseplanner.domain.PlanGrouping
 import com.swpp.licenseplanner.domain.PlanStatistics
 import com.swpp.licenseplanner.domain.PlanStudy
 import com.swpp.licenseplanner.domain.SessionPlan
+import com.swpp.licenseplanner.data.ApiError
+import com.swpp.licenseplanner.domain.PlanRecovery
+import com.swpp.licenseplanner.ui.AdjustmentSelection
+import com.swpp.licenseplanner.ui.AdjustmentState
+import com.swpp.licenseplanner.ui.components.AlertCard
+import com.swpp.licenseplanner.ui.components.PrimaryButton
+import com.swpp.licenseplanner.ui.reloadMessage
 import com.swpp.licenseplanner.domain.StudyCheckInStatus
 import com.swpp.licenseplanner.domain.StudyProgress
 import com.swpp.licenseplanner.domain.TopicProgress
@@ -87,7 +94,28 @@ internal class PlanDetailActions(
     val regenerationReason: String? = null,
     /** Reopens this plan's inputs to make another plan; only for the plan the form still holds. */
     val onEditInputs: (() -> Unit)? = null,
+    /** Set only while a live plan must be read back from the server before it can be edited. */
+    val reload: PlanReload? = null,
+    val onReload: () -> Unit = {},
 )
+
+/** Where reading back a live plan stands; shown beside a plan whose edit actions wait for it. */
+internal sealed interface PlanReload {
+    data object Idle : PlanReload
+    data object Reloading : PlanReload
+    data class Failed(val error: ApiError) : PlanReload
+}
+
+/** The reload a plan's views offer: only a live plan awaiting reload has one; [adjustment] carries its progress. */
+internal fun planReload(plan: SessionPlan, adjustment: AdjustmentSelection): PlanReload? {
+    if (plan.isDemo || plan.recovery != PlanRecovery.ReloadRequired) return null
+    if (adjustment.planOrdinal != plan.ordinal) return PlanReload.Idle
+    return when (val state = adjustment.state) {
+        AdjustmentState.Reloading -> PlanReload.Reloading
+        is AdjustmentState.ReloadFailure -> PlanReload.Failed(state.error)
+        else -> PlanReload.Idle
+    }
+}
 
 internal val DetailBackground = Color(0xFFF7F7F8)
 internal val DetailGreen = Color(0xFF2B8A57)
@@ -122,6 +150,10 @@ internal fun PlanDetailScreen(plan: SessionPlan, stats: PlanStatistics, today: L
         actions.onDelete?.let { ToolbarIcon(CalendarIcon.Trash, "계획 삭제", it) }
     }) {
         PlanHeading(plan, "${plan.displayName}", tag = "${overall.studies.size}개 학습 일정")
+        actions.reload?.let { reload ->
+            PlanReloadCard(reload, actions.onReload)
+            Spacer(Modifier.height(18.dp))
+        }
         KeyDates(plan, overall, today, actions.onEditExam)
         Spacer(Modifier.height(22.dp))
         ReplanButton(overall.behind, actions.remainingStudyReason == null, actions.onRemainingStudy)
@@ -159,6 +191,18 @@ internal fun PlanDetailScreen(plan: SessionPlan, stats: PlanStatistics, today: L
                 actions.onEditInputs?.let { ManageRow("입력 바꿔 새 계획 만들기", "이 계획의 날짜와 공부 시간을 불러와 고친 뒤 새 계획을 만들어요.", true, it) }
             }
         }
+    }
+}
+
+/** Tells that the shown plan may be out of date and offers to read the saved plan back. */
+@Composable
+private fun PlanReloadCard(reload: PlanReload, onReload: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        AlertCard("최신 계획을 확인해 주세요",
+            (reload as? PlanReload.Failed)?.error?.reloadMessage()
+                ?: "마지막 조정 결과를 확인하지 못해 화면의 일정이 이전 계획일 수 있어요. 최신 계획을 불러오면 다시 조정할 수 있어요.")
+        PrimaryButton(if (reload == PlanReload.Reloading) "불러오는 중…" else "다시 불러오기", onReload,
+            enabled = reload != PlanReload.Reloading)
     }
 }
 
