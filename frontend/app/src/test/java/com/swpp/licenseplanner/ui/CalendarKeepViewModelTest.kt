@@ -24,7 +24,7 @@ class CalendarKeepViewModelTest {
     private fun plan(n: Int) = SessionPlan.register(n, request, StudyPlanResponse(listOf(row.copy(
         startDate = if (n == 1) row.startDate else "2031/03/03/20/00",
         endDate = if (n == 1) row.endDate else "2031/03/03/21/00")), scheduleCsvFile = "file-$n"), false)
-        .copy(checkIns = mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Done, 20)))
+        .copy(checkIns = mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Done, 100)))
     private val draft = CreationDraft(TestFixtures.completeState(start = day, exam = day.plusWeeks(6)), CreationStep.QUESTIONS, 1)
     private val source = PlanSnapshot(listOf(plan(1), plan(2)), creationDraft = draft)
 
@@ -309,7 +309,6 @@ class CalendarKeepViewModelTest {
         foreground(vm)
         assertTrue(vm.startCheckIn(2, "study-1"))
         vm.chooseCheckInStatus(StudyCheckInStatus.Done)
-        vm.setCheckInMinutes("35")
         assertTrue(vm.saveCheckIn())
         advanceUntilIdle()
         val report = vm.checkIn.value
@@ -326,7 +325,7 @@ class CalendarKeepViewModelTest {
         advanceUntilIdle()
         assertEquals(report, vm.checkIn.value)
         assertNull(vm.keepFeedback.value)
-        assertEquals(35, store.snapshot.plans[1].checkIns.getValue("study-1").actualMinutes)
+        assertEquals(100, store.snapshot.plans[1].checkIns.getValue("study-1").percent)
     }
 
     @Test fun freshManualConflictsRequireConsentAndChangedFinalReadRequiresReviewAgain() = runTest(dispatcher) {
@@ -386,6 +385,7 @@ class CalendarKeepViewModelTest {
         assertEquals(ConflictPhase.Review, vm.manualReview.value!!.phase)
         assertTrue(inputs.isEmpty())
         vm.cancelManualReview()
+        assertEquals(ManualMoveOrigin.MoveScreen, vm.adjustment.value.manual?.origin) // the move screen keeps its chosen time
         assertEquals(retained, store.snapshot)
         assertTrue(store.attempts.isEmpty())
     }
@@ -484,7 +484,6 @@ class CalendarKeepViewModelTest {
         advanceUntilIdle()
         vm.startCheckIn(2, "study-1")
         vm.chooseCheckInStatus(StudyCheckInStatus.Done)
-        vm.setCheckInMinutes("35")
         vm.saveCheckIn()
         advanceUntilIdle()
         val report = vm.checkIn.value

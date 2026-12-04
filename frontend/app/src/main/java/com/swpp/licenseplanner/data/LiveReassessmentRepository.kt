@@ -2,10 +2,14 @@ package com.swpp.licenseplanner.data
 
 import com.swpp.licenseplanner.data.model.ReassessmentRequest
 import com.swpp.licenseplanner.data.model.ReassessmentResponse
+import com.swpp.licenseplanner.data.model.ReassessmentStudyReport
 import com.swpp.licenseplanner.data.model.ScheduleRow
 import com.swpp.licenseplanner.data.model.StudyPlanResponse
+import com.swpp.licenseplanner.diagnostics.ApiOperation
+import com.swpp.licenseplanner.diagnostics.RequestTimer
 import com.swpp.licenseplanner.domain.Reassessment
 import com.swpp.licenseplanner.domain.ReassessmentFailure
+import com.swpp.licenseplanner.domain.StudyCheckIn
 import com.swpp.licenseplanner.domain.WireDateTime
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -18,22 +22,25 @@ import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okio.BufferedSink
+import java.time.Duration
+import java.util.Locale
 
 /**
  * `GET <base>/certifications/{id}/reassessment-questions` and `POST <base>/schedules/adjust` in
  * reassessment mode. A server without the route or mode is reported as needing an update; failures
- * never fall back to demo questions or a local re-split.
+ * never fall back to demo questions or a local re-split. [requests] times each call.
  */
 class LiveReassessmentRepository(
     private val baseUrl: String,
     client: OkHttpClient = createApiHttpClient(),
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val requests: RequestTimer = RequestTimer.Off,
 ) : ReassessmentRepository {
     private val client = client.newBuilder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
 
     override suspend fun questions(certificationId: String): ReassessmentQuestionsOutcome {
         val request = Request.Builder().url(apiUrl(baseUrl, "/certifications/$certificationId/reassessment-questions")).get().build()
-        return when (val outcome = client.executeApi(request, io)) {
+        return when (val outcome = client.executeApi(request, io, operation = ApiOperation.ReassessQuestions, timer = requests)) {
             is HttpOutcome.Failed -> when {
                 outcome.routeNotFound -> ReassessmentQuestionsOutcome.ServerNeedsUpdate
                 outcome.error == ApiError.Configuration ->
@@ -54,6 +61,19 @@ class LiveReassessmentRepository(
     override suspend fun commit(input: ReassessmentInput, previewed: List<ScheduleRow>): ReassessmentOutcome =
         send(input, commit = true, previewed = previewed)
 
+    /**
+     * Reports for current rows only, in the server's actual-minutes form: each progress percent is
+     * converted against its own row's scheduled length. A row whose times cannot be read is not sent.
+     */
+    private fun studyReports(rows: List<ScheduleRow>, checkIns: Map<String, StudyCheckIn>): Map<String, ReassessmentStudyReport> =
+        checkIns.mapNotNull { (id, report) ->
+            val row = rows.firstOrNull { it.scheduleId == id } ?: return@mapNotNull null
+            val start = WireDateTime.parseOrNull(row.startDate) ?: return@mapNotNull null
+            val end = WireDateTime.parseOrNull(row.endDate) ?: return@mapNotNull null
+            id to ReassessmentStudyReport(report.status.name.lowercase(Locale.ROOT),
+                report.creditedMinutes(Duration.between(start, end).toMinutes()))
+        }.toMap()
+
     private suspend fun send(input: ReassessmentInput, commit: Boolean, previewed: List<ScheduleRow>?): ReassessmentOutcome {
         if (commit && input.previewToken.isNullOrBlank()) {
             return ReassessmentOutcome.Rejected(ReassessmentFailure.PreviewExpired)
@@ -66,15 +86,14 @@ class LiveReassessmentRepository(
             preparationStart = source.original.preparationStart, examDate = source.original.examDate,
             replanFrom = WireDateTime.format(input.replanFrom), keepScheduleIds = input.keep.sorted(),
             firstNewStudyId = input.firstNewStudyId, assessmentResults = input.assessmentResults(source.original.certificationId),
-            studyReports = source.checkIns.filterKeys { key -> source.current.schedules.any { it.scheduleId == key } }
-                .mapValues { (_, report) -> com.swpp.licenseplanner.data.model.ReassessmentStudyReport(
-                    report.status.name.lowercase(java.util.Locale.ROOT), report.actualMinutes) },
+            studyReports = studyReports(source.current.schedules, source.checkIns),
             previewToken = if (commit) input.previewToken else null,
             previewedSchedules = previewed)
         val body = OneShotBody(ApiJson.encodeToString(ReassessmentRequest.serializer(), request)
             .toRequestBody(LivePlanningRepository.JSON_MEDIA_TYPE))
         val http = Request.Builder().url(apiUrl(baseUrl, "/schedules/adjust")).post(body).build()
-        return when (val outcome = client.executeApi(http, io, planErrors = true)) {
+        return when (val outcome = client.executeApi(http, io, planErrors = true,
+            operation = if (commit) ApiOperation.ReassessApply else ApiOperation.ReassessPreview, timer = requests)) {
             is HttpOutcome.Failed -> failure(outcome.error)
             is HttpOutcome.Ok -> {
                 val parsed = runCatching { ApiJson.decodeFromString(ReassessmentResponse.serializer(), outcome.body) }.getOrNull()

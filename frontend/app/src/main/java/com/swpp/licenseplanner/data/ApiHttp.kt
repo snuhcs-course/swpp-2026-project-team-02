@@ -1,6 +1,10 @@
 package com.swpp.licenseplanner.data
 
 import com.swpp.licenseplanner.data.model.ApiErrorEnvelope
+import com.swpp.licenseplanner.diagnostics.ApiOperation
+import com.swpp.licenseplanner.diagnostics.RequestOutcome
+import com.swpp.licenseplanner.diagnostics.RequestTimer
+import com.swpp.licenseplanner.diagnostics.TimedRequest
 import com.swpp.licenseplanner.domain.ManualMoveRejection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -10,18 +14,28 @@ import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import kotlin.coroutines.resume
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.net.ConnectException
 import java.net.NoRouteToHostException
 import java.net.UnknownHostException
 import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
 
-/** OkHttp client with timeouts of 10 s connect, 120 s read and whole call (Gemini latency). */
+/**
+ * OkHttp client with timeouts of 10 s connect, 120 s read and whole call (Gemini latency).
+ *
+ * HTTP/1.1 only: every exchange asks for `Connection: close` (see [executeApi]), which HTTP/2
+ * ignores. Over HTTPS the school gateway would otherwise negotiate HTTP/2, OkHttp would reuse
+ * one pooled connection after the gateway dropped it, and calls that may not retry (adjustments)
+ * failed with "Connection reset".
+ */
 fun createApiHttpClient(): OkHttpClient = OkHttpClient.Builder()
+    .protocols(listOf(Protocol.HTTP_1_1))
     .connectTimeout(10, TimeUnit.SECONDS)
     .readTimeout(120, TimeUnit.SECONDS)
     .callTimeout(120, TimeUnit.SECONDS)
@@ -39,6 +53,8 @@ internal sealed interface HttpOutcome {
 /**
  * Executes [request] off the main thread and maps non-2xx statuses and I/O errors.
  * [planErrors] enables the stored-plan codes, which only the adjustment route returns.
+ * With an [operation], [timer] times the exchange from dispatch until the whole response body
+ * is read or the call fails; interpreting the body is not included.
  *
  * Every exchange asks for `Connection: close`: the API server closes the socket after each
  * response without saying so, and a pooled connection reused shortly afterwards fails on send,
@@ -48,13 +64,18 @@ internal suspend fun OkHttpClient.executeApi(
     request: Request,
     io: CoroutineDispatcher = Dispatchers.IO,
     planErrors: Boolean = false,
+    operation: ApiOperation? = null,
+    timer: RequestTimer = RequestTimer.Off,
 ): HttpOutcome =
     withContext(io) {
+        val timed = timer.begin(operation)
         try {
-            newCall(request.newBuilder().header("Connection", "close").build()).execute().outcome(planErrors)
+            newCall(request.newBuilder().header("Connection", "close").build()).execute().outcome(planErrors, timed)
         } catch (error: CancellationException) {
+            timed.end(RequestOutcome.Cancelled)
             throw error
         } catch (error: Exception) {
+            timed.end(requestOutcomeFor(error))
             HttpOutcome.Failed(classifyTransportError(error))
         }
     }
@@ -64,18 +85,26 @@ internal suspend fun OkHttpClient.executeApiCancellable(
     request: Request,
     io: CoroutineDispatcher = Dispatchers.IO,
     planErrors: Boolean = false,
+    operation: ApiOperation? = null,
+    timer: RequestTimer = RequestTimer.Off,
 ): HttpOutcome = withContext(io) { suspendCancellableCoroutine { continuation ->
+    val timed = timer.begin(operation)
     val call = newCall(request.newBuilder().header("Connection", "close").build())
-    continuation.invokeOnCancellation { call.cancel() }
+    continuation.invokeOnCancellation {
+        timed.end(RequestOutcome.Cancelled)
+        call.cancel()
+    }
     call.enqueue(object : Callback {
         override fun onFailure(call: Call, e: IOException) {
+            timed.end(requestOutcomeFor(e))
             continuation.resume(HttpOutcome.Failed(classifyTransportError(e)))
         }
 
         override fun onResponse(call: Call, response: Response) {
             val outcome = try {
-                response.outcome(planErrors)
+                response.outcome(planErrors, timed)
             } catch (error: Exception) {
+                timed.end(requestOutcomeFor(error))
                 HttpOutcome.Failed(classifyTransportError(error))
             }
             continuation.resume(outcome)
@@ -83,8 +112,30 @@ internal suspend fun OkHttpClient.executeApiCancellable(
     })
 } }
 
-private fun Response.outcome(planErrors: Boolean): HttpOutcome = use {
+/** Starts timing [operation]; a failing timer never affects the call. */
+internal fun RequestTimer.begin(operation: ApiOperation?): TimedRequest? =
+    operation?.let { runCatching { startRequest(it) }.getOrNull() }
+
+/** Finishes this timing, if any; a failing timer never affects the call. */
+internal fun TimedRequest?.end(outcome: RequestOutcome) {
+    if (this != null) runCatching { finish(outcome) }
+}
+
+/** The timed outcome of a response with [status]. */
+internal fun requestOutcomeFor(status: Int): RequestOutcome = when (status) {
+    in 200..299 -> RequestOutcome.Success
+    408, 504 -> RequestOutcome.Timeout
+    in 400..499 -> RequestOutcome.Rejected
+    else -> RequestOutcome.Failure
+}
+
+/** The timed outcome of a call that ended with [error] instead of a response. */
+internal fun requestOutcomeFor(error: Exception): RequestOutcome =
+    if (error is InterruptedIOException) RequestOutcome.Timeout else RequestOutcome.Failure
+
+private fun Response.outcome(planErrors: Boolean, timed: TimedRequest?): HttpOutcome = use {
     val body = body.string()
+    timed.end(requestOutcomeFor(code))
     if (isSuccessful) HttpOutcome.Ok(body)
     else failureForStatus(code, body, planErrors)
 }

@@ -1,7 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Course evaluation server is HTTP-only. Keep this allowlist narrow. -->
+<!-- The course API is served over HTTPS (team2.swpp-2026-b.snu.ac.kr); release builds allow no cleartext. -->
 <network-security-config>
-    <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="false">swpp26t02.147-46-242-174.sslip.io</domain>
-    </domain-config>
+    <base-config cleartextTrafficPermitted="false" />
 </network-security-config>

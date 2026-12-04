@@ -2,10 +2,12 @@ package com.swpp.licenseplanner.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -14,7 +16,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.material3.Slider
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.testTag
+import androidx.compose.ui.text.input.ImeAction
+import kotlin.math.roundToInt
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -23,10 +38,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.error
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.swpp.licenseplanner.R
 import com.swpp.licenseplanner.domain.CERTIFICATION_NAME
 import com.swpp.licenseplanner.domain.PlanGrouping
 import com.swpp.licenseplanner.domain.PlanSession
@@ -60,7 +80,8 @@ import java.util.Locale
 internal const val UNREPORTED = "아직 기록하지 않았어요"
 internal const val NOT_YET_REPORTABLE = "일정 당일부터 기록할 수 있어요"
 internal const val UNSAVED_REPORT = "저장 안 됨"
-internal const val ACTUAL_MINUTES_FIELD = "actual-minutes"
+internal const val PROGRESS_FIELD = "progress-field"
+internal const val PROGRESS_BAR = "progress-bar"
 
 internal fun checkInStatusLabel(status: StudyCheckInStatus) = when (status) {
     StudyCheckInStatus.Done -> "다 했어요"
@@ -68,9 +89,12 @@ internal fun checkInStatusLabel(status: StudyCheckInStatus) = when (status) {
     StudyCheckInStatus.Missed -> "못 했어요"
 }
 
-/** “다 했어요 · 실제 20분”: the reported status and the actual minutes, apart from the scheduled duration. */
+/** “일부 · 45%”: the reported status and its progress percent. */
 internal fun checkInSummary(report: StudyCheckIn?): String =
-    report?.let { "${checkInStatusLabel(it.status)} · 실제 ${it.actualMinutes}분" } ?: UNREPORTED
+    report?.let { "${checkInSummaryLabel(it.status)} · ${it.percent}%" } ?: UNREPORTED
+
+private fun checkInSummaryLabel(status: StudyCheckInStatus) =
+    if (status == StudyCheckInStatus.Partly) "일부" else checkInStatusLabel(status)
 
 /**
  * Reporting entries for the study rows of one shown plan. [canOpen] is false for an unreported
@@ -133,13 +157,24 @@ private fun MutedTag(text: String) {
 
 private fun inputErrorText(error: CheckInInputError) = when (error) {
     CheckInInputError.StatusRequired -> "다 했어요, 일부 했어요, 못 했어요 중 하나를 골라 주세요."
-    CheckInInputError.InvalidMinutes -> "실제로 공부한 시간을 1분 이상의 정수(분)로 적어 주세요."
+    CheckInInputError.InvalidPercent -> "진행률을 0에서 100 사이의 정수(%)로 적어 주세요."
+}
+
+/** The correction for [error], shown beside the input it concerns and announced when it appears. */
+@Composable
+private fun InputErrorText(error: CheckInInputError) {
+    Text(
+        inputErrorText(error),
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.error,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    )
 }
 
 /**
  * Report editor for one study session of one plan, adapted from the study-record frames: the
- * session card with its scheduled time and duration, a status choice, actual minutes apart from
- * the scheduled duration, and an explicit save. Cancel writes nothing. A failed save keeps the
+ * session card with its scheduled time and duration, a progress bar with a typed percent beside
+ * it, a status choice that follows them, and an explicit save. Cancel writes nothing. A failed save keeps the
  * edit visible as unsaved and offers the local retry. Skip, mastery and calendar-connection
  * actions from the frames are not offered.
  */
@@ -149,26 +184,32 @@ fun StudyCheckInScreen(
     plan: SessionPlan,
     editor: CheckInEditor,
     onStatus: (StudyCheckInStatus) -> Unit,
-    onMinutes: (String) -> Unit,
+    onPercent: (Int) -> Unit,
+    onPercentConfirmed: () -> Unit,
+    onPercentText: (String) -> Unit,
     onSave: () -> Unit,
     onRetrySave: () -> Unit,
     onClose: () -> Unit,
     onFollowUp: () -> Unit,
+    fromSession: Boolean = false,
 ) {
     val session = PlanGrouping.sessions(plan.current.schedules).firstOrNull { it.scheduleId == editor.scheduleId }
     val saving = editor.save == CheckInSave.Saving
     val editing = editor.save == CheckInSave.Editing
     val keyboardVisible = WindowInsets.isImeVisible
+    val screenTitle = if (fromSession) "학습 일정" else "공부 기록"
+    val returnLabel = if (fromSession) "일정으로 돌아가기" else "계획으로 돌아가기"
     // Back cancels like the top-bar arrow; while saving it is held so the write is not abandoned.
     BackHandler { if (!saving) onClose() }
 
     val followUp = editor.followUp
     if (followUp != null && session != null) {
-        AppScreen("공부 기록", onNav = onClose, footer = {
+        AppScreen(screenTitle, onNav = onClose, footer = {
             PrimaryButton("빈 시간에 이어서 공부하기", onFollowUp)
             SecondaryButton("나중에", onClose)
         }) {
             Heading("기록을 저장했어요.")
+            if (fromSession) SessionCertificate(plan.ordinal, plan.displayName)
             OutlinedCard {
                 InfoRow("공부 일정", session.topic)
                 InfoRow("시간", freeTimeLabel(session.start, session.end))
@@ -189,22 +230,25 @@ fun StudyCheckInScreen(
             CheckInSave.Saving -> PrimaryButton("저장하는 중…", {}, enabled = false)
             CheckInSave.Unsaved -> {
                 PrimaryButton("다시 저장하기", onRetrySave)
-                SecondaryButton("계획으로 돌아가기", onClose)
+                SecondaryButton(returnLabel, onClose)
             }
-            CheckInSave.Saved -> PrimaryButton("계획으로 돌아가기", onClose)
+            CheckInSave.Saved -> PrimaryButton(returnLabel, onClose)
         }
     }
     AppScreen(
-        title = "공부 기록",
+        title = screenTitle,
         navIcon = if (saving) null else NavIcon.Back,
         onNav = onClose,
         footer = if (keyboardVisible) null else actions,
     ) {
         val date = session?.start?.toLocalDate()
-        Heading(
-            date?.let { "${monthDay(it)} ${it.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.KOREAN)}" } ?: "공부 기록",
-            "계획 ${plan.ordinal} · $CERTIFICATION_NAME",
-        )
+        val day = date?.let { "${monthDay(it)} ${it.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.KOREAN)}" }
+        if (fromSession) {
+            SessionCertificate(plan.ordinal, plan.displayName)
+            day?.let { Heading(it) }
+        } else {
+            Heading(day ?: "공부 기록", "${plan.displayName} · $CERTIFICATION_NAME")
+        }
         OutlinedCard {
             Text("공부 일정", style = MaterialTheme.typography.labelMedium, color = InkBody)
             Text(session?.topic.orEmpty(), style = MaterialTheme.typography.titleMedium, color = Ink)
@@ -215,7 +259,59 @@ fun StudyCheckInScreen(
                 InfoRow("계획한 공부 시간", PlanGrouping.formatDuration(session.durationMinutes))
             }
         }
+        val percentInvalid = editor.error == CheckInInputError.InvalidPercent
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            FieldLabel("진행률")
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                // The bar is one semantic node whose decrease at 0 still reports the value 0.
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .clearAndSetSemantics {
+                            testTag = PROGRESS_BAR
+                            contentDescription = "진행률"
+                            stateDescription = "진행률 ${editor.percent}%"
+                            progressBarRangeInfo = ProgressBarRangeInfo(editor.percent.toFloat(), 0f..100f, 99)
+                            if (editing) setProgress { value -> onPercent(value.roundToInt()); true } else disabled()
+                        },
+                ) {
+                    Slider(
+                        value = editor.percent.toFloat(),
+                        onValueChange = { onPercent(it.roundToInt()) },
+                        onValueChangeFinished = onPercentConfirmed,
+                        enabled = editing,
+                        valueRange = 0f..100f,
+                        steps = 99,
+                    )
+                }
+                OutlinedTextField(
+                    value = editor.percentText,
+                    onValueChange = onPercentText,
+                    enabled = editing,
+                    singleLine = true,
+                    isError = percentInvalid,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { onPercentText(editor.percentText) }),
+                    modifier = Modifier
+                        .width(84.dp)
+                        .testTag(PROGRESS_FIELD)
+                        .semantics {
+                            contentDescription = "진행률 직접 입력"
+                            if (percentInvalid) error(inputErrorText(CheckInInputError.InvalidPercent))
+                        },
+                )
+                Text("%", style = MaterialTheme.typography.titleMedium, color = Ink)
+            }
+            if (percentInvalid) InputErrorText(CheckInInputError.InvalidPercent)
+            else Note("막대를 움직이거나 숫자를 입력하면 공부 결과가 정해져요. 0%는 못 했어요, 100%는 다 했어요로 기록돼요.")
+        }
         Text("공부는 어땠나요?", style = MaterialTheme.typography.titleMedium, color = Ink)
+        if (editor.error == CheckInInputError.StatusRequired) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Image(painterResource(R.drawable.ic_alert), contentDescription = null, modifier = Modifier.padding(top = 1.dp).size(16.dp))
+                InputErrorText(CheckInInputError.StatusRequired)
+            }
+        }
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             for (status in StudyCheckInStatus.entries) {
                 val label = checkInStatusLabel(status)
@@ -229,26 +325,6 @@ fun StudyCheckInScreen(
                 }
             }
         }
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            FieldLabel("실제로 공부한 시간 (분)")
-            OutlinedTextField(
-                value = if (editor.status == StudyCheckInStatus.Missed) "0" else editor.minutesText,
-                onValueChange = onMinutes,
-                enabled = editor.minutesEnabled,
-                singleLine = true,
-                isError = editor.error == CheckInInputError.InvalidMinutes,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier.fillMaxWidth().testTag(ACTUAL_MINUTES_FIELD),
-            )
-            Note(
-                when (editor.status) {
-                    null -> "공부 결과를 먼저 골라 주세요."
-                    StudyCheckInStatus.Missed -> "못 했어요는 0분으로 기록돼요."
-                    else -> "계획한 시간과 달라도 괜찮아요. 더 오래 했다면 그대로 적어 주세요."
-                },
-            )
-        }
-        editor.error?.let { Text(inputErrorText(it), style = MaterialTheme.typography.bodyMedium, color = Ink) }
         when (editor.save) {
             CheckInSave.Saving -> LoadingBlock("기록을 저장하는 중이에요", "이 기기에만 저장해요. 서버에 요청을 보내지 않아요.")
             CheckInSave.Unsaved -> AlertCard(

@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import api_service
-from api_admission import DEFAULT_ROUTE_LIMITS, DETERMINISTIC_EDIT_BUCKET, AdmissionLimiter, RouteLimits
+from api_admission import DEFAULT_ROUTE_LIMITS, DETERMINISTIC_EDIT_BUCKET, REASSESSMENT_PREVIEW_BUCKET, AdmissionLimiter, RouteLimits
 from api_server import DEFAULT_API_CONFIG, make_handler, proxied_client_ip
 
 GENERATE = "/api/v1/study-plans"
@@ -22,6 +22,9 @@ RATE_LIMITED_BODY = {"error": {"code": "RATE_LIMITED", "message": "Too many requ
 CLIENT_ADDRESS_BODY = {"error": {"code": "SERVICE_UNAVAILABLE",
                                  "message": "The service cannot identify the client address. Try again later."}}
 PROXY_CONFIG = {**DEFAULT_API_CONFIG, "trust_local_proxy": True}
+# Documented defaults: plan generation per owner/IP/service, and the adjustment and preview buckets.
+GENERATION_LIMITS = (10, 60, 120)
+ADJUSTMENT_LIMITS = (12, 40, 60)
 
 
 def token(number: int) -> str:
@@ -54,7 +57,7 @@ class AdmissionLimiterTests(unittest.TestCase):
         return sum(limiter.admit(route, owner, ip) is None for _ in range(attempts))
 
     def test_default_limits_bound_each_scope_of_each_route(self):
-        for route, (per_owner, per_ip, service) in ((GENERATE, (3, 12, 24)), (ADJUST, (12, 40, 60))):
+        for route, (per_owner, per_ip, service) in ((GENERATE, GENERATION_LIMITS), (ADJUST, ADJUSTMENT_LIMITS)):
             with self.subTest(route=route):
                 self.assertEqual(DEFAULT_ROUTE_LIMITS[route], RouteLimits(per_owner, per_ip, service))
                 limiter = self.limiter()
@@ -72,26 +75,35 @@ class AdmissionLimiterTests(unittest.TestCase):
                     pass
                 self.assertEqual(self.count(limiter, route, "service", ""), service)
 
+    def test_reassessment_preview_bucket_keeps_the_adjustment_limits(self):
+        self.assertEqual(DEFAULT_ROUTE_LIMITS[REASSESSMENT_PREVIEW_BUCKET], RouteLimits(*ADJUSTMENT_LIMITS))
+
+    def test_one_device_is_limited_across_addresses(self):
+        limiter = self.limiter()
+        results = [limiter.admit(GENERATE, "device", f"203.0.113.{number}") for number in range(11)]
+        self.assertEqual(results[:10], [None] * 10)
+        self.assertIsNotNone(results[10])
+
     @staticmethod
     def count(limiter, route, scope, key):
         return len(limiter._buckets[(route, scope, key)])
 
     def test_routes_have_separate_buckets(self):
         limiter = self.limiter()
-        self.assertEqual(self.admitted(limiter, GENERATE, "owner", "198.51.100.1", 5), 3)
+        self.assertEqual(self.admitted(limiter, GENERATE, "owner", "198.51.100.1", 12), 10)
         self.assertEqual(self.admitted(limiter, ADJUST, "owner", "198.51.100.1", 14), 12)
         self.assertIsNotNone(limiter.admit(GENERATE, "owner", "198.51.100.1"))
 
     def test_a_rejected_request_reserves_no_slot_in_any_bucket(self):
         limiter = self.limiter()
-        self.assertEqual(self.admitted(limiter, GENERATE, "first", "198.51.100.1", 3), 3)
+        self.assertEqual(self.admitted(limiter, GENERATE, "first", "198.51.100.1", 10), 10)
         for _ in range(20):
             self.assertIsNotNone(limiter.admit(GENERATE, "first", "198.51.100.1"))
         # Rejections charged nothing to the shared address or service buckets.
-        for owner in ("second", "third", "fourth"):
-            self.assertEqual(self.admitted(limiter, GENERATE, owner, "198.51.100.1", 3), 3)
-        self.assertIsNotNone(limiter.admit(GENERATE, "fifth", "198.51.100.1"))
-        self.assertEqual(self.count(limiter, GENERATE, "service", ""), 12)
+        for owner in ("second", "third", "fourth", "fifth", "sixth"):
+            self.assertEqual(self.admitted(limiter, GENERATE, owner, "198.51.100.1", 10), 10)
+        self.assertIsNotNone(limiter.admit(GENERATE, "seventh", "198.51.100.1"))
+        self.assertEqual(self.count(limiter, GENERATE, "service", ""), 60)
 
     def test_retry_after_is_whole_seconds_until_every_full_bucket_has_room(self):
         limiter = self.limiter({GENERATE: RouteLimits(per_owner=1, per_ip=2, service=10)})
@@ -150,7 +162,7 @@ class AdmissionLimiterTests(unittest.TestCase):
             thread.start()
         for thread in threads:
             thread.join(timeout=5)
-        self.assertEqual(results.count(None), 3)
+        self.assertEqual(results.count(None), 10)
 
     def test_limits_must_be_positive(self):
         with self.assertRaises(ValueError):
@@ -242,9 +254,9 @@ class AdmissionHttpTests(unittest.TestCase):
 
     def test_admitted_requests_count_even_when_they_fail_and_rejections_are_fixed_429s(self):
         self.start_server()
-        # Admitted bodies fail validation (422) and still use the owner's three generation slots.
-        self.assertEqual(self.statuses(GENERATE, 1, 3), [422, 422, 422])
-        # The fourth is rejected before the body is read: invalid JSON would otherwise be 422.
+        # Admitted bodies fail validation (422) and still use the owner's ten generation slots.
+        self.assertEqual(self.statuses(GENERATE, 1, 10), [422] * 10)
+        # The eleventh is rejected before the body is read: invalid JSON would otherwise be 422.
         response = self.send("POST", GENERATE, 1, b"{not json")
         self.assertEqual(response.status, 429)
         self.assertEqual(json.loads(response.body), RATE_LIMITED_BODY)
@@ -267,7 +279,7 @@ class AdmissionHttpTests(unittest.TestCase):
             self.assertEqual(self.send("GET", GENERATE, 1, body=None).status, 200)
             self.assertEqual(self.send("OPTIONS", GENERATE, body=None).status, 204)
             self.assertEqual(self.send("GET", "/api/v1/health", body=None).status, 200)
-        self.assertEqual(self.statuses(GENERATE, 1, 4), [422, 422, 422, 429])
+        self.assertEqual(self.statuses(GENERATE, 1, 11), [422] * 10 + [429])
         self.assertEqual(self.send("POST", GENERATE).status, 401, "the token check precedes admission")
 
     def test_every_adjustment_mode_shares_one_bucket(self):
@@ -320,26 +332,26 @@ class AdmissionHttpTests(unittest.TestCase):
     def test_local_mode_keys_the_address_on_the_socket_peer(self):
         self.start_server()
         admitted = []
-        for owner in range(1, 6):
+        for owner in range(1, 8):
             spoofed = [("X-Real-IP", f"203.0.113.{owner}"), ("X-Forwarded-For", f"198.51.100.{owner}")]
-            admitted += self.statuses(GENERATE, owner, 3, spoofed)
-        self.assertEqual(admitted.count(422), 12)
-        self.assertEqual(admitted[12:], [429] * 3)
+            admitted += self.statuses(GENERATE, owner, 10, spoofed)
+        self.assertEqual(admitted.count(422), 60)
+        self.assertEqual(admitted[60:], [429] * 10)
 
     def test_proxy_mode_keys_the_address_on_the_trusted_real_ip_only(self):
         self.start_server(PROXY_CONFIG)
         admitted = []
-        for owner in range(1, 6):
+        for owner in range(1, 8):
             # A client-supplied forwarding chain cannot move a request to another address bucket.
             chain = [("X-Real-IP", "203.0.113.1"), ("X-Forwarded-For", f"198.51.100.{owner}")]
-            admitted += self.statuses(GENERATE, owner, 3, chain)
-        self.assertEqual(admitted.count(422), 12)
-        self.assertEqual(admitted[12:], [429] * 3)
-        # Another proxied address has its own bucket; the service ceiling still caps all addresses.
+            admitted += self.statuses(GENERATE, owner, 10, chain)
+        self.assertEqual(admitted.count(422), 60)
+        self.assertEqual(admitted[60:], [429] * 10)
+        # Other proxied addresses have their own buckets; the service ceiling still caps all addresses.
         statuses = []
-        for owner in range(6, 16):
-            statuses += self.statuses(GENERATE, owner, 3, [("X-Real-IP", f"203.0.113.{owner}")])
-        self.assertEqual(statuses.count(422), 12)
+        for owner in range(8, 15):
+            statuses += self.statuses(GENERATE, owner, 10, [("X-Real-IP", f"203.0.113.{owner}")])
+        self.assertEqual(statuses.count(422), 60)
         self.assertEqual(self.send("POST", GENERATE, 99, extra=[("X-Real-IP", "192.0.2.1")]).status, 429)
 
     def test_proxy_mode_without_one_valid_real_ip_fails_closed_before_any_charge(self):
@@ -361,9 +373,20 @@ class AdmissionHttpTests(unittest.TestCase):
         self.assertEqual(self.send("GET", GENERATE, 1, body=None).status, 200, "reads need no proxied address")
         self.assertEqual(list(self.plan_root.iterdir()), [])
 
+    def test_a_classroom_on_one_network_shares_the_address_limit(self):
+        self.start_server(PROXY_CONFIG)
+        classroom = [("X-Real-IP", "203.0.113.50")]
+        responses = [self.send("POST", GENERATE, device, extra=classroom) for device in range(1, 16) for _ in range(5)]
+        self.assertEqual([response.status for response in responses[:60]], [422] * 60)
+        for response in responses[60:]:
+            self.assertEqual(response.status, 429)
+            self.assertEqual(json.loads(response.body), RATE_LIMITED_BODY)
+            self.assertTrue(1 <= int(response.headers["Retry-After"]) <= 3600)
+        self.assertEqual(len(responses[60:]), 15)
+
     def test_parallel_http_admissions_stop_at_the_owner_limit(self):
         self.start_server()
-        barrier = threading.Barrier(12)
+        barrier = threading.Barrier(15)
         statuses = []
 
         def post():
@@ -373,18 +396,18 @@ class AdmissionHttpTests(unittest.TestCase):
             except OSError as error:
                 statuses.append(repr(error))
 
-        threads = [threading.Thread(target=post) for _ in range(12)]
+        threads = [threading.Thread(target=post) for _ in range(15)]
         for thread in threads:
             thread.start()
         for thread in threads:
             thread.join(timeout=10)
-        self.assertEqual(sorted(statuses, key=str), [422] * 3 + [429] * 9)
+        self.assertEqual(sorted(statuses, key=str), [422] * 10 + [429] * 5)
 
     def test_a_new_server_starts_with_empty_counters(self):
         self.start_server()
-        self.assertEqual(self.statuses(GENERATE, 1, 4), [422, 422, 422, 429])
+        self.assertEqual(self.statuses(GENERATE, 1, 11), [422] * 10 + [429])
         self.start_server()
-        self.assertEqual(self.statuses(GENERATE, 1, 4), [422, 422, 422, 429])
+        self.assertEqual(self.statuses(GENERATE, 1, 11), [422] * 10 + [429])
 
     def test_default_handler_uses_the_documented_generation_limits(self):
         server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(DEFAULT_API_CONFIG))
@@ -393,7 +416,7 @@ class AdmissionHttpTests(unittest.TestCase):
         thread.start()
         self.addCleanup(lambda: (server.shutdown(), server.server_close(), thread.join(timeout=3)))
         self.port = server.server_port
-        self.assertEqual(self.statuses(GENERATE, 1, 4), [422, 422, 422, 429])
+        self.assertEqual(self.statuses(GENERATE, 1, 11), [422] * 10 + [429])
         retry_after = int(self.send("POST", GENERATE, 1).headers["Retry-After"])
         self.assertTrue(3590 <= retry_after <= 3600, retry_after)
 

@@ -6,7 +6,7 @@ from typing import Any
 from .catalog import CERTIFICATIONS, get_certification
 from .models import InsufficientCapacityError, PlanRequest, ProblemResult, ToolTrace
 from .scheduler import (
-    MIN_STUDY_SESSION_MINUTES, available_minutes, generate_schedule, short_segment_minutes,
+    MIN_STUDY_SESSION_MINUTES, PLACEMENT_STEP_MINUTES, available_minutes, generate_schedule, short_segment_minutes,
     summarize_topic_results, usable_minutes_by_date,
 )
 from .settings import DATETIME_FORMAT
@@ -17,20 +17,20 @@ from .topic_budget import POLICY_VERSION, PLACEMENT_POLICY_VERSION, rebalance_to
 def check_topic_capacity(request: PlanRequest, topic_count: int, *, exact: bool) -> None:
     """입력 값: 일정 요청, 필수 토픽 수, 토픽 수가 확정 값인지 여부
     출력 값: 없음
-    기능: 연속 30분 이상인 빈 시간만 세어 토픽마다 최소 1분을 줄 수 없으면 NOT_ENOUGH_TIME 오류를 발생시킵니다.
+    기능: 연속 30분 이상인 빈 시간만 세어 토픽마다 최소 5분(배치 단위)을 줄 수 없으면 NOT_ENOUGH_TIME 오류를 발생시킵니다.
     """
     if (request.preparation_start is None or request.exam_date is None
             or request.weekly_availability is None or request.preparation_start >= request.exam_date):
         return  # 날짜·가능 시간 검증은 일정 생성 단계의 기존 오류가 담당합니다.
     usable = available_minutes(request)
-    if usable >= topic_count:
+    if usable >= topic_count * PLACEMENT_STEP_MINUTES:
         return
     if exact:
-        topics = f"진단된 학습 주제 {topic_count}개에 주제마다 최소 1분씩"
+        topics = f"진단된 학습 주제 {topic_count}개에 주제마다 최소 {PLACEMENT_STEP_MINUTES}분씩"
     elif topic_count > 1:
-        topics = f"이미 확인된 학습 주제 {topic_count}개에 주제마다 최소 1분씩"
+        topics = f"이미 확인된 학습 주제 {topic_count}개에 주제마다 최소 {PLACEMENT_STEP_MINUTES}분씩"
     else:
-        topics = "학습 주제 1개에도 최소 1분을"
+        topics = f"학습 주제 1개에도 최소 {PLACEMENT_STEP_MINUTES}분을"
     short = short_segment_minutes(request)
     short_note = (f"공부 일정은 연속 {MIN_STUDY_SESSION_MINUTES}분 이상이어야 해서 "
                   f"{MIN_STUDY_SESSION_MINUTES}분보다 짧은 빈 시간 {short}분은 포함하지 않았습니다. "
@@ -191,7 +191,7 @@ class PlannerTools:
                              daily_minutes: list[dict[str, Any]] | None = None) -> dict[str, Any] | str:
         """입력 값: 레거시 날짜·주제별 입력 (진단 요청에서는 두 인자 모두 무시)
         출력 값: 공부 일정 목록 또는 일정 생성 오류 메시지
-        기능: 진단 요청은 날짜별 가용 시간을 모두 쓰고, 레거시 제안은 검증 후 가용 시간 안에 배치합니다.
+        기능: 진단 요청은 날짜별 가용 시간에서 학습량을 정하고(학습일이 많으면 회복용 시간을 남김), 레거시 제안은 검증 후 가용 시간 안에 배치합니다.
         """
         if not self.results_analyzed:
             return "PREREQUISITE: call analyze_exam_results before build_study_schedule."
@@ -205,7 +205,8 @@ class PlannerTools:
                 if not workload:
                     # 날짜·가능 시간 누락은 일정 배치기의 기존 오류 문구로 보고합니다.
                     generate_schedule(self.request, cert, self.topic_statistics, [])
-                normalized_plan, topic_budget = rebalance_topic_minutes(self.topic_statistics, workload)
+                normalized_plan, topic_budget = rebalance_topic_minutes(self.topic_statistics, workload,
+                                                                       unit=PLACEMENT_STEP_MINUTES)
                 schedule = generate_schedule(self.request, cert, self.topic_statistics, normalized_plan,
                                              preserve_topic_order=True)
                 if len(workload) >= MIN_DATES_FOR_BUFFER:
@@ -240,7 +241,8 @@ class PlannerTools:
             schedule = generate_schedule(self.request, cert, self.topic_statistics, normalized_plan)
             topic_budget = None
             if self.topic_statistics:
-                normalized_plan, topic_budget = rebalance_topic_minutes(self.topic_statistics, normalized_plan)
+                normalized_plan, topic_budget = rebalance_topic_minutes(self.topic_statistics, normalized_plan,
+                                                                       unit=PLACEMENT_STEP_MINUTES)
                 schedule = generate_schedule(self.request, cert, self.topic_statistics, normalized_plan,
                                              preserve_topic_order=True)
             return self._accept_schedule(schedule, normalized_plan, topic_budget, sum(minutes_by_topic.values()))
@@ -331,7 +333,7 @@ def tool_schemas(certification_id: str | None = None, build_topics: list[str] | 
          "parameters": {"type": "object", "properties": {"certification_id": {"type": "string", "enum": sorted(CERTIFICATIONS)}}, "required": ["certification_id"]}},
         {"name": "analyze_exam_results", "description": "Questions listed in assessment_results are unresolved: examine each question, correct answer, user answer, and validated local correctness. Map every unresolved question, and no other question, to one or more of this certification's fixed topics with contribution weights that sum to 1 per question (for example 0.7 and 0.3 when two topics are needed). Questions counted in reviewed_question_count already have fixed topics; never include their IDs. When no question is unresolved, omit problem_topics. Do not infer an answer or correctness. The tool combines reviewed and mapped results into weighted earned/possible points per topic.",
          "parameters": {"type": "object", "properties": {"problem_topics": {"type": "array", "items": {"type": "object", "properties": {"problem_id": {"type": "integer"}, "topics": {"type": "array", "items": {"type": "object", "properties": {"topic": {"type": "string", "enum": known_topics}, "weight": {"type": "number"}}, "required": ["topic", "weight"]}}}, "required": ["problem_id", "topics"]}}}, "required": []}},
-        {"name": "build_study_schedule", "description": "Choose dates and total study minutes for every assessed topic using exam date, preparation start, the user's free-form self-assessment, per-topic score statistics, weekly availability, and busy schedules. Do not classify users into fixed readiness levels or apply level multipliers. Assign time directly from these signals, giving weaker topics more time. Balance workload across equivalent available dates; for example, put about 60 minutes on each of two equivalent dates for a 120-minute workload, rather than all 120 on one date. Do not apply a fixed session length or daily session-count cap. Return date as YYYY/MM/DD and positive integer minutes. Use only the listed topic names and dates, include every required topic named in the analysis result, and keep each date within its usable minutes. The application validates the proposal, preserves total minutes and each date's total, then rebalances diagnosed topics using weight 2 - score_percent/100 after reserving one minute per topic. The returned topic_budget and daily_topic_minutes describe actual allocations; summarize those returned values. It places this workload within the user's available time. Call analyze_exam_results first.",
+        {"name": "build_study_schedule", "description": "Choose dates and total study minutes for every assessed topic using exam date, preparation start, the user's free-form self-assessment, per-topic score statistics, weekly availability, and busy schedules. Do not classify users into fixed readiness levels or apply level multipliers. Assign time directly from these signals, giving weaker topics more time. Balance workload across equivalent available dates; for example, put about 60 minutes on each of two equivalent dates for a 120-minute workload, rather than all 120 on one date. Do not apply a fixed session length or daily session-count cap. Return date as YYYY/MM/DD and positive integer minutes that are multiples of 5 (study rows start and end on 5-minute marks). Use only the listed topic names and dates, include every required topic named in the analysis result, and keep each date within its usable minutes. The application validates the proposal, preserves total minutes and each date's total, then rebalances diagnosed topics using weight 2 - score_percent/100 after reserving five minutes per topic. The returned topic_budget and daily_topic_minutes describe actual allocations; summarize those returned values. It places this workload within the user's available time. Call analyze_exam_results first.",
          "parameters": {"type": "object", "properties": {"daily_topic_minutes": {"type": "array", "items": {"type": "object", "properties": {"date": build_date, "topic": build_topic, "minutes": {"type": "integer"}}, "required": ["date", "topic", "minutes"]}}}, "required": ["daily_topic_minutes"]}},
     ]
     if workload_only:

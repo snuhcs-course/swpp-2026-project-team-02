@@ -223,7 +223,7 @@ fun PlanScreen(
     val inputAction = planInputAction(plan.ordinal, generatedPlan, hasSessions = weeks.isNotEmpty())
 
     Scaffold(
-        containerColor = Paper,
+        containerColor = com.swpp.licenseplanner.ui.components.ScreenBackground,
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
             TopBar("내 계획", if (deleting) null else NavIcon.Back, onBack) {
@@ -239,7 +239,7 @@ fun PlanScreen(
             // Written-only scope, shown for nonempty and empty plans alike.
             item {
                 Heading(
-                    "계획 ${plan.ordinal} · $CERTIFICATION_NAME",
+                    "${plan.displayName} · $CERTIFICATION_NAME",
                     "필기 시험 준비 · 준비 ${wireDate(plan.original.preparationStart)} – 시험 ${wireDate(plan.original.examDate)}",
                 )
             }
@@ -344,7 +344,7 @@ private fun DeletePlanDialog(plan: SessionPlan, canDelete: Boolean, onConfirm: (
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("계획을 삭제할까요?", style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, lineHeight = 26.sp), color = Ink)
-                    Text("계획 ${plan.ordinal} · $CERTIFICATION_NAME", style = MaterialTheme.typography.bodyMedium, color = Ink)
+                    Text("${plan.displayName} · $CERTIFICATION_NAME", style = MaterialTheme.typography.bodyMedium, color = Ink)
                 }
                 val where = if (plan.isDemo || plan.scheduleCsvFile == null) "이 기기에서" else "이 기기와 서버에서"
                 Text("$where 계획과 공부 기록이 지워져요. 휴대폰 캘린더에 추가한 일정은 그대로예요.",
@@ -632,9 +632,16 @@ private fun SelectableSession(
 ) {
     val label = sessionLabel(session, date) +
         (if (moved) " $MOVED_TAG" else "") + (if (enabled) "" else " $SELECTION_LOCKED")
-    ChoiceCard(selected = selected, onClick = onClick, choiceLabel = label, enabled = enabled) {
+    // The chosen row says what it was chosen for, on screen and to assistive technology.
+    ChoiceCard(
+        selected = selected,
+        onClick = onClick,
+        choiceLabel = label,
+        enabled = enabled,
+        modifier = if (selected) Modifier.semantics { stateDescription = SELECTED_STATE } else Modifier,
+    ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            SessionRow(session, moved, highlighted = highlighted)
+            SessionRow(session, moved, highlighted = highlighted, chosen = selected)
             if (!enabled) Text(SELECTION_LOCKED, style = MaterialTheme.typography.labelSmall, color = InkSecondary)
         }
     }
@@ -655,6 +662,7 @@ private fun SessionRow(
     removedDestination: PlanSession? = null,
     highlighted: Boolean = false,
     onNavigate: (() -> Unit)? = null,
+    chosen: Boolean = false,
 ) {
     val highlightColor by animateColorAsState(
         targetValue = if (highlighted) MutedSurface else Color.Transparent,
@@ -690,6 +698,7 @@ private fun SessionRow(
             )
             if (session.isExternal) Tag("기존 일정")
             if (moved) Tag(MOVED_TAG)
+            if (chosen) Tag(SELECTED_TAG)
             if (removed) Tag("조정 전 위치 · 임시")
         }
         if (removed) {
@@ -707,3 +716,5 @@ private fun SessionRow(
 
 private const val MOVED_TAG = "옮긴 일정"
 private const val SELECTION_LOCKED = "선택 변경 불가"
+private const val SELECTED_TAG = "조정할 일정"
+private const val SELECTED_STATE = "조정할 일정으로 선택됨"

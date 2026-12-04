@@ -279,7 +279,7 @@ class CreationDraftViewModelTest {
         vm.setPreparationStart(today.plusDays(1))
         assertEquals(CreationStep.DATES, vm.creationStep.value)
         vm.reachCreationStep(CreationStep.LEVEL)
-        assertEquals(CreationStep.LEVEL, vm.creationStep.value)
+        assertEquals(CreationStep.DATES, vm.creationStep.value)
         assertTrue(calls.none { it != "questions" })
     }
 

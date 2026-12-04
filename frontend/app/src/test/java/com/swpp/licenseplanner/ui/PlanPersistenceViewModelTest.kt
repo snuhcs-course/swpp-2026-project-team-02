@@ -273,7 +273,7 @@ class PlanPersistenceViewModelTest {
         val current = ApiJson.parseToJsonElement(PlanSnapshotCodec.encode(plans, liveScope)).jsonObject
         val v1 = JsonObject(current - "next_plan_ordinal" + ("version" to JsonPrimitive(1)) + ("entries" to JsonArray(current.getValue("entries").jsonArray.map { entry ->
             val original = entry.jsonObject.getValue("original").jsonObject
-            JsonObject(entry.jsonObject - "check_ins" - "kept_conflicts" + ("original" to JsonObject(original - "availability_overrides")))
+            JsonObject(entry.jsonObject - "check_ins" - "kept_conflicts" - "follow_ups" - "carried_work" - "reassessments" + ("original" to JsonObject(original - "availability_overrides")))
         })))
         val legacyBytes = v1.toString().encodeToByteArray()
         disk.committed = legacyBytes.copyOf()
@@ -287,9 +287,67 @@ class PlanPersistenceViewModelTest {
         assertTrue(vm.generateAfterCalendarCheck())
         advanceUntilIdle()
         val saved = ApiJson.parseToJsonElement(disk.committed!!.decodeToString()).jsonObject
-        assertEquals(JsonPrimitive(6), saved["version"])
+        assertEquals(JsonPrimitive(8), saved["version"])
         assertEquals(plans.plans + vm.plan(3), restoredNow())
         assertEquals(mapOf("monday" to listOf(TimeWindow("18:00", "20:00"))), restoredNow()[0].original.weeklyAvailability)
+    }
+
+    /** The checked-in version 6 store, rescoped to this test's API target. */
+    private fun versionSixBytes(change: (String) -> String = { it }) =
+        change(TestFixtures.versionSixPlanStore().replace("live http://10.0.2.2:8765/api/v1/", liveScope)).encodeToByteArray()
+
+    private fun diskSnapshot() = (PlanSnapshotCodec.decode(disk.committed!!.decodeToString(), liveScope) as PlanStoreLoad.Loaded).snapshot
+
+    @Test fun versionSixStoreShowsPercentsKeepsOrdinalsAndTheNextPlanIsNumberNine() = runTest(dispatcher) {
+        val legacy = versionSixBytes()
+        disk.committed = legacy.copyOf()
+
+        val (vm, store) = open(FakePlanning(PlanOutcome.Success(planB, false)))
+        assertEquals(PlanStorage.Ready, vm.storage.value)
+        assertEquals(0, store.saves)
+        assertArrayEquals(legacy, disk.committed)
+        assertEquals(listOf(1, 3, 4), vm.plans.value.map { it.ordinal })
+        val shown = listOf("study-1", "study-2", "study-3", "study-4", "study-5").map { vm.plan(1).checkInFor(it) }
+        assertEquals(
+            listOf(StudyCheckIn(StudyCheckInStatus.Done, 100), StudyCheckIn(StudyCheckInStatus.Partly, 33),
+                StudyCheckIn(StudyCheckInStatus.Partly, 99), StudyCheckIn(StudyCheckInStatus.Missed, 0), null),
+            shown,
+        )
+        assertEquals(setOf("study-2"), vm.plan(1).keptConflicts.keys)
+
+        assertTrue(vm.generateAfterCalendarCheck())
+        advanceUntilIdle()
+        assertEquals(listOf(1, 3, 4, 9), vm.plans.value.map { it.ordinal })
+        val saved = ApiJson.parseToJsonElement(disk.committed!!.decodeToString()).jsonObject
+        assertEquals(JsonPrimitive(8), saved["version"])
+        assertEquals(JsonPrimitive(10), saved["next_plan_ordinal"])
+        assertEquals(setOf("study-2"), diskSnapshot().plans[0].keptConflicts.keys)
+        assertEquals(mapOf("study-5" to 20), diskSnapshot().plans[0].legacyReportMinutes)
+    }
+
+    @Test fun absentRowReportStaysHiddenUntilAValidatedReloadRestoresItsRow() = runTest(dispatcher) {
+        disk.committed = versionSixBytes { it.replaceFirst("\"recovery\":\"ready\"", "\"recovery\":\"reload_required\"") }
+
+        // An ordinary save writes the new version and keeps the minutes of the absent row as they are.
+        val (first, _) = open()
+        assertTrue(first.startCheckIn(1, "study-1"))
+        first.chooseCheckInStatus(StudyCheckInStatus.Done)
+        assertTrue(first.saveCheckIn())
+        advanceUntilIdle()
+        assertEquals(JsonPrimitive(8), ApiJson.parseToJsonElement(disk.committed!!.decodeToString()).jsonObject["version"])
+        assertEquals(mapOf("study-5" to 20), diskSnapshot().plans[0].legacyReportMinutes)
+
+        // After a restart a reload that shows the row again, as 40 minutes, turns the report into a percent.
+        val adjustment = FakeAdjustment()
+        val (second, _) = open(adjustment = adjustment)
+        assertNull(second.plan(1).checkInFor("study-5"))
+        adjustment.reloads += ReloadOutcome.Loaded(second.plan(1).current.schedules + ScheduleRow("study-5", "2026/11/02/18/00", "2026/11/02/18/40", "복원"))
+        assertTrue(second.selectPlan(1))
+        assertTrue(second.reloadPlan())
+        advanceUntilIdle()
+        assertEquals(StudyCheckIn(StudyCheckInStatus.Partly, 50), second.plan(1).checkInFor("study-5"))
+        assertEquals(StudyCheckIn(StudyCheckInStatus.Partly, 50), diskSnapshot().plans[0].checkIns["study-5"])
+        assertTrue(diskSnapshot().plans[0].legacyReportMinutes.isEmpty())
     }
 
     @Test fun liveDeletionKeepsBothPlansUntilTheServerAndLocalSaveSucceed() = runTest(dispatcher) {
@@ -325,6 +383,96 @@ class PlanPersistenceViewModelTest {
         assertTrue(restarted.generateAfterCalendarCheck())
         advanceUntilIdle()
         assertEquals(listOf(1, 3), restarted.plans.value.map { it.ordinal })
+    }
+
+    @Test fun anUncertainDeletionNoticeEndsWhenALaterDeletionRemovesThePlan() = runTest(dispatcher) {
+        val adjustment = FakeAdjustment()
+        adjustment.deletions.addAll(listOf(DeleteOutcome.Uncertain, DeleteOutcome.Gone))
+        val (vm, _) = open(FakePlanning(PlanOutcome.Success(planA, false), PlanOutcome.Success(planB, false)), adjustment)
+        generateAB(vm)
+
+        assertTrue(vm.deletePlanWithUndo(2))
+        advanceUntilIdle()
+        assertEquals("서버에서 삭제됐는지 확인하지 못했어요. 계획은 그대로예요. 다시 시도해 주세요.", vm.sessionEditNotice.value)
+        assertEquals(listOf(1, 2), vm.plans.value.map { it.ordinal })
+
+        assertTrue(vm.deletePlanWithUndo(2))
+        advanceUntilIdle()
+        assertEquals(listOf(1), vm.plans.value.map { it.ordinal })
+        assertNull(vm.sessionEditNotice.value)
+    }
+
+    @Test fun aDeletionNoticeForAnotherPlanStaysWhenADifferentPlanIsRemoved() = runTest(dispatcher) {
+        val adjustment = FakeAdjustment()
+        adjustment.deletions.addAll(listOf(DeleteOutcome.Uncertain, DeleteOutcome.Gone))
+        val (vm, _) = open(FakePlanning(PlanOutcome.Success(planA, false), PlanOutcome.Success(planB, false)), adjustment)
+        generateAB(vm)
+
+        assertTrue(vm.deletePlanWithUndo(2))
+        advanceUntilIdle()
+        val notice = vm.sessionEditNotice.value
+        assertTrue(notice?.startsWith("서버에서 삭제됐는지 확인하지 못했어요.") == true)
+        assertTrue(vm.deletePlanWithUndo(1))
+        advanceUntilIdle()
+        assertEquals(listOf(2), vm.plans.value.map { it.ordinal })
+        assertEquals(notice, vm.sessionEditNotice.value)
+    }
+
+    @Test fun deletingTheGeneratedPlanKeepsEveryInputAndFreesTheGenerationOutcome() = runTest(dispatcher) {
+        val adjustment = FakeAdjustment().apply { deletions.add(DeleteOutcome.Gone) }
+        val (vm, store) = open(FakePlanning(PlanOutcome.Success(planA, false)), adjustment)
+        assertTrue(vm.replaceWeek(LocalDate.of(2026, 10, 12)))
+        assertTrue(vm.showAvailabilityWeek(LocalDate.of(2026, 10, 12)))
+        val form = vm.form.value
+        val week = vm.availabilityWeek.value
+        val step = vm.creationStep.value
+        val questionIndex = vm.questionIndex.value
+        assertTrue(form.questions.isNotEmpty() && form.answers.isNotEmpty())
+        assertTrue(vm.generateAfterCalendarCheck())
+        advanceUntilIdle()
+        assertTrue(vm.generation.value is GenerationState.Success)
+        assertEquals(1, vm.generatedPlan.value)
+        val versionBefore = Regex("\"version\":\\s*(\\d+)").find(String(disk.committed!!))!!.groupValues[1]
+
+        assertTrue(vm.deletePlan(1))
+        advanceUntilIdle()
+        assertEquals(PlanDeletion(1, PlanDeletionStatus.Deleted), vm.planDeletion.value)
+        assertTrue(vm.reopenInputsAfterNewPlanDeleted())
+
+        assertEquals(GenerationState.Idle, vm.generation.value)
+        assertNull(vm.inputEditSource.value)
+        assertNull(vm.generatedPlan.value)
+        assertEquals(form, vm.form.value)
+        assertEquals(week, vm.availabilityWeek.value)
+        assertEquals(step, vm.creationStep.value)
+        assertEquals(questionIndex, vm.questionIndex.value)
+        assertTrue(vm.plans.value.isEmpty())
+        val stored = String(disk.committed!!)
+        assertFalse(stored.contains("creation_draft\":{"))
+        assertEquals(versionBefore, Regex("\"version\":\\s*(\\d+)").find(stored)!!.groupValues[1])
+        assertEquals(PlanStorage.Ready, vm.storage.value)
+        assertTrue(store.saves >= 2)
+    }
+
+    @Test fun reopeningAfterAFailedOrUncertainDeletionLeavesThePlanAndItsOutcome() = runTest(dispatcher) {
+        val adjustment = FakeAdjustment().apply { deletions.addAll(listOf(DeleteOutcome.Uncertain)) }
+        val (vm, _) = open(FakePlanning(PlanOutcome.Success(planA, false)), adjustment)
+        assertTrue(vm.generateAfterCalendarCheck())
+        advanceUntilIdle()
+        assertTrue(vm.deletePlan(1))
+        advanceUntilIdle()
+        assertTrue(vm.planDeletion.value?.status is PlanDeletionStatus.Failed)
+        assertEquals(listOf(1), vm.plans.value.map { it.ordinal })
+        assertTrue(vm.generation.value is GenerationState.Success)
+        assertEquals(1, vm.generatedPlan.value)
+    }
+
+    @Test fun reopeningWithNothingEnteredReportsNothingToRestore() = runTest(dispatcher) {
+        val vm = PlanFormViewModel(FakeQuestions(), FakePlanning(), FakeAdjustment(), LocalDate.of(2026, 10, 5),
+            ControlledStore(liveScope), calendarReadRepository = ClearCalendarForTest)
+        assertFalse(vm.reopenInputsAfterNewPlanDeleted())
+        assertEquals(GenerationState.Idle, vm.generation.value)
+        assertNull(vm.inputEditSource.value)
     }
 
     @Test fun deletionIsBlockedWhileAnAdjustmentIsInFlight() = runTest(dispatcher) {
@@ -543,6 +691,133 @@ class PlanPersistenceViewModelTest {
         assertEquals(listOf(1, 2), second.plans.value.map { it.ordinal })
         assertEquals(GenerationState.Idle, second.generation.value)
         assertTrue(again.requests.isEmpty())
+    }
+
+    // --- One saved entry per creation ---
+
+    private val fileC = "license_planner/output/study_plan_c.csv"
+
+    @Test fun repeatedConfirmationOfAWaitingCreationSendsOnceAndALocalRetryAddsOnePlan() = runTest(dispatcher) {
+        val planC = StudyPlanResponse(rowsB, "csv-c", "요약 C", fileC)
+        val planning = FakePlanning(PlanOutcome.Success(planA, false), PlanOutcome.Success(planB, false),
+            PlanOutcome.Success(planC, false), PlanOutcome.Success(planC, false))
+        val (vm, store) = open(planning)
+        generateAB(vm)
+        val before = restoredNow()
+        assertEquals(listOf(1, 2), before.map { it.ordinal })
+
+        planning.gate = CompletableDeferred()
+        vm.stepDuration(Weekday.WEDNESDAY, 1)
+        assertTrue(vm.generateAfterCalendarCheck())
+        assertFalse(vm.generateAfterCalendarCheck()) // repeated during the calendar check
+        advanceUntilIdle()
+        assertEquals(GenerationState.Loading, vm.generation.value)
+        assertFalse(vm.generateAfterCalendarCheck()) // repeated while the response is awaited
+        vm.retryAfterCalendarCheck()
+        advanceUntilIdle()
+        assertEquals(3, planning.requests.size)
+        assertEquals(before, restoredNow())
+
+        disk.failWrites = true
+        val savesBeforeDelivery = store.saves
+        planning.gate!!.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(PlanStorage.SaveFailure, vm.storage.value)
+        assertEquals(savesBeforeDelivery + 1, store.saves)
+        assertEquals(listOf(1, 2, 3), vm.plans.value.map { it.ordinal })
+        assertEquals(3, vm.generatedPlan.value)
+        assertEquals(before, restoredNow())
+        assertFalse(vm.generateAfterCalendarCheck())
+        vm.retryAfterCalendarCheck()
+        vm.retrySave() // fails again
+        advanceUntilIdle()
+        assertEquals(PlanStorage.SaveFailure, vm.storage.value)
+        assertEquals(listOf(1, 2, 3), vm.plans.value.map { it.ordinal })
+
+        disk.failWrites = false
+        vm.retrySave()
+        vm.retrySave()
+        advanceUntilIdle()
+        assertEquals(PlanStorage.Ready, vm.storage.value)
+        assertEquals(3, planning.requests.size)
+        val after = restoredNow()
+        assertEquals(vm.plans.value, after)
+        assertEquals(listOf(1, 2, 3), after.map { it.ordinal })
+        assertEquals(listOf(fileA, fileB, fileC), after.map { it.scheduleCsvFile })
+        assertEquals(before, after.take(2))
+        assertEquals(GenerationState.Success(planC, false), vm.generation.value)
+        assertEquals(3, vm.generatedPlan.value)
+
+        val relaunchedPlanning = FakePlanning()
+        val (relaunched, _) = open(relaunchedPlanning)
+        assertEquals(after, relaunched.plans.value)
+        assertNull(relaunched.generatedPlan.value)
+        assertEquals(GenerationState.Idle, relaunched.generation.value)
+        assertTrue(relaunchedPlanning.requests.isEmpty())
+    }
+
+    @Test fun adjustingOnePlanThenRelaunchingKeepsEachPlanOnceWithItsOwnRows() = runTest(dispatcher) {
+        val movedB = rowsB.map { if (it.scheduleId == "study-1") it.copy(startDate = "2026/10/21/18/00", endDate = "2026/10/21/19/00") else it }
+        val adjustment = FakeAdjustment(AdjustmentOutcome.Success(StudyPlanResponse(movedB, "csv-b2", null, null)))
+        val planning = FakePlanning(PlanOutcome.Success(planA, false), PlanOutcome.Success(planB, false))
+        val (vm, _) = open(planning, adjustment)
+        generateAB(vm)
+        val savedA = vm.plan(1)
+        val savedB = vm.plan(2)
+        assertEquals(rowsA.filter { it.scheduleId.startsWith("study-") }.map { it.scheduleId }, rowsB.map { it.scheduleId })
+
+        vm.select(2, "study-1")
+        assertTrue(vm.submitAdjustment())
+        assertFalse(vm.submitAdjustment())
+        advanceUntilIdle()
+        assertEquals(PlanStorage.Ready, vm.storage.value)
+        assertEquals(listOf(fileB to rowsB), adjustment.inputs.map { it.scheduleCsvFile to it.schedules })
+        vm.leaveAdjustment()
+
+        val listed = vm.plans.value
+        assertEquals(listOf(1, 2), listed.map { it.ordinal })
+        assertEquals(listOf(fileA, fileB), listed.map { it.scheduleCsvFile })
+        assertEquals(savedA, listed[0])
+        assertEquals(movedB, listed[1].current.schedules)
+        assertEquals(savedB.original, listed[1].original)
+        assertEquals(listed, restoredNow())
+
+        val relaunchedPlanning = FakePlanning()
+        val relaunchedAdjustment = FakeAdjustment()
+        val (relaunched, _) = open(relaunchedPlanning, relaunchedAdjustment)
+        assertEquals(listed, relaunched.plans.value)
+        assertNull(relaunched.generatedPlan.value)
+        assertEquals(AdjustmentSelection(), relaunched.adjustment.value)
+        assertTrue(relaunched.selectPlan(1))
+        assertEquals(rowsA, relaunched.plan(1).current.schedules)
+        assertTrue(relaunched.selectPlan(2))
+        assertEquals(movedB, relaunched.plan(2).current.schedules)
+        assertEquals(fileB, relaunched.plan(2).scheduleCsvFile)
+        assertEquals(listed, relaunched.plans.value)
+        assertTrue(relaunchedPlanning.requests.isEmpty() && relaunchedAdjustment.inputs.isEmpty() && relaunchedAdjustment.reloadCalls == 0)
+        assertEquals(2, planning.requests.size)
+        assertEquals(1, adjustment.inputs.size)
+    }
+
+    @Test fun intentionalCreationsWithIdenticalInputsStayDistinct() = runTest(dispatcher) {
+        val sameRows = planA.copy(scheduleCsv = "csv-a-again", scheduleCsvFile = fileB)
+        val planning = FakePlanning(PlanOutcome.Success(planA, false), PlanOutcome.Success(sameRows, false))
+        val (vm, _) = open(planning)
+        assertTrue(vm.generateAfterCalendarCheck())
+        advanceUntilIdle()
+        assertTrue(vm.generateAfterCalendarCheck())
+        advanceUntilIdle()
+        assertEquals(PlanStorage.Ready, vm.storage.value)
+        assertEquals(2, planning.requests.size)
+        assertEquals(planning.requests[0], planning.requests[1])
+
+        val saved = restoredNow()
+        assertEquals(listOf(1, 2), saved.map { it.ordinal })
+        assertEquals(listOf(fileA, fileB), saved.map { it.scheduleCsvFile })
+        assertEquals(saved[0].original, saved[1].original)
+        assertEquals(saved[0].current.schedules, saved[1].current.schedules)
+        val (relaunched, _) = open()
+        assertEquals(saved, relaunched.plans.value)
     }
 
     // --- Live adjustment ordering ---
@@ -928,10 +1203,10 @@ class PlanPersistenceViewModelTest {
 
     // --- Study reports ---
 
-    private fun TestScope.report(vm: PlanFormViewModel, ordinal: Int, scheduleId: String, status: StudyCheckInStatus, minutes: String? = null): Boolean {
+    private fun TestScope.report(vm: PlanFormViewModel, ordinal: Int, scheduleId: String, status: StudyCheckInStatus, percent: String? = null): Boolean {
         assertTrue(vm.startCheckIn(ordinal, scheduleId))
         vm.chooseCheckInStatus(status)
-        minutes?.let(vm::setCheckInMinutes)
+        percent?.let(vm::setCheckInPercentText)
         assertTrue(vm.saveCheckIn())
         advanceUntilIdle()
         return vm.checkIn.value?.save == CheckInSave.Saved
@@ -946,10 +1221,10 @@ class PlanPersistenceViewModelTest {
         vm.closeCheckIn()
         val committed = disk.committed
         val missed = StudyCheckIn(StudyCheckInStatus.Missed, 0)
-        val done = StudyCheckIn(StudyCheckInStatus.Done, 20)
+        val done = StudyCheckIn(StudyCheckInStatus.Done, 100)
 
         disk.failWrites = true
-        assertFalse(report(vm, 2, "study-1", StudyCheckInStatus.Done, "20"))
+        assertFalse(report(vm, 2, "study-1", StudyCheckInStatus.Done))
         assertEquals(CheckInSave.Unsaved, vm.checkIn.value!!.save)
         assertEquals(PlanStorage.SaveFailure, vm.storage.value)
         assertEquals(done, vm.plan(2).checkInFor("study-1")) // the edit stays shown
@@ -998,7 +1273,7 @@ class PlanPersistenceViewModelTest {
         val committed = disk.committed
 
         val (second, store) = open { saveGates[1] = CompletableDeferred() }
-        assertFalse(report(second, 1, "study-1", StudyCheckInStatus.Done, "40"))
+        assertFalse(report(second, 1, "study-1", StudyCheckInStatus.Done))
         assertEquals(CheckInSave.Saving, second.checkIn.value!!.save)
         assertEquals(1, store.saves)
         assertArrayEquals(committed, disk.committed)
@@ -1015,10 +1290,10 @@ class PlanPersistenceViewModelTest {
         val (first, _) = open(FakePlanning(PlanOutcome.Success(planA, false), PlanOutcome.Success(planB, false)), adjustment)
         generateAB(first)
         assertTrue(report(first, 1, "study-1", StudyCheckInStatus.Partly, "45"))
-        assertTrue(report(first, 1, "study-2", StudyCheckInStatus.Done, "60"))
+        assertTrue(report(first, 1, "study-2", StudyCheckInStatus.Done))
         first.closeCheckIn()
         val partly = StudyCheckIn(StudyCheckInStatus.Partly, 45)
-        val done = StudyCheckIn(StudyCheckInStatus.Done, 60)
+        val done = StudyCheckIn(StudyCheckInStatus.Done, 100)
 
         // An explicit move keeps study-1's report with its new time.
         first.select(1, "study-1")
@@ -1303,11 +1578,11 @@ class PlanPersistenceViewModelTest {
 
         // Reports on the same row ID of both plans.
         assertTrue(report(vm, 1, "study-1", StudyCheckInStatus.Partly, "30"))
-        assertTrue(report(vm, 2, "study-1", StudyCheckInStatus.Done, "20"))
+        assertTrue(report(vm, 2, "study-1", StudyCheckInStatus.Done))
         vm.closeCheckIn()
         assertSavedWithDraft()
         val reportA = mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Partly, 30))
-        val reportB = mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Done, 20))
+        val reportB = mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Done, 100))
         assertEquals(reportA to reportB, vm.plan(1).checkIns to vm.plan(2).checkIns)
 
         // A live failure leaves A behind a reload gate.

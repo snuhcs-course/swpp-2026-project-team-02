@@ -19,6 +19,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.swpp.licenseplanner.data.ApiError
 import com.swpp.licenseplanner.data.model.ScheduleRow
 import com.swpp.licenseplanner.domain.CERTIFICATION_NAME
@@ -57,7 +58,7 @@ import com.swpp.licenseplanner.ui.userMessage
 
 /** Quiz label: different items from the first diagnostic, authored, and not an official or validated diagnostic. */
 internal const val REASSESSMENT_QUIZ_LABEL = "처음 진단과 다른 예시 문항이에요. 팀이 직접 만든 예시이며 실제 기출이나 " +
-    "공식·검증된 진단이 아니에요. 모르면 ‘모르겠음’을 골라 주세요. 0점으로 계산돼요."
+    "공식·검증된 진단이 아니에요. 모르면 ‘잘 모르겠어요’를 골라 주세요. 0점으로 계산돼요."
 
 internal const val REASSESSMENT_RESULTS_LABEL = "처음 진단과 다른 예시 문항으로 낸 점수예요. 합격 가능성이나 실력을 " +
     "예측하지 않아요. 이 화면을 떠나면 결과는 저장되지 않아요."
@@ -178,7 +179,7 @@ fun ReassessmentScreen(
             SecondaryButton("계획으로 돌아가기", onClose, enabled = storage != PlanStorage.Saving)
         }
         else -> AppScreen("다시 진단하기", navIcon = NavIcon.Close, onNav = onClose) {
-            Heading("계획 ${state.source.ordinal} · $CERTIFICATION_NAME")
+            Heading("${state.source.displayName} · $CERTIFICATION_NAME")
             when (state) {
                 is ReassessmentState.Loading -> LoadingBlock("예시 문항을 불러오는 중이에요")
                 is ReassessmentState.LoadFailure -> {
@@ -230,20 +231,26 @@ private fun ReassessmentQuiz(
     val item = state.questions[index]
     val selected = state.answers[item.question.id]
     val isLast = index == state.questions.lastIndex
-    AppScreen(
-        title = "다시 진단하기",
-        navIcon = NavIcon.Close,
-        onNav = onClose,
-        footer = {
-            PrimaryButton(
-                text = if (isLast) "결과 보기" else "다음",
-                enabled = selected != null,
-                onClick = { if (isLast) onFinish() else onShowQuestion(index + 1) },
-            )
-        },
+    CreationFrame(
+        stage = CreationStage.Diagnosis,
+        toolbarTitle = "자가 진단",
+        closeLabel = "자가 진단 닫기",
+        showStages = false,
+        eyebrow = "자가 진단",
+        title = "지금 실력을 다시 확인해요",
+        description = REASSESSMENT_QUIZ_LABEL + if (state.source.isDemo) " 로컬 시연 문항 · 서버나 AI를 사용하지 않아요." else "",
+        onBack = { if (index > 0) onShowQuestion(index - 1) else onClose() },
+        onClose = onClose,
+        action = CreationAction(
+            text = if (isLast) "결과 보기" else "다음",
+            enabled = selected != null,
+            onClick = { if (isLast) onFinish() else onShowQuestion(index + 1) },
+            note = null,
+            secondary = if (index > 0) ("이전 문항" to { onShowQuestion(index - 1) }) else null,
+        ),
     ) {
-        QuizQuestion(item.question, index, state.questions.size, item.topic, selected, REASSESSMENT_QUIZ_LABEL, onAnswer)
-        if (state.source.isDemo) Note("로컬 시연 문항 · 서버나 AI를 사용하지 않아요.")
+        CreationCertLabel("${state.source.displayName} · $CERTIFICATION_NAME")
+        CreationQuestion(item.question, index, state.questions.size, item.topic, selected, onAnswer)
     }
 }
 
@@ -251,42 +258,46 @@ private fun ReassessmentQuiz(
 private fun ReassessmentResults(state: ReassessmentState.Results, onApply: () -> Unit, onClose: () -> Unit) {
     val questions = state.questions.map { it.question }
     val correct = questions.count { Scoring.isCorrect(it, state.answers[it.id]) }
-    AppScreen(
-        title = "다시 진단 결과",
-        onNav = onClose,
-        footer = {
-            PrimaryButton("남은 공부에 반영해 보기", onApply)
-            SecondaryButton("계획으로 돌아가기", onClose)
-        },
+    CreationFrame(
+        stage = CreationStage.Diagnosis,
+        toolbarTitle = "자가 진단",
+        closeLabel = "자가 진단 닫기",
+        showStages = false,
+        eyebrow = "자가 진단 결과",
+        title = "진단 결과예요",
+        description = "${questions.size}문항 중 ${correct}문항 정답. ‘잘 모르겠어요’는 0점이에요.",
+        onBack = onClose,
+        onClose = onClose,
+        action = CreationAction("남은 공부에 반영해 보기", onClick = onApply, note = null, secondary = "계획으로" to onClose),
     ) {
-        Heading("다시 진단 예시 문항 점수", "${questions.size}문항 중 ${correct}문항 정답. ‘모르겠음’은 0점이에요.")
-        OutlinedCard {
-            for (topic in topicComparisons(state)) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(topic.topic, style = MaterialTheme.typography.bodyMedium, color = Ink, modifier = Modifier.weight(1f))
-                        Text("${formatPoints(topic.earned)}/${formatPoints(topic.possible)}", style = MonoStyles.number, color = Ink)
+        DiagnosisSummary("진단 결과 · $correct / ${questions.size}",
+            when {
+                questions.isNotEmpty() && correct == questions.size -> "실전 문제로 실력을 다져요"
+                correct == 0 -> "기초부터 차근차근 다시 시작해요"
+                else -> "헷갈리는 개념부터 보완해요"
+            },
+            REASSESSMENT_RESULTS_LABEL + if (state.source.isDemo) " 로컬 시연 계산 · 서버나 AI를 사용하지 않아요." else "")
+        CreationSection("단원별 점수", "지난 진단과 비교한 단원별 예시 문항 점수예요.") {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                for (topic in topicComparisons(state)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(topic.topic, fontSize = 12.sp, color = CreationInk, modifier = Modifier.weight(1f))
+                            Text("${formatPoints(topic.earned)}/${formatPoints(topic.possible)}", style = MonoStyles.number, color = CreationInk)
+                        }
+                        ProgressTrack(if (topic.possible > 0) (topic.earned / topic.possible).toFloat() else 0f)
+                        Note(topicComparisonText(topic))
                     }
-                    ProgressTrack(if (topic.possible > 0) (topic.earned / topic.possible).toFloat() else 0f)
-                    Note(topicComparisonText(topic))
                 }
             }
         }
-        Note(REASSESSMENT_RESULTS_LABEL)
-        if (state.source.isDemo) Note("로컬 시연 계산 · 서버나 AI를 사용하지 않아요.")
-        Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("문항별 결과", style = MaterialTheme.typography.titleSmall, color = Ink)
-            Column(
-                Modifier.fillMaxWidth().border(1.5.dp, Outline, MaterialTheme.shapes.large)
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-            ) {
-                state.questions.forEachIndexed { index, item ->
-                    val question = item.question
-                    if (index > 0) HorizontalDivider(color = Divider)
-                    QuestionResultRow(index + 1, question.prompt, Scoring.questionResult(question, state.answers.getValue(question.id)),
-                        correctAnswer = "${question.correctAnswer}. ${question.answerChoices.getValue(question.correctAnswer)}",
-                        explanation = item.explanation)
-                }
+        CreationSection("문항별 결과") {
+            state.questions.forEachIndexed { index, item ->
+                val question = item.question
+                if (index > 0) HorizontalDivider(color = Divider)
+                QuestionResultRow(index + 1, question.prompt, Scoring.questionResult(question, state.answers.getValue(question.id)),
+                    correctAnswer = "${question.correctAnswer}. ${question.answerChoices.getValue(question.correctAnswer)}",
+                    explanation = item.explanation)
             }
         }
     }
@@ -301,7 +312,7 @@ private fun ReassessmentShell(
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
     AppScreen(title, navIcon = if (onNav == null) null else NavIcon.Back, onNav = onNav ?: {}) {
-        Heading("계획 ${state.source.ordinal} · $CERTIFICATION_NAME")
+        Heading("${state.source.displayName} · $CERTIFICATION_NAME")
         if (state.source.isDemo) Note("로컬 시연 계산 · 서버나 AI를 사용하지 않아요.")
         content()
     }
@@ -326,7 +337,7 @@ private fun ReassessmentPreviewScreen(
             SecondaryButton("바꾸지 않기", onClose)
         },
     ) {
-        Heading("계획 ${state.source.ordinal} · $CERTIFICATION_NAME")
+        Heading("${state.source.displayName} · $CERTIFICATION_NAME")
         if (state.source.isDemo) Note("로컬 시연 계산 · 서버나 AI를 사용하지 않아요.")
         Text("바꿀 수 있는 남은 공부 ${preview.totalMinutes}분", style = MaterialTheme.typography.titleMedium, color = Ink)
         preview.rationale?.takeIf { it.isNotBlank() }?.let { reason ->

@@ -393,11 +393,14 @@ PREVIEW_EXAMPLE = {
     "weekly_availability": batch_tests._every_day(90), "availability_overrides": {},
     "busy_intervals": [{"start_date": "2026/11/25/19/00", "end_date": "2026/11/25/20/00"}],
 }
+# The period is long enough to keep recovery time, so pieces are at most an hour.
 PREVIEW_PLACEMENTS = [
     {"schedule_id": "study-10", "source_schedule_id": "study-7", "start_date": "2026/11/20/19/00",
+     "end_date": "2026/11/20/20/00", "topic": "정보 보안"},
+    {"schedule_id": "study-11", "source_schedule_id": "study-7", "start_date": "2026/11/20/20/00",
      "end_date": "2026/11/20/20/30", "topic": "정보 보안"},
-    {"schedule_id": "study-11", "source_schedule_id": "study-7", "start_date": "2026/11/21/20/00",
-     "end_date": "2026/11/21/20/30", "topic": "정보 보안"},
+    {"schedule_id": "study-12", "source_schedule_id": "study-7", "start_date": "2026/11/22/20/00",
+     "end_date": "2026/11/22/20/30", "topic": "정보 보안"},
 ]
 
 
@@ -424,7 +427,7 @@ class RemainingPreviewTests(unittest.TestCase):
         self.assertEqual(result["placements"], PREVIEW_PLACEMENTS)
         self.assertEqual((result["action"], result["revision"], result["exam_date"], result["tool_calls"]),
                          ("remaining_preview", base, "2026/12/04/00/00", []))
-        self.assertEqual(result["agent_summary"], "남은 공부 1개, 총 120분을 일정 2개로 나눠 배치할 수 있어요.")
+        self.assertEqual(result["agent_summary"], "남은 공부 1개, 총 120분을 일정 3개로 나눠 배치할 수 있어요.")
         self.assertEqual(result["availability_snapshot"]["weekly_availability"]["monday"],
                          [{"start": "19:00", "duration_minutes": 90, "end": "20:30"}])
         self.assertNotIn("study-7", {row["schedule_id"] for row in result["schedules"]})
@@ -453,7 +456,7 @@ class RemainingPreviewTests(unittest.TestCase):
         sources = [{"schedule_id": "study-2", "remaining_minutes": 60}]
         replan_from = "2026/11/20/12/00"
         status, later_preview = self.call("/schedules/adjust", self.preview(
-            sources=sources, replan_from=replan_from, first_new_study_id="study-12"))
+            sources=sources, replan_from=replan_from, first_new_study_id="study-13"))
         self.assertEqual(status, 200, later_preview)
         kept = rows["study-5"]
         self.assertIn(kept, later_preview["schedules"])
@@ -476,12 +479,13 @@ class RemainingPreviewTests(unittest.TestCase):
         return [(p["start_date"], p["end_date"]) for p in result["placements"]]
 
     def test_whole_fit_short_sources_and_remainders(self):
-        # A source that fits whole is not split.
-        self.assertEqual(self.placed(self.sources(("study-7", 120))), [("2026/11/20/19/00", "2026/11/20/21/00")])
+        # A source that fits whole is not split; the first date is kept free for recovery.
+        self.assertEqual(self.placed(self.sources(("study-7", 120))), [("2026/11/23/19/30", "2026/11/23/21/30")])
         narrow = {"weekly_availability": batch_tests._every_day(90), "availability_overrides": {}}
-        # 100 minutes in 90-minute windows: 70 + 30 so that no piece under 30 minutes is left.
+        # 100 minutes in 90-minute windows: 40 + 30 + 30, since pieces are at most an hour and none is under 30 minutes.
         self.assertEqual(self.placed(self.sources(("study-7", 100), **narrow)),
-                         [("2026/11/20/19/00", "2026/11/20/20/10"), ("2026/11/21/20/00", "2026/11/21/20/30")])
+                         [("2026/11/20/19/00", "2026/11/20/19/40"), ("2026/11/20/20/00", "2026/11/20/20/30"),
+                          ("2026/11/21/20/00", "2026/11/21/20/30")])
         # A source under 60 minutes is never split.
         tiny = {"weekly_availability": batch_tests._every_day(40), "availability_overrides": {}}
         result = self.assert_rejected(self.sources(("study-6", 30), ("study-5", 50), **tiny),

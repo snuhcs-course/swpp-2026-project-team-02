@@ -12,10 +12,13 @@ configuration. Inspect the installed state (see [Before an update](#before-an-up
 relying on it or changing it.
 
 - SSH alias: `swpp-b`
-- Public host: `swpp26t02.147-46-242-174.sslip.io`
-- Public API base URL: `http://swpp26t02.147-46-242-174.sslip.io/api/v1`
+- Public host: `team2.swpp-2026-b.snu.ac.kr` (HTTPS). The school gateway (`10.226.0.1`) holds the
+  `*.swpp-2026-b.snu.ac.kr` certificate, terminates TLS and forwards plain HTTP to this server.
+- Public API base URL: `https://team2.swpp-2026-b.snu.ac.kr/api/v1`
+- Legacy host: `swpp26t02.147-46-242-174.sslip.io` (cleartext HTTP), kept for APKs built before
+  the HTTPS switch
 - Backend listener: `127.0.0.1:8000`
-- Public listener: Nginx on `0.0.0.0:80`
+- Public listener: Nginx on `0.0.0.0:80`, reached only through the gateway
 - Service account: `swpp26-45`
 - Repository: `/home/swpp26-45/apps/swpp-2026-project-team-02`
 - systemd unit: `licenseplanner.service`
@@ -64,10 +67,11 @@ INVALID_DEVICE_TOKEN` on every plan route; release the backend and a token-sendi
 (see [Cutover with a legacy plan wipe](#cutover-with-a-legacy-plan-wipe)). The contract is in
 [`../backend/FRONTEND_INTEGRATION_GUIDE.md`](../backend/FRONTEND_INTEGRATION_GUIDE.md#device-token).
 
-The endpoint is cleartext HTTP. Anyone who can observe traffic on the network path can read a
-token and replay it to list, download and adjust that installation's plans and to spend its quota.
-This is an accepted risk of the current release, not account authentication: there is no sign-in,
-recovery or transfer, and HTTPS is out of scope.
+Current builds reach the API over HTTPS, so tokens are encrypted between the device and the school
+gateway; the gateway forwards them to this server as plain HTTP on the campus network. APKs built
+before the switch still use the cleartext sslip.io host, where anyone on the network path can read
+a token and replay it. Tokens are not account authentication: there is no sign-in, recovery or
+transfer.
 
 Nginx forwards the `Authorization` header unchanged (the site sets no override). The site's
 `licenseplanner_api` access-log format records the address, time, request line, status, size,
@@ -78,7 +82,7 @@ and evidence; record owners as labels such as A and B.
 ### Request limits
 
 The backend admits each POST route within rolling 60-minute windows, counted per token owner, per
-client IP and for the whole process: generation 3/12/24 and adjustment 12/40/60. A full bucket
+client IP and for the whole process: generation 10/60/120 and adjustment 12/40/60. A full bucket
 returns `429 RATE_LIMITED` with `Retry-After`. Counters live in process memory: a restart resets
 them, and the limits hold for this single-process deployment only. Clients behind one NAT share
 the IP bucket and can reach it early. The whole-process ceiling bounds admitted work, but the
@@ -280,7 +284,7 @@ systemctl is-active licenseplanner.service
 systemctl is-active nginx
 sudo nginx -t
 curl -fsS http://127.0.0.1:8000/api/v1/health
-curl -fsS -H 'Host: swpp26t02.147-46-242-174.sslip.io' http://127.0.0.1/api/v1/health
+curl -fsS -H 'Host: team2.swpp-2026-b.snu.ac.kr' http://127.0.0.1/api/v1/health
 ```
 
 From a non-campus network:
@@ -292,7 +296,7 @@ python deploy/verify_public_api.py
 Public mode gates, from any network (none of these spends model credit):
 
 ```bash
-API=http://swpp26t02.147-46-242-174.sslip.io/api/v1
+API=https://team2.swpp-2026-b.snu.ac.kr/api/v1
 curl -s -o /dev/null -w '%{http_code}\n' "$API/study-plans"                   # 401
 curl -s -o /dev/null -w '%{http_code}\n' -X POST "$API/study-plans" \
   -H 'Content-Type: application/json' -d '{}'                                # 401
@@ -351,8 +355,8 @@ installation's local plans viewable; reinstalling or clearing app data creates a
 cannot reach the earlier server plans.
 
 The workflow's API URL (the `api_base_url` input, otherwise `LIVE_API_BASE_URL`) must be
-`http://swpp26t02.147-46-242-174.sslip.io/api/v1` or an HTTPS URL. Gradle rejects any other HTTP
-host before packaging because the release network policy would block it on the device.
+an HTTPS URL, normally `https://team2.swpp-2026-b.snu.ac.kr/api/v1`. Gradle rejects any HTTP
+URL before packaging because the release network policy allows no cleartext traffic.
 
 ## Limitations
 
@@ -363,8 +367,14 @@ host before packaging because the release network policy would block it on the d
   predates those logs, so its cause remains unresolved. A controlled same-host redirect test
   confirms the app surfaces the 307 and sends a second POST only after an explicit retry.
   [October device report](https://github.com/snuhcs-course/swpp-2026-project-team-02/blob/6d8af7fe65295f286c881d7d6c059c4844bd633f/docs/iter3-HE/03_device_verification.md)
-- The assigned public endpoint is HTTP, not HTTPS, so device tokens can be observed and replayed
-  on the network path (see [Device tokens](#device-tokens)).
+- On 2026-11-30 the server's access logs again held no 307. The 307s therefore arose before the
+  request reached this server, on the cleartext path; current builds use HTTPS, which an
+  intermediary cannot rewrite.
+- APKs built before 2026-11-30 use the cleartext sslip.io host, so their device tokens can be
+  observed and replayed on the network path (see [Device tokens](#device-tokens)).
+- The gateway is the only client Nginx sees (`10.226.0.1` in the access log), so per-IP request
+  limits currently share one bucket for all users unless the gateway's forwarded client address
+  is trusted.
 - Plans are isolated per anonymous installation token, not per account. There is no sign-in,
   token recovery or plan transfer, and request limits reset when the service restarts.
 - Generated plans are retained as CSV files in one directory per token under the plan root

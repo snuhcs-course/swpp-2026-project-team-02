@@ -44,6 +44,9 @@ internal fun PlanConflictNotice.checkedSummary(): String {
 
 data class KeepFeedback(val id: Int, val ordinal: Int, val scheduleId: String, val save: MoveSave = MoveSave.Saving)
 
+/** Where a chosen-time move was started: the calendar, or the move screen of a session. */
+enum class ManualMoveOrigin { MoveScreen, Calendar }
+
 /** Captured manual destination and timing observation; never stored or sent over HTTP. */
 data class ManualConflictReview(
     val id: Int,
@@ -59,6 +62,7 @@ data class ManualConflictReview(
     val externalConsent: Boolean = false,
     val outsideConsent: Boolean = false,
     val unchecked: Boolean = false,
+    val origin: ManualMoveOrigin = ManualMoveOrigin.MoveScreen,
 )
 
 enum class ConflictKind { Creation, Replacement, Export }

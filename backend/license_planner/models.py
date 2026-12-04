@@ -77,6 +77,8 @@ class PlanRequest:
     study_days_per_week: int = DEFAULT_STUDY_DAYS_PER_WEEK
     # 선택된 가능 시간 문맥(반복 주간 시간과 주별 교체 시간)입니다.
     weekly_availability: Optional[AvailabilityContext | WeeklyAvailability] = None
+    # 이 시각보다 이른 시간에는 공부를 배치하지 않습니다(계획을 만드는 시각).
+    earliest_start: Optional[datetime] = None
 
 
 @dataclass(frozen=True)

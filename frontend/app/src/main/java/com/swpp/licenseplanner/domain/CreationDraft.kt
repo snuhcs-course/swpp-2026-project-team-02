@@ -5,7 +5,8 @@ import java.time.LocalDate
 import java.time.LocalTime
 
 /** The input screens a saved creation can reopen, in flow order. */
-enum class CreationStep { CERTIFICATION, DATES, LEVEL, QUESTIONS, RESULTS, AVAILABILITY }
+/** In screen order: the diagnosis comes before the dates, as in calendar-prototype. */
+enum class CreationStep { CERTIFICATION, LEVEL, QUESTIONS, RESULTS, DATES, AVAILABILITY }
 
 /**
  * Unfinished plan creation as the learner explicitly saved it: the committed form inputs, the

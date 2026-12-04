@@ -6,16 +6,24 @@ import com.swpp.licenseplanner.data.model.ScheduleRow
 import com.swpp.licenseplanner.data.model.StudyPlanRequest
 import com.swpp.licenseplanner.data.model.StudyPlanResponse
 import com.swpp.licenseplanner.domain.CERTIFICATION_ID
+import com.swpp.licenseplanner.domain.CarriedWork
 import com.swpp.licenseplanner.domain.CreationDraft
 import com.swpp.licenseplanner.domain.CreationStep
 import com.swpp.licenseplanner.domain.CurrentLevel
 import com.swpp.licenseplanner.domain.DayAvailability
+import com.swpp.licenseplanner.domain.FollowUpLink
+import com.swpp.licenseplanner.domain.FollowUpPending
 import com.swpp.licenseplanner.domain.PlanFormState
 import com.swpp.licenseplanner.domain.PlanRecovery
 import com.swpp.licenseplanner.domain.Question
+import com.swpp.licenseplanner.domain.ReassessmentRecord
+import com.swpp.licenseplanner.domain.ReassessmentRecordAnswer
+import com.swpp.licenseplanner.domain.ReassessmentResult
+import com.swpp.licenseplanner.domain.ReassessmentTopicScore
 import com.swpp.licenseplanner.domain.SessionPlan
 import com.swpp.licenseplanner.domain.StudyCheckIn
 import com.swpp.licenseplanner.domain.StudyCheckInStatus
+import com.swpp.licenseplanner.domain.UNKNOWN_KEY
 import com.swpp.licenseplanner.domain.Weekday
 import com.swpp.licenseplanner.domain.WindowSpec
 import com.swpp.licenseplanner.domain.WireDateTime
@@ -59,6 +67,16 @@ object PlanStorageScope {
 
     fun of(demo: Boolean, apiBaseUrl: String): String = if (demo) DEMO else "live " + apiBaseUrl.trimEnd('/') + "/"
 
+    /**
+     * The earlier scope of the same backend, read while [scope] has no file yet. The public API moved
+     * from the HTTP sslip.io host to HTTPS on 2026-11-30; plans saved under the old URL stay visible.
+     */
+    fun predecessor(scope: String): String? = PREDECESSORS[scope]
+
+    private val PREDECESSORS = mapOf(
+        "live https://team2.swpp-2026-b.snu.ac.kr/api/v1/" to "live http://swpp26t02.147-46-242-174.sslip.io/api/v1/",
+    )
+
     /** A file name derived from [scope], so no URL appears in the path. */
     fun fileName(scope: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(scope.encodeToByteArray())
@@ -67,7 +85,18 @@ object PlanStorageScope {
 }
 
 /**
- * JSON form of a [PlanSnapshot]. Version 6 stores the next plan number across deletions.
+ * JSON form of a [PlanSnapshot]. Version 8 adds, to each entry, the minutes that removed study rows
+ * had credited (`carried_work`), the unfinished minutes that follow-up rows took over from their
+ * source rows (`follow_ups`, with an optional `pending` of `add` or `delete` while the outcome of
+ * the edit is unknown) and the confirmed reassessments (`reassessments`, oldest first); versions 1
+ * to 7 hold none of them, load with empty values and are not rewritten until the next save, and a
+ * file of an earlier version that carries them is invalid.
+ * Version 7 stores each study report as a status and a percent;
+ * a partly report that an older version saved as actual minutes for a row that is no longer shown
+ * is kept as its minutes, and becomes a percent report when its row is shown again. Versions 3 to 6
+ * hold minutes reports, which load as percent reports (done 100, missed 0, partly by the row's
+ * scheduled duration) without rewriting the file.
+ * Version 6 stores the next plan number across deletions.
  * Version 5 introduced timing-only kept conflict digests.
  * Version 4 added an optional `creation_draft`
  * next to the entries; each entry carries its study reports (`check_ins`), and creation requests
@@ -80,14 +109,17 @@ object PlanStorageScope {
  * for readiness to generate.
  */
 internal object PlanSnapshotCodec {
-    const val VERSION = 6
+    const val PROGRESS_VERSION = 8
+    const val VERSION = PROGRESS_VERSION
+    const val PERCENT_VERSION = 7
+    const val NEXT_ORDINAL_VERSION = 6
     const val KEPT_CONFLICTS_VERSION = 5
     const val DRAFT_VERSION = 4
     const val CHECK_IN_VERSION = 3
     const val NO_CHECK_IN_VERSION = 2
     const val LEGACY_VERSION = 1
     private val SUPPORTED_VERSIONS = setOf(LEGACY_VERSION, NO_CHECK_IN_VERSION, CHECK_IN_VERSION, DRAFT_VERSION,
-        KEPT_CONFLICTS_VERSION, VERSION)
+        KEPT_CONFLICTS_VERSION, NEXT_ORDINAL_VERSION, PERCENT_VERSION, PROGRESS_VERSION)
 
     // Unlike the API JSON, unknown keys are rejected: this file is only ever written by this codec.
     private val json = Json {
@@ -110,8 +142,13 @@ internal object PlanSnapshotCodec {
                     scheduleCsvFile = plan.scheduleCsvFile,
                     recovery = StoredRecovery.of(plan.recovery),
                     recoveryScheduleId = plan.recoveryScheduleId,
-                    checkIns = plan.checkIns.mapValues { (_, checkIn) -> StoredCheckIn.of(checkIn) },
+                    checkIns = plan.legacyReportMinutes.mapValues { (_, minutes) -> StoredCheckIn.legacy(minutes) } +
+                        plan.checkIns.mapValues { (_, checkIn) -> StoredCheckIn.of(checkIn) },
                     keptConflicts = plan.keptConflicts.mapValues { (_, digests) -> digests.sorted() },
+                    name = plan.name,
+                    followUps = plan.followUps.mapValues { (_, link) -> StoredFollowUp.of(link) },
+                    carriedWork = plan.carriedWork.mapValues { (_, carried) -> StoredCarried(carried.topic, carried.minutes) },
+                    reassessments = plan.reassessments.map { StoredReassessment.of(it) },
                 )
             },
             inFlightAdjustmentOrdinal = snapshot.inFlightAdjustmentOrdinal,
@@ -143,9 +180,16 @@ internal object PlanSnapshotCodec {
         }
         val plans = envelope.entries.map { entry ->
             val recovery = if (entry.ordinal == envelope.inFlightAdjustmentOrdinal) PlanRecovery.ReloadRequired else entry.recovery.domain
-            val checkIns = entry.checkIns.orEmpty().mapValues { (_, stored) -> stored.domain }
+            val stored = entry.checkIns.orEmpty()
             val plan = SessionPlan(entry.ordinal, entry.original, entry.isDemo, entry.current, entry.scheduleCsvFile, recovery,
-                checkIns = checkIns, keptConflicts = entry.keptConflicts.orEmpty().mapValues { it.value.toSet() })
+                checkIns = stored.mapNotNull { (id, report) -> report.report?.let { id to it } }.toMap(),
+                keptConflicts = entry.keptConflicts.orEmpty().mapValues { it.value.toSet() },
+                legacyReportMinutes = stored.mapNotNull { (id, report) -> report.minutesOnly?.let { id to it } }.toMap(),
+                name = entry.name?.trim()?.takeIf { it.isNotEmpty() && it.length <= SessionPlan.MAX_NAME_LENGTH },
+                carriedWork = entry.carriedWork.orEmpty().mapValues { (_, carried) -> CarriedWork(carried.topic, carried.minutes) },
+                followUps = entry.followUps.orEmpty().mapValues { (_, link) -> link.domain },
+                reassessments = entry.reassessments.orEmpty().map { it.domain },
+            ).withRestoredLegacyReports()
             plan.copy(recoveryScheduleId = entry.recoveryScheduleId?.takeIf { recovery == PlanRecovery.ReloadRequired && plan.isStudy(it) })
         }
         val nextOrdinal = envelope.nextOrdinal ?: ((plans.maxOfOrNull { it.ordinal } ?: 0) + 1)
@@ -155,7 +199,7 @@ internal object PlanSnapshotCodec {
     private fun Envelope.isValid(): Boolean {
         val ordinals = entries.map { it.ordinal }
         if (ordinals.any { it <= 0 } || ordinals.toSet().size != ordinals.size) return false
-        if (nextOrdinal != null && (version < VERSION || nextOrdinal <= (ordinals.maxOrNull() ?: 0))) return false
+        if (nextOrdinal != null && (version < NEXT_ORDINAL_VERSION || nextOrdinal <= (ordinals.maxOrNull() ?: 0))) return false
         val demo = scope == PlanStorageScope.DEMO
         if (entries.any { it.isDemo != demo || !it.isValid(version) }) return false
         val unresolved = inFlightAdjustmentOrdinal ?: return true
@@ -176,7 +220,9 @@ internal object PlanSnapshotCodec {
         val checkInsOk = if (version in setOf(LEGACY_VERSION, NO_CHECK_IN_VERSION)) {
             checkIns == null
         } else {
-            checkIns != null && checkIns.all { (id, stored) -> SessionPlan.isStudyId(id) && stored.domain.isValid }
+            checkIns != null && checkIns.all { (id, stored) ->
+                SessionPlan.isStudyId(id) && stored.isValid(version, rowShown = current.schedules.any { it.scheduleId == id })
+            }
         }
         val keepsOk = if (version >= KEPT_CONFLICTS_VERSION) {
             keptConflicts != null && keptConflicts.all { (id, digests) ->
@@ -184,7 +230,13 @@ internal object PlanSnapshotCodec {
                     digests.all { it.matches(Regex("[0-9a-f]{64}")) }
             }
         } else keptConflicts == null
-        return identityOk && legacyShapeOk && checkInsOk && keepsOk && scheduleRowProblem(current.schedules) == null && original.isValid()
+        val progressOk = if (version >= PROGRESS_VERSION) {
+            followUps != null && carriedWork != null && reassessments != null &&
+                followUps.all { (id, link) -> SessionPlan.isStudyId(id) && link.isValid(id) } &&
+                carriedWork.all { (id, carried) -> SessionPlan.isStudyId(id) && carried.minutes > 0 } &&
+                reassessments.all { it.isValid() }
+        } else followUps == null && carriedWork == null && reassessments == null
+        return identityOk && legacyShapeOk && checkInsOk && keepsOk && progressOk && scheduleRowProblem(current.schedules) == null && original.isValid()
     }
 
     /** Dates and the complete availability context of an accepted creation request, which later adjustments resend. */
@@ -219,17 +271,170 @@ internal object PlanSnapshotCodec {
         /** Required from version 3 on and absent before it. */
         @SerialName("check_ins") val checkIns: Map<String, StoredCheckIn>? = null,
         @SerialName("kept_conflicts") val keptConflicts: Map<String, List<String>>? = null,
+        /** The learner's own name for the plan; kept only on this device. */
+        val name: String? = null,
+        /** Required from version 8 on and absent before it. */
+        @SerialName("follow_ups") val followUps: Map<String, StoredFollowUp>? = null,
+        @SerialName("carried_work") val carriedWork: Map<String, StoredCarried>? = null,
+        val reassessments: List<StoredReassessment>? = null,
     )
 
+    /** A follow-up row's link to its source; `pending` is absent once the link is confirmed. */
+    @Serializable
+    private data class StoredFollowUp(val source: String, val minutes: Int, val pending: String? = null) {
+        val domain: FollowUpLink
+            get() = FollowUpLink(source, minutes, when (pending) {
+                "add" -> FollowUpPending.ADD
+                "delete" -> FollowUpPending.DELETE
+                else -> FollowUpPending.NONE
+            })
+
+        fun isValid(followUpId: String): Boolean =
+            SessionPlan.isStudyId(source) && source != followUpId && minutes > 0 && (pending == null || pending == "add" || pending == "delete")
+
+        companion object {
+            fun of(link: FollowUpLink) = StoredFollowUp(
+                link.source,
+                link.minutes,
+                when (link.pending) {
+                    FollowUpPending.NONE -> null
+                    FollowUpPending.ADD -> "add"
+                    FollowUpPending.DELETE -> "delete"
+                },
+            )
+        }
+    }
+
+    /** Minutes that a study row which left the plan had credited. */
+    @Serializable
+    private data class StoredCarried(val topic: String, val minutes: Int)
+
+    /** A confirmed reassessment as saved; its score and results must agree with its answers. */
+    @Serializable
+    private data class StoredReassessment(
+        val date: String,
+        val correct: Int,
+        val total: Int,
+        val topics: List<StoredTopicScore>,
+        val answers: List<StoredAnswer>,
+    ) {
+        val domain: ReassessmentRecord
+            get() = ReassessmentRecord(
+                date = requireNotNull(dateOrNull(date)),
+                correct = correct,
+                total = total,
+                topics = topics.map { ReassessmentTopicScore(it.topic, it.beforePercent, it.afterPercent) },
+                answers = answers.map { it.domain },
+            )
+
+        fun isValid(): Boolean =
+            dateOrNull(date) != null && total == answers.size && correct == answers.count { it.result == "correct" } &&
+                topics.all { it.isValid() } && answers.all { it.isValid() }
+
+        companion object {
+            fun of(record: ReassessmentRecord) = StoredReassessment(
+                date = record.date.format(draftDate),
+                correct = record.correct,
+                total = record.total,
+                topics = record.topics.map { StoredTopicScore(it.topic, it.beforePercent, it.afterPercent) },
+                answers = record.answers.map { StoredAnswer.of(it) },
+            )
+        }
+    }
+
+    @Serializable
+    private data class StoredTopicScore(
+        val topic: String,
+        @SerialName("before_percent") val beforePercent: Int? = null,
+        @SerialName("after_percent") val afterPercent: Int,
+    ) {
+        fun isValid(): Boolean = (beforePercent == null || beforePercent in 0..100) && afterPercent in 0..100
+    }
+
+    /** One question as it was shown: its options in order, the chosen key or [UNKNOWN_KEY], and the result. */
+    @Serializable
+    private data class StoredAnswer(
+        @SerialName("question_id") val questionId: Int,
+        val prompt: String,
+        val options: Map<String, String>,
+        val chosen: String,
+        @SerialName("correct_answer") val correctAnswer: String,
+        val result: String,
+        val topic: String,
+        @SerialName("possible_score") val possibleScore: Double,
+        val explanation: String,
+    ) {
+        val domain: ReassessmentRecordAnswer
+            get() = ReassessmentRecordAnswer(
+                questionId, prompt, options, chosen, correctAnswer,
+                when (result) {
+                    "correct" -> ReassessmentResult.CORRECT
+                    "wrong" -> ReassessmentResult.WRONG
+                    else -> ReassessmentResult.UNKNOWN
+                },
+                topic, possibleScore, explanation,
+            )
+
+        fun isValid(): Boolean {
+            if (correctAnswer !in options || (chosen != UNKNOWN_KEY && chosen !in options) || !possibleScore.isFinite()) return false
+            val expected = when {
+                chosen == UNKNOWN_KEY -> "unknown"
+                chosen == correctAnswer -> "correct"
+                else -> "wrong"
+            }
+            return result == expected
+        }
+
+        companion object {
+            fun of(answer: ReassessmentRecordAnswer) = StoredAnswer(
+                answer.questionId, answer.prompt, answer.options, answer.chosen, answer.correctAnswer,
+                when (answer.result) {
+                    ReassessmentResult.CORRECT -> "correct"
+                    ReassessmentResult.WRONG -> "wrong"
+                    ReassessmentResult.UNKNOWN -> "unknown"
+                },
+                answer.topic, answer.possibleScore, answer.explanation,
+            )
+        }
+    }
+
+    /**
+     * A report as saved: versions 3 to 6 hold `actual_minutes`, version 7 holds `percent`, and a
+     * version 7 file may also keep a partly report of a row that is not shown as its minutes.
+     */
     @Serializable
     private data class StoredCheckIn(
         val status: StoredCheckInStatus,
-        @SerialName("actual_minutes") val actualMinutes: Int,
+        val percent: Int? = null,
+        @SerialName("actual_minutes") val actualMinutes: Int? = null,
     ) {
-        val domain: StudyCheckIn get() = StudyCheckIn(status.domain, actualMinutes)
+        /** The percent report of a valid entry; null for a partly report that still holds only minutes. */
+        val report: StudyCheckIn? get() = percent?.let { StudyCheckIn(status.domain, it) } ?: when (status) {
+            StoredCheckInStatus.Done -> StudyCheckIn(StudyCheckInStatus.Done, 100)
+            StoredCheckInStatus.Missed -> StudyCheckIn(StudyCheckInStatus.Missed, 0)
+            StoredCheckInStatus.Partly -> null
+        }
+
+        /** The minutes of a partly report that is not a percent yet, converted once its row is shown. */
+        val minutesOnly: Int? get() = actualMinutes.takeIf { status == StoredCheckInStatus.Partly && percent == null }
+
+        /** Whether this entry is well formed for a file of [version]; [rowShown] tells whether its row is a current row. */
+        fun isValid(version: Int, rowShown: Boolean): Boolean {
+            if (version < PERCENT_VERSION) {
+                if (percent != null || actualMinutes == null) return false
+                return when (status) {
+                    StoredCheckInStatus.Done, StoredCheckInStatus.Partly -> actualMinutes > 0
+                    StoredCheckInStatus.Missed -> actualMinutes == 0
+                }
+            }
+            if (percent != null) return actualMinutes == null && StudyCheckIn.isValid(status.domain, percent)
+            return status == StoredCheckInStatus.Partly && actualMinutes != null && actualMinutes > 0 && !rowShown
+        }
 
         companion object {
-            fun of(checkIn: StudyCheckIn) = StoredCheckIn(StoredCheckInStatus.of(checkIn.status), checkIn.actualMinutes)
+            fun of(checkIn: StudyCheckIn) = StoredCheckIn(StoredCheckInStatus.of(checkIn.status), percent = checkIn.percent)
+
+            fun legacy(minutes: Int) = StoredCheckIn(StoredCheckInStatus.Partly, actualMinutes = minutes)
         }
     }
 

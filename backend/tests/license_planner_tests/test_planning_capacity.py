@@ -2,6 +2,7 @@ import copy
 import itertools
 import json
 import unittest
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from unittest.mock import patch
 
@@ -11,7 +12,7 @@ from license_planner.models import (
     AssessmentItem, BusyPeriod, InsufficientCapacityError, PlanRequest, ProblemResult,
 )
 from license_planner.scheduler import (
-    MIN_STUDY_SESSION_MINUTES, available_minutes, generate_schedule, short_segment_minutes,
+    MIN_STUDY_SESSION_MINUTES, PLACEMENT_STEP_MINUTES, available_minutes, generate_schedule, short_segment_minutes,
     summarize_topic_results, usable_minutes_by_date,
 )
 from license_planner.tools import PlannerTools, check_initial_capacity
@@ -47,7 +48,11 @@ def make_request(*, start, exam, windows, busy_periods=(), questions=1, problem_
 def capacity_request(capacity, **kwargs):
     """A Monday request whose only usable segment starts at 18:00 and lasts ``capacity`` minutes."""
     return make_request(start=at(MONDAY, 18), exam=at(MONDAY, 18) + timedelta(minutes=capacity),
-                        windows={"monday": [{"start": "18:00", "end": "20:00"}]}, **kwargs)
+                        windows={"monday": [{"start": "18:00", "end": "23:00"}]}, **kwargs)
+
+
+# Every topic needs at least one placement step (5 minutes) of study.
+STEP = PLACEMENT_STEP_MINUTES
 
 
 def thirty_minute_request(**kwargs):
@@ -114,6 +119,13 @@ class UsableCapacityTests(unittest.TestCase):
                          [(at(MONDAY, 19, 15), at(MONDAY, 20, 30))])
         with self.assertRaisesRegex(ValueError, "NOT_ENOUGH_TIME: 76 planned minutes exceed 75"):
             generate_schedule(request, CERT, stats, minutes(("2026/10/19", CHARTS, 76)))
+
+    def test_time_before_the_earliest_start_is_not_usable(self):
+        request = make_request(start=at(MONDAY, 0), exam=at(MONDAY + timedelta(days=1), 0),
+                               windows={"monday": [{"start": "18:00", "end": "21:00"}]})
+
+        self.assertEqual(usable_minutes_by_date(replace(request, earliest_start=at(MONDAY, 19, 7)))[MONDAY], 110)
+        self.assertEqual(usable_minutes_by_date(replace(request, earliest_start=at(MONDAY, 17)))[MONDAY], 180)
 
     def test_nested_and_adjacent_busy_periods_are_subtracted_once(self):
         windows = {"monday": [{"start": "18:00", "end": "21:00"}]}
@@ -379,7 +391,7 @@ class InitialCapacityTests(unittest.TestCase):
         with self.assertRaisesRegex(InsufficientCapacityError, "시간이 30분이라 진단된 학습 주제 31개에") as raised:
             run_agent(request, [])
         self.assertEqual(raised.exception.ask_model.call_count, 0)
-        check_initial_capacity(capacity_request(31, questions=0, problem_results=results))
+        check_initial_capacity(capacity_request(31 * STEP, questions=0, problem_results=results))
 
     def test_mixed_input_uses_resolved_topics_as_a_lower_bound(self):
         resolved = (*(ProblemResult(problem_id, topic, 1, 0)
@@ -390,7 +402,7 @@ class InitialCapacityTests(unittest.TestCase):
                                     "시간이 30분이라 이미 확인된 학습 주제 31개에") as raised:
             run_agent(thirty_minute_request(problem_results=resolved), [])
         self.assertEqual(raised.exception.ask_model.call_count, 0)
-        check_initial_capacity(capacity_request(31, problem_results=resolved))
+        check_initial_capacity(capacity_request(31 * STEP, problem_results=resolved))
 
     def test_unresolved_question_overlapping_a_resolved_topic_needs_no_extra_minute(self):
         request = thirty_minute_request(problem_results=(ProblemResult(11, CHARTS, 1, 1),))
@@ -413,7 +425,7 @@ class InitialCapacityTests(unittest.TestCase):
     def test_no_result_fallback_uses_the_selected_catalog_topics(self):
         with self.assertRaisesRegex(InsufficientCapacityError, f"시간이 0분이라 진단된 학습 주제 {len(CERT.topics)}개에"):
             check_initial_capacity(capacity_request(20, questions=0))
-        check_initial_capacity(thirty_minute_request(questions=0))
+        check_initial_capacity(capacity_request(len(CERT.topics) * STEP, questions=0))
 
 
 class AnalyzedTopicCapacityTests(unittest.TestCase):
@@ -430,10 +442,10 @@ class AnalyzedTopicCapacityTests(unittest.TestCase):
         known = extra_topic_results(29)
         for topics in ((CHARTS, BASICS), (CHARTS, BASICS, FUNCTIONS)):
             required = len(topics) + len(known)
-            for capacity in (required - 1, required):
+            for capacity in ((required - 1) * STEP, required * STEP):
                 tools = PlannerTools(capacity_request(capacity, problem_results=known))
                 with self.subTest(topics=required, capacity=capacity):
-                    if capacity < required:
+                    if capacity < required * STEP:
                         with self.assertRaisesRegex(InsufficientCapacityError,
                                                     f"시간이 {capacity}분이라 .*학습 주제 {required}개에"):
                             tools.call("analyze_exam_results", {"problem_topics": mapping(*topics)})
@@ -460,7 +472,8 @@ class AnalyzedTopicCapacityTests(unittest.TestCase):
                                 ("2026/10/19", CHARTS, 1), ("2026/10/19", BASICS, 1))}))
 
         with self.assertRaisesRegex(InsufficientCapacityError, "학습 주제 31개에") as raised:
-            run_agent(thirty_minute_request(problem_results=extra_topic_results(29)), [reply, reply])
+            # 29 known topics fit in 150 minutes, but the 31 analyzed topics need 155.
+            run_agent(capacity_request(30 * STEP, problem_results=extra_topic_results(29)), [reply, reply])
         self.assertEqual(raised.exception.ask_model.call_count, 1)
 
     def test_oversized_diagnosed_proposal_is_ignored_and_the_usable_hour_is_filled(self):
@@ -751,10 +764,10 @@ class ProposalGuidanceTests(unittest.TestCase):
             self.assertEqual(len(raised.exception.sent), request_count)
 
     def test_independent_insufficiency_still_stops_after_guided_analysis(self):
-        request = thirty_minute_request(questions=3, problem_results=extra_topic_results(28))
+        request = capacity_request(30 * STEP, questions=3, problem_results=extra_topic_results(28))
         replies = [model_reply(("analyze_exam_results", {"problem_topics": mapping(BASICS, FUNCTIONS, CHARTS, questions=3)}))]
 
-        with self.assertRaisesRegex(InsufficientCapacityError, "시간이 30분이라 .*학습 주제 31개에") as raised:
+        with self.assertRaisesRegex(InsufficientCapacityError, "시간이 150분이라 .*학습 주제 31개에") as raised:
             run_recording_agent(request, replies)
         self.assertEqual(len(raised.exception.sent), 1)
         self.assertEqual(build_parameters(raised.exception.sent[0])["properties"], {})
@@ -781,3 +794,25 @@ class ProposalGuidanceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PlacementGridTests(unittest.TestCase):
+    def test_diagnosed_rows_start_and_end_on_five_minute_marks(self):
+        # Preparation starts at 18:07 and a busy event ends at 19:43, both off the grid.
+        busy = (BusyPeriod("1", at(MONDAY, 19, 21), at(MONDAY, 19, 43), "외부 일정"),)
+        request = make_request(start=at(MONDAY, 18, 7), exam=at(MONDAY + timedelta(days=3), 18),
+                               windows={day: [{"start": "18:00", "end": "21:00"}]
+                                        for day in ("monday", "tuesday", "wednesday")},
+                               busy_periods=busy, questions=0,
+                               problem_results=(ProblemResult(1, CHARTS, 1, 0), ProblemResult(2, BASICS, 1, 1)))
+        tools = PlannerTools(request)
+        tools.analyze_exam_results()
+        result = tools.build_study_schedule()
+
+        self.assertIsInstance(result, dict, result)
+        # 18:10-19:20 and 19:45-21:00 on Monday, then two full evenings.
+        self.assertEqual(usable_minutes_by_date(request)[MONDAY], 70 + 75)
+        for block in tools.schedule:
+            with self.subTest(block=block.schedule_id):
+                self.assertEqual((block.start_datetime.minute % 5, block.end_datetime.minute % 5), (0, 0))
+        self.assertTrue(all(minutes % 5 == 0 for minutes in result["topic_budget"].values()))

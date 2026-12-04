@@ -185,36 +185,32 @@ class StudyCheckInViewModelTest {
         return (result as PlanStoreLoad.Loaded).snapshot.plans
     }
 
-    private fun TestScope.saveReport(vm: PlanFormViewModel, ordinal: Int, id: String, status: StudyCheckInStatus, minutes: String? = null) {
+    private fun TestScope.saveReport(vm: PlanFormViewModel, ordinal: Int, id: String, status: StudyCheckInStatus, percent: String? = null) {
         assertTrue(vm.startCheckIn(ordinal, id))
         vm.chooseCheckInStatus(status)
-        minutes?.let(vm::setCheckInMinutes)
+        percent?.let(vm::setCheckInPercentText)
         assertTrue(vm.saveCheckIn())
         advanceUntilIdle()
         assertEquals(CheckInSave.Saved, vm.checkIn.value?.save)
         vm.closeCheckIn()
     }
 
-    @Test fun unreportedRowOpensWithoutAStatusAndDoneSuggestsTheScheduledMinutes() = runTest(dispatcher) {
+    @Test fun unreportedRowOpensAtZeroWithoutAStatusAndDoneNeedsNoInput() = runTest(dispatcher) {
         val opened = open(planA, planB)
         val vm = opened.vm
         assertTrue(vm.startCheckIn(2, "study-1"))
         val editor = vm.checkIn.value!!
         assertEquals(2 to "study-1", editor.planOrdinal to editor.scheduleId)
-        assertEquals(30, editor.plannedMinutes)
         assertNull(editor.committed)
         assertNull(editor.status)
-        assertEquals("", editor.minutesText)
-        assertFalse(editor.minutesEnabled)
+        assertEquals(0 to "0", editor.percent to editor.percentText)
 
         vm.chooseCheckInStatus(StudyCheckInStatus.Done)
-        assertEquals("30", vm.checkIn.value!!.minutesText)
-        assertTrue(vm.checkIn.value!!.minutesEnabled)
-        vm.setCheckInMinutes("20")
+        assertEquals(100 to "100", vm.checkIn.value!!.percent to vm.checkIn.value!!.percentText)
         assertTrue(vm.saveCheckIn())
         advanceUntilIdle()
         assertEquals(CheckInSave.Saved, vm.checkIn.value!!.save)
-        assertEquals(StudyCheckIn(StudyCheckInStatus.Done, 20), vm.plan(2).checkInFor("study-1"))
+        assertEquals(StudyCheckIn(StudyCheckInStatus.Done, 100), vm.plan(2).checkInFor("study-1"))
         assertNull(vm.plan(1).checkInFor("study-1")) // same ID in another plan
         assertEquals(planA, vm.plan(1))
         assertEquals(rowsB, vm.plan(2).current.schedules)
@@ -223,19 +219,99 @@ class StudyCheckInViewModelTest {
         assertTrue(opened.noRequests)
     }
 
+    @Test fun statusFollowsTheBarAndNothingIsSavedUntilSave() = runTest(dispatcher) {
+        val opened = open(planA)
+        val vm = opened.vm
+        val bytes = disk.committed
+        assertTrue(vm.startCheckIn(1, "study-1"))
+        vm.setCheckInPercent(40)
+        assertEquals(Triple(StudyCheckInStatus.Partly, 40, "40"), vm.checkIn.value!!.let { Triple(it.status, it.percent, it.percentText) })
+        vm.setCheckInPercent(100)
+        assertEquals(StudyCheckInStatus.Done to 100, vm.checkIn.value!!.let { it.status to it.percent })
+        vm.setCheckInPercent(7)
+        assertEquals(StudyCheckInStatus.Partly to 7, vm.checkIn.value!!.let { it.status to it.percent })
+        vm.setCheckInPercent(0)
+        assertEquals(StudyCheckInStatus.Missed to 0, vm.checkIn.value!!.let { it.status to it.percent })
+        vm.setCheckInPercent(40)
+        assertNull(vm.plan(1).checkInFor("study-1"))
+        assertEquals(0, opened.store.saves)
+        assertArrayEquals(bytes, disk.committed)
+        assertTrue(vm.saveCheckIn())
+        advanceUntilIdle()
+        assertEquals(StudyCheckIn(StudyCheckInStatus.Partly, 40), vm.plan(1).checkInFor("study-1"))
+        assertEquals(vm.plans.value, restoredNow())
+        assertTrue(opened.noRequests)
+    }
+
+    @Test fun anyInputAtZeroSelectsMissedButFocusAloneSelectsNothing() = runTest(dispatcher) {
+        val vm = open(planA).vm
+        // Focusing the field reaches the editor with no event at all.
+        assertTrue(vm.startCheckIn(1, "study-1"))
+        assertNull(vm.checkIn.value!!.status)
+        vm.closeCheckIn()
+
+        // A tap on the bar's lower end moves nothing and confirms the shown 0.
+        assertTrue(vm.startCheckIn(1, "study-1"))
+        vm.confirmCheckInPercent()
+        assertEquals(StudyCheckInStatus.Missed to 0, vm.checkIn.value!!.let { it.status to it.percent })
+        vm.closeCheckIn()
+
+        // Typing 0 into the field that already shows 0, and an IME confirm of the shown text.
+        assertTrue(vm.startCheckIn(1, "study-1"))
+        vm.setCheckInPercentText("0")
+        assertEquals(StudyCheckInStatus.Missed to 0, vm.checkIn.value!!.let { it.status to it.percent })
+        vm.closeCheckIn()
+        assertTrue(vm.startCheckIn(1, "study-1"))
+        vm.setCheckInPercentText("00")
+        assertEquals(StudyCheckInStatus.Missed to 0, vm.checkIn.value!!.let { it.status to it.percent })
+        vm.closeCheckIn()
+
+        // An accessibility decrease at 0 reports the value 0 again.
+        assertTrue(vm.startCheckIn(1, "study-1"))
+        vm.setCheckInPercent(0)
+        assertEquals(StudyCheckInStatus.Missed to 0, vm.checkIn.value!!.let { it.status to it.percent })
+        assertTrue(vm.saveCheckIn())
+        advanceUntilIdle()
+        assertEquals(StudyCheckIn(StudyCheckInStatus.Missed, 0), vm.plan(1).checkInFor("study-1"))
+    }
+
+    @Test fun endpointsAndPartlyTransitionsFollowTheStatusRules() = runTest(dispatcher) {
+        val vm = open(planA.copy(checkIns = mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Partly, 40)))).vm
+        assertTrue(vm.startCheckIn(1, "study-1"))
+        assertEquals(StudyCheckInStatus.Partly to 40, vm.checkIn.value!!.let { it.status to it.percent })
+        vm.chooseCheckInStatus(StudyCheckInStatus.Partly) // keeps 1 to 99
+        assertEquals(40 to "40", vm.checkIn.value!!.let { it.percent to it.percentText })
+        vm.chooseCheckInStatus(StudyCheckInStatus.Done)
+        assertEquals(StudyCheckInStatus.Done to 100, vm.checkIn.value!!.let { it.status to it.percent })
+        vm.chooseCheckInStatus(StudyCheckInStatus.Partly) // from 100 it becomes 50
+        assertEquals(StudyCheckInStatus.Partly to 50, vm.checkIn.value!!.let { it.status to it.percent })
+        vm.setCheckInPercentText("0")
+        assertEquals(StudyCheckInStatus.Missed to 0, vm.checkIn.value!!.let { it.status to it.percent })
+        vm.chooseCheckInStatus(StudyCheckInStatus.Partly) // from 0 it becomes 50
+        assertEquals(StudyCheckInStatus.Partly to 50, vm.checkIn.value!!.let { it.status to it.percent })
+        vm.chooseCheckInStatus(StudyCheckInStatus.Missed)
+        assertEquals(StudyCheckInStatus.Missed to 0, vm.checkIn.value!!.let { it.status to it.percent })
+        vm.setCheckInPercentText("100")
+        assertEquals(StudyCheckInStatus.Done to 100, vm.checkIn.value!!.let { it.status to it.percent })
+        vm.setCheckInPercentText("1")
+        assertEquals(StudyCheckInStatus.Partly to 1, vm.checkIn.value!!.let { it.status to it.percent })
+        vm.setCheckInPercentText("99")
+        assertEquals(StudyCheckInStatus.Partly to 99, vm.checkIn.value!!.let { it.status to it.percent })
+    }
+
     @Test fun correctingAReportPrefillsItAndReplacesOnlyThatReport() = runTest(dispatcher) {
         val other = StudyCheckIn(StudyCheckInStatus.Missed, 0)
         val opened = open(planA.copy(checkIns = mapOf("study-2" to other)), planB.copy(checkIns = mapOf("study-1" to other)))
         val vm = opened.vm
-        saveReport(vm, 1, "study-1", StudyCheckInStatus.Done, "20")
+        saveReport(vm, 1, "study-1", StudyCheckInStatus.Done)
 
         assertTrue(vm.startCheckIn(1, "study-1"))
         val editor = vm.checkIn.value!!
-        assertEquals(StudyCheckIn(StudyCheckInStatus.Done, 20), editor.committed)
-        assertEquals(StudyCheckInStatus.Done to "20", editor.status to editor.minutesText)
+        assertEquals(StudyCheckIn(StudyCheckInStatus.Done, 100), editor.committed)
+        assertEquals(Triple(StudyCheckInStatus.Done, 100, "100"), Triple(editor.status, editor.percent, editor.percentText))
         vm.chooseCheckInStatus(StudyCheckInStatus.Partly)
-        assertEquals("20", vm.checkIn.value!!.minutesText) // the saved minutes are kept
-        vm.setCheckInMinutes("45") // more than the 30 scheduled minutes
+        assertEquals("50", vm.checkIn.value!!.percentText)
+        vm.setCheckInPercentText("45")
         assertTrue(vm.saveCheckIn())
         advanceUntilIdle()
 
@@ -249,29 +325,23 @@ class StudyCheckInViewModelTest {
         assertTrue(opened.noRequests)
     }
 
-    @Test fun missedSavesZeroMinutesWithMinuteEntryDisabled() = runTest(dispatcher) {
+    @Test fun missedSavesZeroPercent() = runTest(dispatcher) {
         val opened = open(planA)
         val vm = opened.vm
         assertTrue(vm.startCheckIn(1, "study-2"))
         vm.chooseCheckInStatus(StudyCheckInStatus.Done)
-        assertEquals("30", vm.checkIn.value!!.minutesText)
         vm.chooseCheckInStatus(StudyCheckInStatus.Missed)
-        assertFalse(vm.checkIn.value!!.minutesEnabled)
-        vm.setCheckInMinutes("15") // ignored while missed
-        assertEquals("30", vm.checkIn.value!!.minutesText)
+        assertEquals(StudyCheckInStatus.Missed to "0", vm.checkIn.value!!.let { it.status to it.percentText })
         assertTrue(vm.saveCheckIn())
         advanceUntilIdle()
         assertEquals(StudyCheckIn(StudyCheckInStatus.Missed, 0), vm.plan(1).checkInFor("study-2"))
 
-        // A saved missed report reopens with no minutes, so done suggests the schedule again
-        // and partly needs explicit minutes.
+        // A saved missed report reopens at 0 with missed selected, and partly starts at 50.
         vm.closeCheckIn()
         assertTrue(vm.startCheckIn(1, "study-2"))
-        assertEquals("", vm.checkIn.value!!.minutesText)
+        assertEquals(StudyCheckInStatus.Missed to "0", vm.checkIn.value!!.let { it.status to it.percentText })
         vm.chooseCheckInStatus(StudyCheckInStatus.Partly)
-        assertEquals("", vm.checkIn.value!!.minutesText)
-        vm.chooseCheckInStatus(StudyCheckInStatus.Done)
-        assertEquals("30", vm.checkIn.value!!.minutesText)
+        assertEquals("50", vm.checkIn.value!!.percentText)
         assertTrue(opened.noRequests)
     }
 
@@ -282,7 +352,7 @@ class StudyCheckInViewModelTest {
         val bytes = disk.committed
         assertTrue(vm.startCheckIn(2, "study-1"))
         vm.chooseCheckInStatus(StudyCheckInStatus.Done)
-        vm.setCheckInMinutes("20")
+        vm.setCheckInPercent(20)
         vm.closeCheckIn()
         advanceUntilIdle()
         assertNull(vm.checkIn.value)
@@ -305,24 +375,25 @@ class StudyCheckInViewModelTest {
         vm.closeCheckIn()
 
         assertTrue(vm.startCheckIn(1, "study-1"))
-        for (status in listOf(StudyCheckInStatus.Done, StudyCheckInStatus.Partly)) {
-            vm.chooseCheckInStatus(status)
-            for (text in listOf("", "0", "-5", "1.5", "abc", " 20", "2147483648")) {
-                vm.setCheckInMinutes(text)
-                assertNull(vm.checkIn.value!!.error)
-                assertFalse(vm.saveCheckIn())
-                assertEquals(CheckInInputError.InvalidMinutes, vm.checkIn.value!!.error)
-                assertEquals(CheckInSave.Editing, vm.checkIn.value!!.save)
-            }
+        vm.chooseCheckInStatus(StudyCheckInStatus.Partly)
+        for (text in listOf("", "101", "-5", "12.5", "abc", " 20", "2147483648")) {
+            vm.setCheckInPercentText(text)
+            assertNull(vm.checkIn.value!!.error)
+            // Invalid text keeps the earlier value and status; only saving reports it.
+            assertEquals(StudyCheckInStatus.Partly to 50, vm.checkIn.value!!.let { it.status to it.percent })
+            assertFalse(vm.saveCheckIn())
+            assertEquals(CheckInInputError.InvalidPercent, vm.checkIn.value!!.error)
+            assertEquals(CheckInSave.Editing, vm.checkIn.value!!.save)
         }
-        vm.setCheckInMinutes("2147483647") // the largest representable value is accepted
+        vm.setCheckInPercentText("99") // the largest partly percent is accepted
+        assertEquals(StudyCheckInStatus.Partly to 99, vm.checkIn.value!!.let { it.status to it.percent })
         assertNull(vm.checkIn.value!!.error)
         assertEquals(missed, vm.plan(1).checkInFor("study-1"))
         assertEquals(0, opened.store.saves)
         assertArrayEquals(bytes, disk.committed)
         assertTrue(vm.saveCheckIn())
         advanceUntilIdle()
-        assertEquals(StudyCheckIn(StudyCheckInStatus.Partly, Int.MAX_VALUE), vm.plan(1).checkInFor("study-1"))
+        assertEquals(StudyCheckIn(StudyCheckInStatus.Partly, 99), vm.plan(1).checkInFor("study-1"))
     }
 
     @Test fun externalAndUnknownRowsCannotBeReportedAndSelectionCreatesNoReport() = runTest(dispatcher) {
@@ -369,7 +440,7 @@ class StudyCheckInViewModelTest {
         assertEquals(CheckInSave.Saved, vm.checkIn.value!!.save)
         assertEquals(PlanStorage.Ready, vm.storage.value)
         assertEquals(1, opened.store.saves)
-        assertEquals(StudyCheckIn(StudyCheckInStatus.Done, 30), restoredNow()[0].checkInFor("study-1"))
+        assertEquals(StudyCheckIn(StudyCheckInStatus.Done, 100), restoredNow()[0].checkInFor("study-1"))
         assertTrue(opened.noRequests)
     }
 
@@ -415,7 +486,7 @@ class StudyCheckInViewModelTest {
         planning.gate!!.complete(Unit)
         advanceUntilIdle()
         assertTrue(vm.startCheckIn(2, "study-1"))
-        assertEquals(StudyCheckIn(StudyCheckInStatus.Done, 30), vm.plan(2).checkInFor("study-1"))
+        assertEquals(StudyCheckIn(StudyCheckInStatus.Done, 100), vm.plan(2).checkInFor("study-1"))
         assertEquals(movedA, vm.plan(1).current.schedules)
         assertEquals(0, opened.calendar.calls)
     }
@@ -439,7 +510,7 @@ class StudyCheckInViewModelTest {
     }
 
     @Test fun unsavedReportsAreDistinguishedFromSavedOnes() {
-        val report = StudyCheckIn(StudyCheckInStatus.Done, 20)
+        val report = StudyCheckIn(StudyCheckInStatus.Done, 100)
         val shown = listOf(planA.copy(checkIns = mapOf("study-1" to report)), planB)
         assertTrue(isCheckInUnsaved(shown, listOf(planA, planB), 1, "study-1"))
         assertFalse(isCheckInUnsaved(shown, shown, 1, "study-1"))
@@ -510,12 +581,11 @@ class StudyCheckInViewModelTest {
         assertTrue(vm.startCheckIn(1, "study-1"))
         val editor = vm.checkIn.value!!
         assertEquals(StudyCheckIn(StudyCheckInStatus.Partly, 45), editor.committed)
-        assertEquals(StudyCheckInStatus.Partly to "45", editor.status to editor.minutesText)
+        assertEquals(Triple(StudyCheckInStatus.Partly, 45, "45"), Triple(editor.status, editor.percent, editor.percentText))
         vm.chooseCheckInStatus(StudyCheckInStatus.Done)
-        vm.setCheckInMinutes("30")
         assertTrue(vm.saveCheckIn())
         advanceUntilIdle()
-        assertEquals(StudyCheckIn(StudyCheckInStatus.Done, 30), vm.plan(1).checkInFor("study-1"))
+        assertEquals(StudyCheckIn(StudyCheckInStatus.Done, 100), vm.plan(1).checkInFor("study-1"))
         assertEquals(vm.plans.value, restoredNow())
         assertFalse(vm.canReport(1, "study-2")) // the unreported October 6 row is still gated
     }

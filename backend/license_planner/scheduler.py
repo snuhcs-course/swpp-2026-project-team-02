@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta
 
+from schedule_adjuster.study_sessions import PLACEMENT_STEP_MINUTES, ceil_to_step, floor_to_step
 from study_availability import as_context
 
 from .catalog import Certification
@@ -52,7 +53,9 @@ def _entered_free_segments_by_day(request: PlanRequest) -> dict[date, list[tuple
 
     Each date uses the shared resolver's absolute windows (including the
     previous date's overnight spill) clipped to that civil date, so a window
-    crossing midnight contributes each minute to exactly one date.
+    crossing midnight contributes each minute to exactly one date. Each free
+    piece is narrowed to whole PLACEMENT_STEP_MINUTES marks, so every proposed
+    row starts and ends on the grid.
     """
     context = as_context(request.weekly_availability)
     free_by_day: dict[date, list[tuple[datetime, datetime]]] = {}
@@ -60,13 +63,16 @@ def _entered_free_segments_by_day(request: PlanRequest) -> dict[date, list[tuple
     final_day = request.exam_date.date()
     while current_day <= final_day:
         day_start = datetime.combine(current_day, time())
-        lower = max(day_start, request.preparation_start)
+        lower = max(day_start, request.preparation_start, request.earliest_start or request.preparation_start)
         upper = min(day_start + timedelta(days=1), request.exam_date)
         day_segments: list[tuple[datetime, datetime]] = []
         for window_start, window_end in (context.windows_for(current_day) if context else ()):
             window_start, window_end = max(window_start, lower), min(window_end, upper)
             if window_start < window_end:
-                day_segments.extend(_free_segments(window_start, window_end, request.busy_periods))
+                # Busy rows and a preparation start can sit off the grid; keep only whole steps.
+                day_segments.extend((ceil_to_step(left), floor_to_step(right))
+                                    for left, right in _free_segments(window_start, window_end, request.busy_periods)
+                                    if ceil_to_step(left) < floor_to_step(right))
         day_segments.sort(key=lambda segment: segment[0])
         free_by_day[current_day] = day_segments
         current_day += timedelta(days=1)

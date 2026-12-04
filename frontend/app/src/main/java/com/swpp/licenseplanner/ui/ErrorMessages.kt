@@ -101,6 +101,7 @@ fun ManualMoveRejection.message(): String = when (this) {
     ManualMoveRejection.StudySessionOverlap -> "다른 공부 일정과 겹쳐요. 다른 시간을 골라 주세요."
     ManualMoveRejection.ExternalEventOverlap -> "캘린더에서 가져온 일정과 겹쳐요. 다른 시간을 골라 주세요."
     ManualMoveRejection.OutsideStudyWindows -> "설정한 공부 시간 밖이에요. 이번 한 번만 이 시간으로 옮길지 확인해 주세요."
+    ManualMoveRejection.ShortenedSessionsChanged -> "짧아지는 일정이 바뀌었어요. 다시 옮겨 주세요."
 }
 
 /** Where the user can fix rejected input from the current screen. */

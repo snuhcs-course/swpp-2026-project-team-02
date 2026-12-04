@@ -8,6 +8,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 import com.swpp.licenseplanner.data.ApiError
 import com.swpp.licenseplanner.ui.developerMessage
 import com.swpp.licenseplanner.ui.components.MutedBox
@@ -32,4 +34,23 @@ fun ErrorDetails(error: ApiError) {
             }
         }
     }
+}
+
+/** The original diagnostic in a dialog, for surfaces too small to expand it in place. */
+@Composable
+internal fun ErrorDetailsDialog(error: ApiError, onDismiss: () -> Unit) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("세부 메시지") },
+        text = {
+            androidx.compose.foundation.layout.Column {
+                Text("개발자용 원본 오류 메시지예요. 길게 눌러 복사할 수 있어요.", style = MaterialTheme.typography.bodySmall, color = InkBody)
+                SelectionContainer {
+                    Text(error.developerMessage(), style = MonoStyles.tag, color = Ink,
+                        modifier = androidx.compose.ui.Modifier.padding(top = 10.dp))
+                }
+            }
+        },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("닫기") } },
+    )
 }

@@ -4,12 +4,45 @@ import com.swpp.licenseplanner.data.model.ScheduleRow
 import com.swpp.licenseplanner.data.model.ReassessmentTimeAdjustment
 import java.math.BigDecimal
 import java.time.Duration
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.util.Locale
 import java.util.PriorityQueue
 
 /** One answered reassessment item, reduced to what topic scoring needs. */
 data class TopicAnswer(val topic: String, val possibleScore: Double, val isCorrect: Boolean)
+
+/** How one answered question of a saved reassessment turned out. */
+enum class ReassessmentResult { CORRECT, WRONG, UNKNOWN }
+
+/** One topic of a saved reassessment; [beforePercent] is null when the first diagnostic did not cover it. */
+data class ReassessmentTopicScore(val topic: String, val beforePercent: Int?, val afterPercent: Int)
+
+/** One question exactly as it was shown, with the learner's [chosen] key (or [UNKNOWN_KEY]) and its result. */
+data class ReassessmentRecordAnswer(
+    val questionId: Int,
+    val prompt: String,
+    /** Option keys and texts in the order they were shown. */
+    val options: Map<String, String>,
+    val chosen: String,
+    val correctAnswer: String,
+    val result: ReassessmentResult,
+    val topic: String,
+    val possibleScore: Double,
+    val explanation: String,
+)
+
+/** A confirmed reassessment kept on its plan: the day, the score and every question as it was shown. */
+data class ReassessmentRecord(
+    val date: LocalDate,
+    val correct: Int,
+    val total: Int,
+    val topics: List<ReassessmentTopicScore>,
+    val answers: List<ReassessmentRecordAnswer>,
+) {
+    /** Whole-number percent of correct answers, rounded half up; 0 without questions. */
+    val scorePercent: Int get() = if (total <= 0) 0 else (correct * 200 + total) / (2 * total)
+}
 
 /** Why a re-split cannot be produced; each has a matching backend error code. */
 enum class ReassessmentFailure(val code: String) {
@@ -153,13 +186,8 @@ object Reassessment {
         revisable(plan.current.schedules, keepIds(plan, replanFrom), replanFrom).isNotEmpty()
     }.getOrDefault(false)
 
-    /** The first study ID above every current study row and every retained report or conflict key. */
-    fun firstNewStudyId(plan: SessionPlan): String {
-        val keys = plan.current.schedules.map { it.scheduleId }.filter(SessionPlan::isStudyId) +
-            plan.checkIns.keys + plan.keptConflicts.keys
-        val highest = keys.mapNotNull { studyId.matchEntire(it)?.groupValues?.get(1)?.toLongOrNull() }.maxOrNull() ?: 0L
-        return "study-${Math.incrementExact(highest)}"
-    }
+    /** The first study ID above every ID the plan still reserves (rows, reports, conflicts, follow-up links, carried work). */
+    fun firstNewStudyId(plan: SessionPlan): String = "study-${Math.incrementExact(plan.highestReservedStudyNumber())}"
 
     fun resplit(
         rows: List<ScheduleRow>,

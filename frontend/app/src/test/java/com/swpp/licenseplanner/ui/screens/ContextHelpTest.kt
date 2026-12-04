@@ -7,8 +7,11 @@ import org.junit.Test
 
 class ContextHelpTest {
     @Test
-    fun startHelpDescribesThePlannerForThisBuild() {
-        val body = ContextHelpTopic.START.body
+    fun calendarHelpDescribesTheLegendPagingAndPlannerForThisBuild() {
+        val body = ContextHelpTopic.CALENDAR.body
+        assertTrue(body.contains("휴대폰 일정"))
+        assertTrue(body.contains("달력 빈 곳을 좌우로 밀면"))
+        assertTrue(body.contains("길게 눌러 끌면"))
         if (BuildConfig.DEMO_MODE) {
             assertTrue(body.contains("이 기기에서"))
             assertFalse(body.contains("서버에서 처리해요"))

@@ -4,20 +4,24 @@ This repository is organized into separate application areas:
 
 ```text
 project/
-├── frontend/   # Android app (Kotlin, Jetpack Compose)
-├── backend/    # Existing Python API, agents, planners, tests, and docs
-└── README.md   # Repository overview and team setup
+├── frontend/             # Android app (Kotlin, Jetpack Compose)
+├── backend/              # Python API, agents, planners, tests and guides
+├── deploy/               # Production server templates, checks and release guide
+├── docs/                 # Testing workflow, plan-quality and reassessment notes
+├── scripts/              # Test-evidence validator, unit-tested in CI
+├── calendar-prototype/   # Web prototype the Android calendar screens follow
+└── README.md             # Repository overview and guide index
 ```
 
 ## Documentation
 
 | Guide | Covers |
 | --- | --- |
-| This README | Product scope, quick start, guide index and open decisions |
+| This README | Product scope, quick start and guide index |
 | [`backend/README.md`](backend/README.md) | Backend setup and configuration, offline checks and coverage, scenario runners, the fixed-response fixture and live model checks |
 | [`backend/DEVELOPER_GUIDE.md`](backend/DEVELOPER_GUIDE.md) | Internal architecture, validation, scheduling and storage rules, question-bank maintenance |
 | [`backend/FRONTEND_INTEGRATION_GUIDE.md`](backend/FRONTEND_INTEGRATION_GUIDE.md) | HTTP contract used by the Android app: payloads, errors, deadlines and reload recovery |
-| [`frontend/README.md`](frontend/README.md) | Android build, flavors and signing, app behavior, calendar permissions and verification procedures |
+| [`frontend/README.md`](frontend/README.md) | Android build, flavors and signing, app behavior, calendar permissions, verification procedures, and known limitations and open questions |
 | [`docs/testing-workflow.md`](docs/testing-workflow.md) | Local affected checks, task-specific filters, handoff evidence, review reuse and a bounded daemon comparison |
 | [`deploy/README.md`](deploy/README.md) | Server topology, installed-state inspection, updates and backups, release APK and operational checks |
 
@@ -39,7 +43,8 @@ python api_server.py
 ```
 
 The API defaults to `http://127.0.0.1:8000/api/v1`. Study-plan generation and
-automatic schedule adjustment call OpenRouter model `openai/gpt-6-luna`.
+automatic schedule adjustment call OpenRouter, by default model
+`openai/gpt-6-luna`; the server's `OPENROUTER_MODEL` setting can replace it.
 Manual moves and the remaining-work batch use deterministic server placement. Configure
 `OPENROUTER_API_KEY` in the backend process environment or `backend/.env`. Never
 put API keys in frontend files. `.env` files and local
@@ -48,23 +53,28 @@ availability profiles are excluded from Git.
 ## Frontend (Android)
 
 [`frontend/`](frontend/) contains the Android app for the MVP, covering
-preparation for the 컴퓨터활용능력 2급 written exam (필기). The default `demo`
-build runs without a backend. The `live` build connects to this checkout's
-backend at `http://10.0.2.2:8000/api/v1` from the Android Emulator. The backend
-provides the question-bank and locally-scored assessment API contract used by
-the app.
+preparation for the 컴퓨터활용능력 2급 written exam (필기) with authored example
+questions, not an official or validated assessment. The default `demo` build
+runs without a backend. The `live` build calls the API: local debug builds
+default to this checkout's backend at `http://10.0.2.2:8000/api/v1` from the
+Android Emulator, and release builds require an `https://` URL, normally the
+public endpoint under [Deployment](#deployment).
 
-The app supports multiple daily study windows, per-week changes, device-local
-creation drafts and study reports, and viewing or moving saved study sessions.
-A learner can [reassess during a plan](frontend/README.md#reassessment-during-a-plan)
-with separate example questions and, after a preview and confirmation, change the
-topics of future unreported sessions without moving their times. Both demo and
-the backend support this flow; live use requires deploying this backend version.
-It can read calendar conflicts and copy
-study sessions to a chosen device calendar. Build and verification instructions are in
-[`frontend/README.md`](frontend/README.md#checks). The
-[Iteration 4 source and rollout notes](frontend/README.md#iteration-4-source-status)
-record which HE and topic-budget branch work was merged and the remaining-work rollout.
+The app opens on a calendar with year, month, week and day views and a plan
+drawer. Plans are created through an example-question assessment and weekly
+study windows painted on a grid, with per-week changes and device-local drafts.
+Each plan has a detail page with progress against the expected pace, time per
+topic, reassessment history, rename, deletion and exam-date change; a combined
+page sums progress across the plans shown. A learner records how much of each
+study session they did; a missed or partly done session can be followed up in
+free time, its remaining study re-planned, or the session moved by drag or
+removed. A learner can [reassess during a plan](frontend/README.md#reassessment-during-a-plan)
+and, after a preview and confirmation, change the topics of future unreported
+sessions without moving their times. The app reads calendar conflicts and
+copies study sessions to a chosen device calendar. Behavior, build and
+verification instructions are in [`frontend/README.md`](frontend/README.md#checks),
+and its [known limitations](frontend/README.md#known-limitations) list what
+remains unsupported or undecided.
 
 ## Continuous integration
 
@@ -87,8 +97,8 @@ verifies live model planning, production activity wiring or physical devices.
 
 ## Deployment
 
-The public API is `http://swpp26t02.147-46-242-174.sslip.io/api/v1`, served by
-the shared CPU server through Nginx. Its systemd and Nginx templates, how to
+The public API is `https://team2.swpp-2026-b.snu.ac.kr/api/v1` (HTTPS, terminated by the
+school gateway), served by the shared CPU server through Nginx. Its systemd and Nginx templates, how to
 inspect the installed revision before an update, plan backups, the read-only
 public check and the signed release APK are documented in
 [`deploy/README.md`](deploy/README.md). This checkout does not establish which
@@ -99,49 +109,11 @@ The checked-in production configuration requires a per-installation device token
 in its own directory, disables the shared availability profile, and limits
 generation and adjustment per token, client IP and server process. Health,
 certifications and questions stay public. The token identifies an installation,
-not an account. Over the cleartext HTTP endpoint it can be observed and replayed
-by anyone on the network path, which is an accepted risk of this release. The
+not an account; there is no sign-in, token recovery or plan transfer. Current
+builds send it over HTTPS to the school gateway, which forwards plain HTTP on the
+campus network. APKs built before 2026-11-30 still use the legacy cleartext host,
+where anyone on the network path can observe and replay it. The
 limits are kept in process memory and reset on restart. A pre-token backend must
 never return to public service. The deployment guide gives the coordinated
 backend and APK cutover, including the one-time reviewed wipe of legacy demo
 plans and the release verification sequence.
-
-## Open decisions
-
-- **Practical exam (실기):** whether and how to support it. The app currently
-  plans for the written exam only.
-- **Question bank:** onboarding presents a configured selection of 18 authored
-  example questions, nine each for 컴퓨터 일반 and 스프레드시트 일반, sampling
-  every major section of the KCCI 2024–2026 written syllabus with one to four
-  items per section. The stored collection may grow beyond that selection
-  without changing onboarding; it currently holds exactly those 18 items. They
-  are not an official or validated assessment. Their internal `reviewed` flags
-  were prepared for PR review; the second (teammate) content review is still
-  pending. The official comparison with the 2027–2029 syllabus is done: the bank
-  stays mapped to 2024–2026 (`syllabus_version: "2024-2026"`, IDs 1–18
-  unchanged), and updating it is planned as a separate change in 2027. Carried
-  forward are the Windows 10 basis of IDs 6/8 (their prompts are now
-  version-neutral, without newer-cycle remapping), the section rename for IDs
-  9–12, the remapping of ID 10, and missing AI basics, AI ethics and ICT
-  convergence items. From 2027-01-01 the bank is behind the current syllabus
-  until that update lands. Deeper coverage, follow-up assessment questions,
-  practical workbook tasks and timed mock exams remain later decisions. See
-  [question-bank maintenance](backend/DEVELOPER_GUIDE.md#문항-은행-유지보수).
-- **Not enough study time:** proven infeasibility returns HTTP 422 with capacity,
-  topic basis and recovery advice in `error.message`; the live app presents it in
-  Korean. A richer structured shortfall schema remains an open decision.
-- **How much available time a plan uses:** assessed live plans and demo plans
-  fill entered windows after subtracting calendar conflicts and discarding free
-  stretches shorter than 30 continuous minutes. The backend sets each date's
-  total for assessed live plans. Automatic adjustment and app-suggested times
-  follow the same session minimum. A manual move may form a shorter session.
-  An earlier evaluation observed about 60% median use. Review
-  rounds from the HE branch were not merged. User testing still needs to establish whether
-  learners mean the entered time as a limit or a target and how they prefer to
-  distribute work across weekdays.
-- **Summary labeling:** generation summaries are composed by server code from
-  accepted schedule counts. The app labels them “계획 요약” in a plain gray box, without the AI tag.
-- **Deployment:** plans are isolated per anonymous device token with retention
-  per token; account authentication, HTTPS, token recovery, plan transfer and
-  durable or global usage limits remain open. The public server and release APK
-  use the HTTP endpoint above.

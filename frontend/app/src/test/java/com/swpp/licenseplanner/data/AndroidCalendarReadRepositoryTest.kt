@@ -2,6 +2,11 @@ package com.swpp.licenseplanner.data
 
 import android.provider.CalendarContract.Attendees
 import android.provider.CalendarContract.Events
+import com.swpp.licenseplanner.TestFixtures
+import com.swpp.licenseplanner.data.model.ReassessmentRequest
+import com.swpp.licenseplanner.data.model.RemainingStudyRequest
+import com.swpp.licenseplanner.data.model.ScheduleAdjustmentRequest
+import com.swpp.licenseplanner.data.model.StudyPlanRequest
 import com.swpp.licenseplanner.domain.CalendarExport
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -21,12 +26,22 @@ class AndroidCalendarReadRepositoryTest {
         var result: List<ProviderCalendarInstance>? = emptyList()
         var error: RuntimeException? = null
         var queried: Pair<LocalDate, LocalDate>? = null
+        var displayRows: List<ProviderInstanceRow>? = emptyList()
+        var displayQueries = 0
+        var revokeDuringDisplay = false
 
         override fun hasPermission() = permitted
         override fun instances(start: LocalDate, endExclusive: LocalDate): List<ProviderCalendarInstance>? {
             queried = start to endExclusive
             error?.let { throw it }
             return result
+        }
+
+        override fun displayRows(start: LocalDate, endExclusive: LocalDate): List<ProviderInstanceRow>? {
+            displayQueries++
+            if (revokeDuringDisplay) permitted = false
+            error?.let { throw it }
+            return displayRows
         }
     }
 
@@ -129,7 +144,8 @@ class AndroidCalendarReadRepositoryTest {
         availability: Int? = Events.AVAILABILITY_BUSY,
         self: Int? = Attendees.ATTENDEE_STATUS_ACCEPTED,
         description: String? = null,
-    ) = ProviderInstanceRow(instance, status, deleted, availability, self, description)
+        title: String? = null,
+    ) = ProviderInstanceRow(instance, status, deleted, availability, self, description, title)
 
     private fun hour(id: Long, offsetHours: Long = id) =
         timed(id, monday.plusHours(offsetHours * 24), monday.plusHours(offsetHours * 24 + 1))
@@ -198,5 +214,65 @@ class AndroidCalendarReadRepositoryTest {
         val snapshot = mapCalendarInstances(eligibleInstances(sequenceOf(raw)))
         assertFalse(snapshot.toString().contains(secret))
         assertEquals(CALENDAR_BUSY_TOPIC, snapshot.schedules.single().topic)
+    }
+
+    @Test fun displayTitlesNeverReachTimingSnapshotsOrTheirRequestDtos() {
+        val title = "비공개 일정 제목"
+        val titled = row(hour(1), title = title)
+        val date = monday.toLocalDate()
+        val display = mapDisplayInstances(listOf(titled), CalendarReadWindow(date, date.plusWeeks(1)))
+        val snapshot = mapCalendarInstances(eligibleInstances(sequenceOf(titled)))
+        assertEquals(title, display.single().title)
+        assertFalse(snapshot.toString().contains(title))
+        val rows = snapshot.schedules
+        val request = (RequestMapper.map(TestFixtures.completeState()) as MappingResult.Ready).request
+        val plan = request.copy(busySchedules = rows)
+        val move = ScheduleAdjustmentRequest("plan.csv", "study-1", rows, plan.weeklyAvailability, plan.examDate)
+        val remaining = RemainingStudyRequest(scheduleCsvFile = "plan.csv", schedules = rows,
+            weeklyAvailability = plan.weeklyAvailability, availabilityOverrides = emptyMap(),
+            preparationStart = plan.preparationStart, examDate = plan.examDate, replanFrom = plan.preparationStart,
+            remainingSessions = emptyList())
+        val reassessment = ReassessmentRequest(commit = false, scheduleCsvFile = "plan.csv", schedules = rows,
+            weeklyAvailability = plan.weeklyAvailability, availabilityOverrides = emptyMap(),
+            preparationStart = plan.preparationStart, examDate = plan.examDate, replanFrom = plan.preparationStart,
+            keepScheduleIds = emptyList(), firstNewStudyId = "study-2", assessmentResults = plan.assessmentResults)
+        val payloads = listOf(
+            ApiJson.encodeToString(StudyPlanRequest.serializer(), plan),
+            ApiJson.encodeToString(ScheduleAdjustmentRequest.serializer(), move),
+            ApiJson.encodeToString(RemainingStudyRequest.serializer(), remaining),
+            ApiJson.encodeToString(ReassessmentRequest.serializer(), reassessment),
+        )
+        assertTrue(payloads.all { CALENDAR_BUSY_TOPIC in it && title !in it && display.single().key !in it })
+    }
+
+    @Test fun displayKeepsDistinctRecurringAndAllDayOccurrencesButSkipsExports() {
+        val date = monday.toLocalDate()
+        val first = row(timed(42, monday, monday.plusHours(1), recurring = true), title = "운동")
+        val next = row(timed(42, monday.plusWeeks(1), monday.plusWeeks(1).plusHours(1), recurring = true), title = "운동")
+        val holiday = row(allDay(7, date.plusDays(2), date.plusDays(3)), title = "휴일")
+        val exported = row(hour(9), description = CalendarExport.description(2, false), title = "복사")
+        val full = mapDisplayInstances(listOf(first, next, next, holiday, exported), CalendarReadWindow(date, date.plusWeeks(3)))
+        val reloaded = mapDisplayInstances(listOf(next), CalendarReadWindow(date.plusWeeks(1), date.plusWeeks(2)))
+
+        assertEquals(listOf("운동", "휴일", "운동"), full.map { it.title })
+        assertTrue(full[1].allDay)
+        assertEquals(date.plusDays(2).atStartOfDay(), full[1].start)
+        assertEquals(full[2].key, reloaded.single().key)
+        assertEquals(3, full.map { it.key }.toSet().size)
+    }
+
+    @Test fun displaySkipsItsQueryWithoutPermissionAndDropsTitlesWhenRevokedDuringTheRead() = runTest {
+        val access = FakeAccess().apply { permitted = false }
+        val repo = AndroidCalendarReadRepository(access, StandardTestDispatcher(testScheduler))
+        val date = monday.toLocalDate()
+        val window = CalendarReadWindow(date, date.plusWeeks(1))
+
+        assertEquals(CalendarDisplayOutcome.PermissionMissing, repo.readDisplay(window))
+        assertEquals(0, access.displayQueries)
+        access.permitted = true
+        access.revokeDuringDisplay = true
+        access.displayRows = listOf(row(hour(1), title = "휴대폰 일정 제목"))
+        assertEquals(CalendarDisplayOutcome.PermissionMissing, repo.readDisplay(window))
+        assertEquals(1, access.displayQueries)
     }
 }

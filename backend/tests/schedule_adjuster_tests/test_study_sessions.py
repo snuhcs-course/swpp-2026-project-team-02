@@ -202,3 +202,25 @@ class RemainingPlacementSessionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PlacementGridTests(unittest.TestCase):
+    def test_automatic_move_after_an_off_grid_event_starts_on_the_next_five_minute_mark(self):
+        schedule = parse_schedule_rows([
+            row("study-1", "2026/11/16/17/00", "2026/11/16/17/30", "A"),
+            row("external-1", "2026/11/16/17/30", "2026/11/16/18/07", "회의"),
+        ])
+        moved = move_study_entry(schedule, "study-1", MONDAY_EVENING, EXAM)
+        self.assertEqual(as_rows(moved)["study-1"], ("2026/11/16/18/10", "2026/11/16/18/40"))
+
+    def test_a_start_that_continues_a_study_row_keeps_its_off_grid_minute(self):
+        # A learner-placed row ends at 18:37; the remainder may follow it back to back.
+        schedule = parse_schedule_rows([
+            row("study-1", "2026/11/16/17/00", "2026/11/16/17/30", "A"),
+            row("study-2", "2026/11/16/18/07", "2026/11/16/18/37", "B"),
+        ])
+        result = place_remaining_sessions(schedule, (RemainingSession("study-1", 30, "study-1"),),
+                                          availability=MONDAY_EVENING, preparation_start=PREPARATION,
+                                          exam_date=EXAM, replan_from=datetime(2026, 11, 16, 18, 0),
+                                          now=datetime(2026, 11, 16, 18, 0))
+        self.assertEqual(as_rows(result)["study-1"], ("2026/11/16/18/37", "2026/11/16/19/07"))

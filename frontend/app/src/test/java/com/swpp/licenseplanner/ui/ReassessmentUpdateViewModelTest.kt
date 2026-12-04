@@ -12,6 +12,7 @@ import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
+import java.time.LocalDate
 import java.time.LocalDateTime
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -33,7 +34,7 @@ class ReassessmentUpdateViewModelTest {
      */
     private fun livePlan(rows: List<ScheduleRow> = listOf(row(1, 12), row(2, 16), row(3, 24), row(4, 25), row(5, 26)), demo: Boolean = false) =
         SessionPlan.register(1, RemainingStudyFixtures.original, StudyPlanResponse(rows, scheduleCsvFile = if (demo) null else "plans/a.csv"), demo)
-            .copy(checkIns = mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Done, 60), "study-2" to StudyCheckIn(StudyCheckInStatus.Partly, 20)),
+            .copy(checkIns = mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Done, 100), "study-2" to StudyCheckIn(StudyCheckInStatus.Partly, 20)),
                 keptConflicts = mapOf("study-15" to setOf("a".repeat(64)), "study-3" to setOf("b".repeat(64))))
 
     private val a = livePlan()
@@ -141,6 +142,12 @@ class ReassessmentUpdateViewModelTest {
         advanceUntilIdle()
         assertEquals(PlanStorage.Ready, vm.storage.value)
         return Opened(vm, store, server, other, calendar)
+    }
+
+    /** Neither the shown plans nor the saved copy hold a reassessment record. */
+    private suspend fun assertNoRecords(o: Opened) {
+        assertTrue(o.vm.plans.value.all { it.reassessments.isEmpty() })
+        assertTrue(restored(o).plans.all { it.reassessments.isEmpty() })
     }
 
     private suspend fun restored(o: Opened): PlanSnapshot = (o.store.load() as PlanStoreLoad.Loaded).snapshot
@@ -433,6 +440,7 @@ class ReassessmentUpdateViewModelTest {
             assertEquals(ReassessmentStop.CommitFailed, stopped.reason)
             assertTrue(stopped.error is ApiError.InvalidResponse)
             assertFalse(stopped.canPreviewAgain)
+            assertNoRecords(o)
             assertEquals(a.current, o.vm.plans.value[0].current)
             assertEquals(PlanRecovery.ReloadRequired, o.vm.plans.value[0].recovery)
             assertEquals(PlanRecovery.ReloadRequired, restored(o).plans[0].recovery)
@@ -462,6 +470,7 @@ class ReassessmentUpdateViewModelTest {
             assertEquals(listOf(a, b), o.vm.plans.value)
             val saved = restored(o)
             assertEquals(listOf(a, b), saved.plans)
+            assertNoRecords(o)
             assertEquals(PlanRecovery.Ready, saved.plans[0].recovery)
             assertTrue(o.vm.closeReassessment())
             assertNull(o.vm.reassessmentBlockReason(1))
@@ -508,6 +517,7 @@ class ReassessmentUpdateViewModelTest {
         assertTrue(o.vm.confirmReassessment())
         advanceUntilIdle()
         assertTrue(o.vm.reassessment.value is ReassessmentState.Invalid)
+        assertNoRecords(o)
         assertEquals(0, o.server.commits.size)
         assertEquals(listOf(a, b), restored(o).plans)
         o.vm.retrySave()
@@ -542,6 +552,7 @@ class ReassessmentUpdateViewModelTest {
         assertEquals(shown.preview.rows, saved.plans[0].current.schedules)
         assertEquals(a.checkIns, saved.plans[0].checkIns)
         assertEquals(0, fresh.server.commits.size)
+        assertNoRecords(fresh)
     }
 
     @Test fun reportedFutureRowIsProtectedAndKeepsItsIdTimeTopicAndReport() = runTest(dispatcher) {
@@ -601,5 +612,119 @@ class ReassessmentUpdateViewModelTest {
         assertEquals(shown.preview.rows.associateBy { it.scheduleId }, saved.plans[0].current.schedules.associateBy { it.scheduleId })
         assertEquals(demo.checkIns, saved.plans[0].checkIns)
         assertEquals(0, o.calendar.uses)
+        val record = saved.plans[0].reassessments.single()
+        assertEquals(18, record.total)
+        assertEquals(12, record.correct)
+        assertEquals(o.vm.plans.value[0].reassessments, saved.plans[0].reassessments)
+    }
+
+    @Test fun confirmedUpdateKeepsOneRecordWithEveryQuestionAsShownInTheSameWriteAsTheRows() = runTest(dispatcher) {
+        val o = open()
+        val shown = preview(o)
+        assertTrue(o.vm.confirmReassessment())
+        advanceUntilIdle()
+        // One save for the recovery gate and one for rows and record together.
+        assertEquals(2, o.store.count)
+        val saved = restored(o)
+        val record = saved.plans[0].reassessments.single()
+        assertEquals(shown.preview.rows.associateBy { it.scheduleId }, saved.plans[0].current.schedules.associateBy { it.scheduleId })
+        assertEquals(LocalDate.of(2026, 11, 16), record.date)
+        assertEquals(12, record.correct)
+        assertEquals(18, record.total)
+        assertEquals(67, record.scorePercent)
+        assertEquals(items.map { it.question.id }, record.answers.map { it.questionId })
+        record.answers.forEachIndexed { index, answer ->
+            val item = items[index]
+            assertEquals(item.question.prompt, answer.prompt)
+            assertEquals(listOf("A", "B", "C", "D"), answer.options.keys.toList())
+            assertEquals(item.question.answerChoices, answer.options)
+            assertEquals("B", answer.correctAnswer)
+            assertEquals(item.topic, answer.topic)
+            assertEquals(1.0, answer.possibleScore, 0.0)
+            assertEquals(item.explanation, answer.explanation)
+            when {
+                index < 12 -> { assertEquals("B", answer.chosen); assertEquals(ReassessmentResult.CORRECT, answer.result) }
+                index < 16 -> { assertEquals("A", answer.chosen); assertEquals(ReassessmentResult.WRONG, answer.result) }
+                else -> { assertEquals(UNKNOWN_KEY, answer.chosen); assertEquals(ReassessmentResult.UNKNOWN, answer.result) }
+            }
+        }
+        assertEquals(
+            listOf(
+                LocalTopics.SPREADSHEET_BASICS to 100, LocalTopics.INTERNET_DATA to 100, LocalTopics.SYSTEM_USE to 100,
+                LocalTopics.FUNCTIONS_AND_DATA to 50, LocalTopics.SYSTEM_PROTECTION to 0, LocalTopics.CHARTS_AND_ANALYSIS to 0,
+                LocalTopics.PAGE_SETUP_AND_PRINTING to 0, LocalTopics.MACROS to 0,
+            ),
+            record.topics.map { it.topic to it.afterPercent },
+        )
+        assertTrue(record.topics.all { it.beforePercent == null })
+        assertEquals(o.vm.plans.value, saved.plans)
+        assertTrue(saved.plans[1].reassessments.isEmpty())
+        val fresh = open(disk = o.store.disk)
+        assertEquals(listOf(record), fresh.vm.plans.value[0].reassessments)
+    }
+
+    @Test fun topicPercentsCompareWithTheFirstDiagnosticAndLeaveAnUncoveredTopicWithoutABeforeValue() {
+        fun first(id: Int, correct: Boolean) = AssessmentResult(id, "문항 $id", mapOf("A" to "가", "B" to "나"), "A",
+            if (correct) "A" else "B", correct, 1.0)
+        val source = a.copy(original = a.original.copy(assessmentResults = AssessmentResults(CERTIFICATION_ID,
+            listOf(first(2, true), first(3, false)))))
+        fun item(id: Int, topic: String) = ReassessmentQuestion(
+            Question(id, "문항 $id", mapOf("A" to "가", "B" to "나"), "A", 1.0), topic, "해설 $id")
+        val questions = listOf(
+            item(31, LocalTopics.FUNCTIONS_AND_DATA), item(32, LocalTopics.FUNCTIONS_AND_DATA), item(33, LocalTopics.FUNCTIONS_AND_DATA),
+            item(34, LocalTopics.FUNCTIONS_AND_DATA), item(35, LocalTopics.CHARTS_AND_ANALYSIS),
+        )
+        val answers = mapOf(31 to "A", 32 to "A", 33 to "A", 34 to "B", 35 to "A")
+        val record = reassessmentRecord(ReassessmentInput(source, questions, answers, start), LocalDate.of(2026, 11, 16))
+        assertEquals(
+            listOf(
+                ReassessmentTopicScore(LocalTopics.FUNCTIONS_AND_DATA, 50, 75),
+                ReassessmentTopicScore(LocalTopics.CHARTS_AND_ANALYSIS, null, 100),
+            ),
+            record.topics,
+        )
+        assertEquals(4, record.correct)
+        assertEquals(5, record.total)
+    }
+
+    @Test fun confirmedUpdateAppendsToEarlierRecordsAndARestartKeepsTheirOrder() = runTest(dispatcher) {
+        val earlier = ReassessmentRecord(LocalDate.of(2026, 11, 2), 0, 0, emptyList(), emptyList())
+        val o = open(PlanSnapshot(listOf(a.copy(reassessments = listOf(earlier)), b)))
+        preview(o)
+        assertTrue(o.vm.confirmReassessment())
+        advanceUntilIdle()
+        val saved = restored(o)
+        assertEquals(2, saved.plans[0].reassessments.size)
+        assertEquals(earlier, saved.plans[0].reassessments[0])
+        assertEquals(LocalDate.of(2026, 11, 16), saved.plans[0].reassessments[1].date)
+        val fresh = open(disk = o.store.disk)
+        assertEquals(saved.plans[0].reassessments, fresh.vm.plans.value[0].reassessments)
+    }
+
+    @Test fun recordStaysOnceWhileTheSaveFailsAndANewProcessBeforeTheRetryHasNeitherRowsNorRecord() = runTest(dispatcher) {
+        val o = open()
+        o.store.fail += 2
+        val shown = preview(o)
+        assertTrue(o.vm.confirmReassessment())
+        advanceUntilIdle()
+        assertEquals(PlanStorage.SaveFailure, o.vm.storage.value)
+        val record = o.vm.plans.value[0].reassessments.single()
+        assertEquals(shown.preview.rows, o.vm.plans.value[0].current.schedules)
+        // Only the recovery gate is on the device so far.
+        val gated = restored(o).plans[0]
+        assertTrue(gated.reassessments.isEmpty())
+        assertEquals(a.current, gated.current)
+        val before = open(disk = o.store.disk)
+        assertTrue(before.vm.plans.value[0].reassessments.isEmpty())
+        assertEquals(a.current, before.vm.plans.value[0].current)
+
+        o.vm.retrySave()
+        advanceUntilIdle()
+        assertEquals(1, o.server.commits.size)
+        assertEquals(1, o.server.previews.size)
+        val saved = restored(o).plans[0]
+        assertEquals(listOf(record), saved.reassessments)
+        assertEquals(shown.preview.rows.associateBy { it.scheduleId }, saved.current.schedules.associateBy { it.scheduleId })
+        assertEquals(listOf(record), o.vm.plans.value[0].reassessments)
     }
 }

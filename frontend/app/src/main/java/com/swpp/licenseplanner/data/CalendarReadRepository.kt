@@ -41,8 +41,24 @@ sealed interface CalendarReadOutcome {
     data object Unavailable : CalendarReadOutcome
 }
 
+/** In-memory display data, separate from the rows used for planning requests. */
+class CalendarDisplayEvent(
+    val key: String,
+    val title: String,
+    val start: LocalDateTime,
+    val end: LocalDateTime,
+    val allDay: Boolean,
+)
+
+sealed interface CalendarDisplayOutcome {
+    data class Loaded(val events: List<CalendarDisplayEvent>) : CalendarDisplayOutcome
+    data object PermissionMissing : CalendarDisplayOutcome
+    data object Unavailable : CalendarDisplayOutcome
+}
+
 interface CalendarReadRepository {
     suspend fun read(window: CalendarReadWindow): CalendarReadOutcome
+    suspend fun readDisplay(window: CalendarReadWindow): CalendarDisplayOutcome = CalendarDisplayOutcome.Unavailable
 }
 
 object UnavailableCalendarRead : CalendarReadRepository {
@@ -70,6 +86,7 @@ internal class ProviderInstanceRow(
     val availability: Int?,
     val selfAttendeeStatus: Int?,
     val description: String?,
+    val title: String? = null,
 ) {
     /**
      * Busy and tentative occurrences block time. Canceled, deleted, free and self-declined ones do not,
@@ -86,6 +103,19 @@ internal class ProviderInstanceRow(
 /** The timing-only instances of the rows that block time. */
 internal fun eligibleInstances(rows: Sequence<ProviderInstanceRow>): List<ProviderCalendarInstance> =
     rows.filter { it.blocksTime() }.map { it.instance }.toList()
+
+internal fun mapDisplayInstances(rows: List<ProviderInstanceRow>, window: CalendarReadWindow): List<CalendarDisplayEvent> {
+    val startOfRange = window.start.atStartOfDay()
+    val endOfRange = window.endExclusive.atStartOfDay()
+    return rows.asSequence().filter { it.blocksTime() }.mapNotNull { row ->
+        val instance = row.instance
+        if (instance.eventId <= 0 || instance.endMillis <= instance.beginMillis) return@mapNotNull null
+        val (start, end) = instance.localInterval()
+        if (start >= endOfRange || end <= startOfRange) return@mapNotNull null
+        CalendarDisplayEvent(timingKey("display/${instance.eventId}/${instance.beginMillis}"),
+            row.title?.takeIf { it.isNotBlank() } ?: "휴대폰 일정", start, end, instance.allDay)
+    }.distinctBy { it.key }.sortedWith(compareBy({ it.start }, { it.end }, { it.key })).toList()
+}
 
 /**
  * Maps expanded instances to unique positive numeric IDs and Korean local wire times.

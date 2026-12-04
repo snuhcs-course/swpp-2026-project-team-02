@@ -16,13 +16,14 @@ import math
 from .models import TopicStatistics
 
 POLICY_VERSION = "diagnostic-linear-v1"
-PLACEMENT_POLICY_VERSION = "contiguous-topic-blocks-v2"
+PLACEMENT_POLICY_VERSION = "contiguous-topic-blocks-v3"  # v3: whole 5-minute steps
 SHORT_BLOCK_TARGET = 15  # Soft cost only, never a minimum allowed duration.
+SPREAD_MINUTES = 60  # A topic budget this large should reach at least two dates when possible.
 EXACT_ORDER_LIMIT = 10  # Bound exponential work for arbitrary internal catalogs.
 REPAIR_STEP_LIMIT = 32
 
 
-def _smooth_boundaries(rows, topics):
+def _smooth_boundaries(rows, topics, short_target=SHORT_BLOCK_TARGET):
     """Bounded 2x2 minute exchanges; preserve both daily totals and topic budgets.
 
     Only accept a strict improvement in (short chunks, chunk count). No minimum
@@ -35,14 +36,14 @@ def _smooth_boundaries(rows, topics):
     rank = {topic: i for i, topic in enumerate(topics)}
 
     def cost(values):
-        return sum(0 < x < SHORT_BLOCK_TARGET for x in values), sum(x > 0 for x in values)
+        return sum(0 < x < short_target for x in values), sum(x > 0 for x in values)
 
     for _ in range(REPAIR_STEP_LIMIT):
         short, blocks = cost([m for day in days.values() for m in day.values()])
         best = None
         for ai, a in enumerate(dates):
             for topic, small in list(days[a].items()):
-                if not 0 < small < SHORT_BLOCK_TARGET:
+                if not 0 < small < short_target:
                     continue
                 for other, donor_a in list(days[a].items()):
                     if other == topic or donor_a <= 0:
@@ -53,9 +54,9 @@ def _smooth_boundaries(rows, topics):
                             continue
                         receiver = days[b].get(other, 0)
                         before = cost((small, donor_a, donor_b, receiver))
-                        deltas = {1, SHORT_BLOCK_TARGET, SHORT_BLOCK_TARGET-small,
-                                  SHORT_BLOCK_TARGET-receiver, donor_a, donor_b,
-                                  donor_a-SHORT_BLOCK_TARGET, donor_b-SHORT_BLOCK_TARGET}
+                        deltas = {1, short_target, short_target-small,
+                                  short_target-receiver, donor_a, donor_b,
+                                  donor_a-short_target, donor_b-short_target}
                         for delta in sorted(deltas):
                             if not 0 < delta <= min(donor_a, donor_b):
                                 continue
@@ -105,13 +106,22 @@ def _apportion(total: int, weights: dict[str, Fraction], order: dict[str, int]) 
     return minutes
 
 
-def calculate_topic_budget(statistics: tuple[TopicStatistics, ...], total_minutes: int) -> dict[str, int]:
-    """Reserve one minute per topic; split the rest by 2 - score/100.
+def calculate_topic_budget(statistics: tuple[TopicStatistics, ...], total_minutes: int,
+                           unit: int = 1) -> dict[str, int]:
+    """Reserve one unit per topic; split the rest by 2 - score/100 in whole units.
 
     A 0% topic has weight 2, a 100% topic weight 1. Equal-score topics differ
-    by at most one minute after integer rounding. Lower scores never receive
-    fewer minutes; small budgets can produce unavoidable integer ties.
+    by at most one unit after integer rounding. Lower scores never receive
+    fewer minutes; small budgets can produce unavoidable integer ties. With a
+    unit above one minute, total_minutes must be a whole number of units and
+    every topic receives whole units.
     """
+    if unit != 1:
+        _require_units(unit, total_minutes)
+        scaled = calculate_topic_budget(statistics, total_minutes // unit)
+        budget = {topic: minutes * unit for topic, minutes in scaled.items()}
+        validate_topic_budget(statistics, budget, total_minutes)
+        return budget
     scores = _scores(statistics)
     if isinstance(total_minutes, bool) or not isinstance(total_minutes, int) or total_minutes < len(scores):
         raise ValueError("NOT_ENOUGH_TIME: total minutes must cover every assessed topic")
@@ -136,15 +146,45 @@ def validate_topic_budget(statistics: tuple[TopicStatistics, ...], budget: dict[
             raise ValueError("topic budget violates weak-topic order")
 
 
+def _require_units(unit: int, *minutes: int) -> None:
+    if isinstance(unit, bool) or not isinstance(unit, int) or unit < 1:
+        raise ValueError("placement unit must be a positive integer")
+    if any(value % unit for value in minutes):
+        raise ValueError(f"minutes must be whole multiples of the {unit}-minute placement unit")
+
+
 def rebalance_topic_minutes(statistics: tuple[TopicStatistics, ...], daily_plan: list[dict],
-                            budget: dict[str, int] | None = None) -> tuple[list[dict], dict[str, int]]:
+                            budget: dict[str, int] | None = None, *,
+                            unit: int = 1) -> tuple[list[dict], dict[str, int]]:
+    """Rebalance in whole ``unit``-minute steps; see _rebalance_units for the policy.
+
+    Every date total and given budget must be a whole number of units. The
+    algorithm runs unchanged on unit counts (short-chunk target included), so
+    each returned date-topic amount and budget is a multiple of ``unit``.
+    """
+    if unit == 1:
+        return _rebalance_units(statistics, daily_plan, budget)
+    _require_units(unit, *(row["minutes"] for row in daily_plan), *(budget or {}).values())
+    rows, scaled = _rebalance_units(
+        statistics, [{**row, "minutes": row["minutes"] // unit} for row in daily_plan],
+        None if budget is None else {topic: minutes // unit for topic, minutes in budget.items()},
+        short_target=-(-SHORT_BLOCK_TARGET // unit), spread_minimum=-(-SPREAD_MINUTES // unit))
+    return ([{**row, "minutes": row["minutes"] * unit} for row in rows],
+            {topic: minutes * unit for topic, minutes in scaled.items()})
+
+
+def _rebalance_units(statistics: tuple[TopicStatistics, ...], daily_plan: list[dict],
+                     budget: dict[str, int] | None = None, *,
+                     short_target: int = SHORT_BLOCK_TARGET,
+                     spread_minimum: int = SPREAD_MINUTES) -> tuple[list[dict], dict[str, int]]:
     """Preserve every proposed date's total while meeting exact global budgets.
 
     The caller validates the original plan before rebalancing, and runs the
     result through normal availability/busy-calendar placement afterwards.
     Pack each topic's budget contiguously across the selected study dates.
     A bounded subset dynamic program chooses the topic order with the fewest
-    short chunks, then fewest chunks, then weakest-first deterministic ties.
+    short chunks, then the fewest topics of at least SPREAD_MINUTES left on a
+    single date, then fewest chunks, then weakest-first deterministic ties.
     This optimizes the contiguous-topic family, then bounded pairwise exchanges
     reduce short tails while preserving both daily and topic totals. Neither
     stage claims a globally optimal solution over all possible schedules.
@@ -168,11 +208,13 @@ def rebalance_topic_minutes(statistics: tuple[TopicStatistics, ...], daily_plan:
         short = blocks = 0
         while start < end:
             right = min(end, ends[index])
-            short += right - start < SHORT_BLOCK_TARGET
+            short += right - start < short_target
             blocks += 1
             start = right
             index += 1
-        return short, blocks
+        # A topic with a spread-worthy budget packed into one date is studied on a single day.
+        single = int(amount >= spread_minimum and blocks == 1)
+        return short, single, blocks
 
     if len(topics) <= EXACT_ORDER_LIMIT:
         positions = [0] * (1 << len(topics))
@@ -183,16 +225,17 @@ def rebalance_topic_minutes(statistics: tuple[TopicStatistics, ...], daily_plan:
         @lru_cache(None)
         def best(mask):
             if mask == len(positions) - 1:
-                return 0, 0, ()
+                return 0, 0, 0, ()
             choices = []
             for i, amount in enumerate(amounts):
                 if not mask & (1 << i):
-                    short, blocks = chunk_cost(positions[mask], amount)
-                    later_short, later_blocks, later_order = best(mask | (1 << i))
-                    choices.append((short + later_short, blocks + later_blocks, (i,) + later_order))
+                    short, single, blocks = chunk_cost(positions[mask], amount)
+                    later_short, later_single, later_blocks, later_order = best(mask | (1 << i))
+                    choices.append((short + later_short, single + later_single, blocks + later_blocks,
+                                    (i,) + later_order))
             return min(choices)
 
-        order = best(0)[2]
+        order = best(0)[3]
     else:
         order = tuple(range(len(topics)))
     normalized = []
@@ -206,4 +249,4 @@ def rebalance_topic_minutes(statistics: tuple[TopicStatistics, ...], daily_plan:
             cursor += minutes
             if cursor == ends[day_index]:
                 day_index += 1
-    return _smooth_boundaries(normalized, topics), budget
+    return _smooth_boundaries(normalized, topics, short_target), budget

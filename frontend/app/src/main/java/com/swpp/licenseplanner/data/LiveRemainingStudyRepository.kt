@@ -3,6 +3,8 @@ package com.swpp.licenseplanner.data
 import com.swpp.licenseplanner.data.model.RemainingStudyRequest
 import com.swpp.licenseplanner.data.model.RemainingStudyResponse
 import com.swpp.licenseplanner.data.model.StudyPlanResponse
+import com.swpp.licenseplanner.diagnostics.ApiOperation
+import com.swpp.licenseplanner.diagnostics.RequestTimer
 import com.swpp.licenseplanner.domain.WireDateTime
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -16,6 +18,7 @@ class LiveRemainingStudyRepository(
     private val baseUrl: String,
     client: OkHttpClient = createApiHttpClient(),
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val requests: RequestTimer = RequestTimer.Off,
 ) : RemainingStudyRepository {
     private val client = client.newBuilder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
 
@@ -34,7 +37,7 @@ class LiveRemainingStudyRepository(
         val body = OneShotBody(ApiJson.encodeToString(RemainingStudyRequest.serializer(), request)
             .toRequestBody(LivePlanningRepository.JSON_MEDIA_TYPE))
         val http = Request.Builder().url(apiUrl(baseUrl, "/schedules/adjust")).post(body).build()
-        return when (val outcome = client.executeApi(http, io, planErrors = true)) {
+        return when (val outcome = client.executeApi(http, io, planErrors = true, operation = ApiOperation.RemainingStudy, timer = requests)) {
             is HttpOutcome.Failed -> AdjustmentOutcome.Failure(outcome.error)
             is HttpOutcome.Ok -> {
                 val parsed = runCatching { ApiJson.decodeFromString(RemainingStudyResponse.serializer(), outcome.body) }.getOrNull()

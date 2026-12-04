@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 import io
 import os
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -221,13 +222,16 @@ def build_plan_request(payload: dict[str, Any], *, require_assessment: bool = Fa
 
 
 def create_study_plan(payload: dict[str, Any], store: StudyPlanStore | None = None, *,
-                      shared_availability: bool = True) -> dict[str, Any]:
+                      shared_availability: bool = True, now: datetime | None = None) -> dict[str, Any]:
     """입력 값: 학습 계획 API 요청 JSON 객체와 저장할 계획 저장소
     출력 값: 생성 CSV와 일정 행을 포함한 JSON 객체
     기능: JSON 요청을 검증하고 계획 Agent로 계획을 만듭니다.
     HTTP 요청은 기기 소유자 저장소를 넘기며, 생략하면 로컬 CLI용 기본 출력 폴더에 저장합니다.
     """
     request = build_plan_request(payload, require_assessment=True, shared_availability=shared_availability)
+    if now is not None and request.preparation_start < now < request.exam_date:
+        # 이미 지난 시간에는 공부를 배치하지 않습니다.
+        request = replace(request, earliest_start=now + timedelta(minutes=1))
     if store is not None:
         store.check_owner_directory()  # 모델 호출 전에 잘못된 소유자 저장소를 거절합니다.
     check_initial_capacity(request)  # 모델 설정이나 호출 없이 0분 가용 시간을 거절합니다.

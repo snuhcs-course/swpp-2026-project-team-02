@@ -54,6 +54,18 @@ object StudySessions {
         }
     }
 
+    /**
+     * The runs of [candidate] starting at or after [futureFrom] that are shorter than [MIN_MINUTES]
+     * and lie inside a run of [original] that met it: sessions cut short by taking rows out of a
+     * longer one. A run that was already short before, or one starting earlier, is not listed.
+     */
+    fun shortened(candidate: List<PlanSession>, original: List<PlanSession>, futureFrom: LocalDateTime): List<StudyInterval> {
+        val short = runs(candidate).filter { it.start >= futureFrom && it.minutes < MIN_MINUTES }
+        if (short.isEmpty()) return emptyList()
+        val originalRuns = runs(original)
+        return short.filter { run -> originalRuns.any { it.start <= run.start && run.end <= it.end && it.minutes >= MIN_MINUTES } }
+    }
+
     /** The earliest end among [sessions] strictly after [after]; later free time can only start at such an end. */
     fun nextEnd(after: LocalDateTime, sessions: List<PlanSession>): LocalDateTime? =
         sessions.map { it.end }.filter { it > after }.minOrNull()

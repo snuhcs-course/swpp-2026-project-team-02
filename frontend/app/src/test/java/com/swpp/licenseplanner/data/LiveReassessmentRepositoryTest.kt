@@ -33,7 +33,7 @@ internal object ReassessmentFixtures {
 
     fun plan(demo: Boolean): SessionPlan = SessionPlan.register(1, RemainingStudyFixtures.original,
         StudyPlanResponse(rows, scheduleCsvFile = if (demo) null else "plans/a.csv"), demo).copy(
-        checkIns = mapOf("study-2" to StudyCheckIn(StudyCheckInStatus.Partly, 20), "study-7" to StudyCheckIn(StudyCheckInStatus.Done, 30)))
+        checkIns = mapOf("study-2" to StudyCheckIn(StudyCheckInStatus.Partly, 20), "study-7" to StudyCheckIn(StudyCheckInStatus.Done, 100)))
 
     fun input(demo: Boolean, questions: List<ReassessmentQuestion> = this.questions) =
         ReassessmentInput(plan(demo), questions, answers, replanFrom)

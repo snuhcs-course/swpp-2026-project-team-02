@@ -11,6 +11,7 @@ import java.time.LocalDate
 internal interface CalendarReadAccess {
     fun hasPermission(): Boolean
     fun instances(start: LocalDate, endExclusive: LocalDate): List<ProviderCalendarInstance>?
+    fun displayRows(start: LocalDate, endExclusive: LocalDate): List<ProviderInstanceRow>? = null
 }
 
 class AndroidCalendarReadRepository internal constructor(
@@ -30,6 +31,20 @@ class AndroidCalendarReadRepository internal constructor(
         CalendarReadOutcome.Loaded(mapCalendarInstances(instances))
     }
 
+    override suspend fun readDisplay(window: CalendarReadWindow): CalendarDisplayOutcome = withContext(io) {
+        if (!access.hasPermission()) return@withContext CalendarDisplayOutcome.PermissionMissing
+        if (!window.endExclusive.isAfter(window.start)) return@withContext CalendarDisplayOutcome.Unavailable
+        val rows = try {
+            access.displayRows(window.start, window.endExclusive)
+        } catch (_: SecurityException) {
+            return@withContext CalendarDisplayOutcome.PermissionMissing
+        } catch (_: RuntimeException) {
+            return@withContext CalendarDisplayOutcome.Unavailable
+        } ?: return@withContext CalendarDisplayOutcome.Unavailable
+        if (!access.hasPermission()) return@withContext CalendarDisplayOutcome.PermissionMissing
+        CalendarDisplayOutcome.Loaded(mapDisplayInstances(rows, window))
+    }
+
     companion object {
         fun create(context: Context): CalendarReadRepository = AndroidCalendarReadRepository(
             AndroidCalendarReadAccess(context.applicationContext, context.contentResolver),
@@ -43,10 +58,16 @@ private class AndroidCalendarReadAccess(
 ) : CalendarReadAccess {
     override fun hasPermission(): Boolean = CalendarAccess.READ.isGranted(context)
 
-    override fun instances(start: LocalDate, endExclusive: LocalDate): List<ProviderCalendarInstance>? {
+    override fun instances(start: LocalDate, endExclusive: LocalDate): List<ProviderCalendarInstance>? =
+        query(start, endExclusive, includeTitles = false)?.let { eligibleInstances(it.asSequence()) }
+
+    override fun displayRows(start: LocalDate, endExclusive: LocalDate): List<ProviderInstanceRow>? =
+        query(start, endExclusive, includeTitles = true)
+
+    private fun query(start: LocalDate, endExclusive: LocalDate, includeTitles: Boolean): List<ProviderInstanceRow>? {
         val begin = start.atStartOfDay(CALENDAR_ZONE).toInstant().toEpochMilli()
         val end = endExclusive.atStartOfDay(CALENDAR_ZONE).toInstant().toEpochMilli()
-        val projection = arrayOf(
+        var projection = arrayOf(
             CalendarContract.Instances.EVENT_ID,
             CalendarContract.Instances.BEGIN,
             CalendarContract.Instances.END,
@@ -58,11 +79,12 @@ private class AndroidCalendarReadAccess(
             CalendarContract.Instances.SELF_ATTENDEE_STATUS,
             CalendarContract.Instances.DESCRIPTION,
         )
+        if (includeTitles) projection += CalendarContract.Instances.TITLE
         // The provider expands recurrences and returns only visible calendars' instances.
         val cursor = CalendarContract.Instances.query(resolver, projection, begin, end) ?: return null
         return cursor.use {
             fun optionalInt(index: Int): Int? = if (it.isNull(index)) null else it.getInt(index)
-            eligibleInstances(
+            buildList {
                 generateSequence { if (it.moveToNext()) Unit else null }.map { _ ->
                     ProviderInstanceRow(
                         instance = ProviderCalendarInstance(
@@ -77,9 +99,10 @@ private class AndroidCalendarReadAccess(
                         availability = optionalInt(7),
                         selfAttendeeStatus = optionalInt(8),
                         description = if (it.isNull(9)) null else it.getString(9),
+                        title = if (includeTitles && !it.isNull(10)) it.getString(10) else null,
                     )
-                },
-            )
+                }.toCollection(this)
+            }
         }
     }
 }

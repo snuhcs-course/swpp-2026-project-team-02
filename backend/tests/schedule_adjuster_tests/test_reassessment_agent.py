@@ -243,3 +243,47 @@ class AgentReassessmentTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReassessmentGridTests(unittest.TestCase):
+    """New reassessment rows start and end on 5-minute marks when the intervals do."""
+
+    def context(self, minutes=60, start_minute=0):
+        now = datetime(2026, 12, 2, 12)
+        start = now + timedelta(days=1, minutes=start_minute)
+        rows = (ScheduleEntry("study-1", now - timedelta(days=1), now - timedelta(days=1, minutes=-60), "A"),
+                ScheduleEntry("study-2", start, start + timedelta(minutes=minutes), "B"))
+        return build_context(rows, set(), [("A", 1, False), ("B", 1, False)], replan_from=now, now=now,
+                             first_new_study_id="study-3",
+                             reports={"study-1": {"status": "done", "actual_minutes": 45}}, passing_score=60)
+
+    def proposal(self, a, b, review=15):
+        return {"rationale": "새 점수에 맞춰 나눴습니다.",
+                "weak_topic_allocations": [{"topic": "A", "minutes": a, "review_minutes": review, "reason": "복습 필요"},
+                                           {"topic": "B", "minutes": b, "review_minutes": 15, "reason": "잔여 학습"}],
+                "allocations": [{"schedule_id": "study-2", "pieces": [{"topic": "A", "minutes": a},
+                                                                      {"topic": "B", "minutes": b}]}]}
+
+    def test_on_grid_intervals_use_the_five_minute_step(self):
+        context = self.context()
+        self.assertEqual(context["placement_step_minutes"], 5)
+        rows = validate_proposal(context, self.proposal(20, 40, review=20))
+        new = [r for r in rows if r.schedule_id.startswith("study-") and r.start_datetime > datetime(2026, 12, 2, 12)]
+        self.assertEqual([(r.start_datetime.minute, r.end_datetime.minute) for r in new], [(0, 20), (20, 0)])
+
+    def test_off_grid_pieces_are_rejected_with_a_correctable_message(self):
+        with self.assertRaisesRegex(ValueError, "multiples of 5"):
+            validate_proposal(self.context(), self.proposal(17, 43, review=17))
+
+    def test_an_off_grid_interval_keeps_whole_minutes(self):
+        context = self.context(minutes=57, start_minute=3)
+        self.assertEqual(context["placement_step_minutes"], 1)
+        validate_proposal(context, self.proposal(17, 40, review=17))
+
+    def test_budget_placement_only_ends_pieces_on_the_grid(self):
+        from schedule_adjuster.reassessment_placement import place
+        intervals = [{"schedule_id": "study-2", "minutes": 60, "start_date": "2026/12/03/12/00",
+                      "end_date": "2026/12/03/13/00"}]
+        self.assertIsNone(place(intervals, ["A", "B"], [17, 43], [17, 43], step=5))
+        placed = place(intervals, ["A", "B"], [20, 40], [20, 40], step=5)
+        self.assertEqual(sorted(p["minutes"] for p in placed[0]["pieces"]), [20, 40])

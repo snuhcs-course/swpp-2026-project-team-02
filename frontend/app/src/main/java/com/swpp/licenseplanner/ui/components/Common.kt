@@ -55,6 +55,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.swpp.licenseplanner.R
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import com.swpp.licenseplanner.ui.theme.ControlBorder
 import com.swpp.licenseplanner.ui.theme.Divider
 import com.swpp.licenseplanner.ui.theme.Ink
@@ -89,7 +93,7 @@ fun AppScreen(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Scaffold(
-        containerColor = Paper,
+        containerColor = ScreenBackground,
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = { TopBar(title, navIcon, onNav, trailing) },
         bottomBar = { if (footer != null) Footer(footer) },
@@ -97,8 +101,8 @@ fun AppScreen(
         val base = Modifier.padding(padding).fillMaxSize()
         Column(
             modifier = (if (scrollable) base.verticalScroll(scrollState) else base)
-                .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                .padding(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
             content = content,
         )
     }
@@ -109,20 +113,35 @@ fun TopBar(title: String, navIcon: NavIcon?, onNav: () -> Unit, trailing: @Compo
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Paper)
+            .background(ScreenBackground)
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-            .heightIn(min = 56.dp)
-            .padding(start = 8.dp, end = 12.dp, top = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+            .height(62.dp)
+            .padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (navIcon == null || navIcon == NavIcon.Close) Spacer(Modifier.width(12.dp))
-        if (navIcon == NavIcon.Back) IconButton44(navIcon.drawable, navIcon.description, onNav)
-        Text(title, style = MaterialTheme.typography.titleSmall, color = Ink, modifier = Modifier.weight(1f))
+        if (navIcon == null) Spacer(Modifier.width(8.dp))
+        if (navIcon == NavIcon.Back) GlyphButton(navIcon.description, onNav) {
+            com.swpp.licenseplanner.ui.screens.CalendarIconGlyph(com.swpp.licenseplanner.ui.screens.CalendarIcon.Back)
+        }
+        Text(title, fontSize = 19.sp, fontWeight = FontWeight.Medium, color = BrandInk, maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 2.dp))
         DemoBadge()
         trailing()
-        if (navIcon == NavIcon.Close) IconButton44(navIcon.drawable, navIcon.description, onNav)
+        if (navIcon == NavIcon.Close) GlyphButton(navIcon.description, onNav) {
+            Text("×", fontSize = 28.sp, fontWeight = FontWeight.Light, color = BrandInk)
+        }
     }
+}
+
+/** A 44dp round touch target around a calendar-prototype glyph. */
+@Composable
+private fun GlyphButton(description: String, onClick: () -> Unit, content: @Composable () -> Unit) {
+    Box(
+        Modifier.size(44.dp).clip(RoundedCornerShape(50)).clickable(role = Role.Button, onClickLabel = description, onClick = onClick)
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) { content() }
 }
 
 @Composable
@@ -132,9 +151,9 @@ private fun Footer(content: @Composable ColumnScope.() -> Unit) {
             .fillMaxWidth()
             .background(Paper)
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-            .drawBehind { drawLine(Divider, androidx.compose.ui.geometry.Offset(0f, 0f), androidx.compose.ui.geometry.Offset(size.width, 0f), 1.dp.toPx()) }
-            .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .drawBehind { drawLine(Color(0xFFEEEEEE), androidx.compose.ui.geometry.Offset(0f, 0f), androidx.compose.ui.geometry.Offset(size.width, 0f), 1.dp.toPx()) }
+            .padding(start = 22.dp, end = 22.dp, top = 12.dp, bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
         content = content,
     )
 }
@@ -156,42 +175,40 @@ fun IconButton44(@DrawableRes icon: Int, description: String, onClick: () -> Uni
     }
 }
 
-/** Heading block: 24sp title and optional 15sp secondary text. */
+/** Heading block in calendar-prototype's detail style: a bold title and a grey line under it. */
 @Composable
 fun Heading(title: String, subtitle: String? = null) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(title, style = MaterialTheme.typography.headlineSmall, color = Ink)
-        if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyLarge, color = InkSecondary)
+    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Text(title, fontSize = 22.sp, lineHeight = 29.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.7).sp, color = BrandInk)
+        if (subtitle != null) Text(subtitle, fontSize = 13.sp, lineHeight = 21.sp, color = Color(0xFF888888))
     }
 }
 
-/** Filled Ink button, 50dp minimum height, with an optional second line. */
+/** The prototype's green 12-radius button, with an optional second line. */
 @Composable
 fun PrimaryButton(text: String, onClick: () -> Unit, enabled: Boolean = true, subtitle: String? = null) {
     Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = MaterialTheme.shapes.medium,
-        color = if (enabled) Ink else Divider,
-        contentColor = if (enabled) Paper else InkMuted,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = if (enabled) BrandGreen else Color(0xFFE5E5E8),
+        contentColor = if (enabled) Color.White else Color(0xFFA0A0A6),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            Text(text, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
-            if (subtitle != null) {
-                Text(subtitle, style = MaterialTheme.typography.labelSmall, color = if (enabled) OnInkSecondary else InkMuted)
-            }
+            Text(text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+            if (subtitle != null) Text(subtitle, fontSize = 11.sp, color = if (enabled) Color(0xCCFFFFFF) else Color(0xFFA0A0A6))
         }
     }
 }
 
 /**
- * White button with a 1.5dp Ink border. A non-null [selected] makes it a single-choice
- * option that is filled when selected (used for “모르겠음”); null keeps button semantics.
+ * The prototype's soft grey button. A non-null [selected] makes it a single-choice option that is
+ * tinted green when selected (used for “모르겠음”); null keeps button semantics.
  */
 @Composable
 fun SecondaryButton(text: String, onClick: () -> Unit, enabled: Boolean = true, selected: Boolean? = null) {
@@ -200,14 +217,14 @@ fun SecondaryButton(text: String, onClick: () -> Unit, enabled: Boolean = true, 
         choice = selected?.let { SingleChoice(text, it) },
         onClick = onClick,
         enabled = enabled,
-        shape = MaterialTheme.shapes.medium,
-        color = if (filled) Ink else Paper,
-        contentColor = if (filled) Paper else if (enabled) Ink else InkMuted,
-        border = BorderStroke(1.5.dp, if (enabled) Ink else Outline),
-        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = if (filled) Color(0xFFF0F7F2) else if (enabled) Color(0xFFEEEEF1) else Color(0xFFF4F4F6),
+        contentColor = if (filled) Color(0xFF2B6E45) else if (enabled) BrandInk else Color(0xFFA0A0A6),
+        border = BorderStroke(1.5.dp, if (filled) Color(0xFF67A27B) else Color.Transparent),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
     ) {
-        Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
-            Text(text, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
+        Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+            Text(text, fontSize = 14.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
         }
     }
 }
@@ -250,22 +267,22 @@ private fun OptionSurface(
     }
 }
 
-/** 12dp-radius card with a 1.5dp outline, as in every Figma content card. */
+/** The prototype's white 20-radius card; [borderColor] and [background] tint it for notices. */
 @Composable
 fun OutlinedCard(
     modifier: Modifier = Modifier,
-    borderColor: Color = Outline,
-    borderWidth: Dp = 1.5.dp,
+    borderColor: Color = Color(0xFFEDEDEF),
+    borderWidth: Dp = 1.dp,
     background: Color = Paper,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(MaterialTheme.shapes.large)
+            .clip(RoundedCornerShape(20.dp))
             .background(background)
-            .border(borderWidth, borderColor, MaterialTheme.shapes.large)
-            .padding(16.dp),
+            .border(borderWidth, borderColor, RoundedCornerShape(20.dp))
+            .padding(horizontal = 18.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
         content = content,
     )
@@ -289,9 +306,9 @@ fun ChoiceCard(
         choice = choiceLabel?.let { SingleChoice(it, selected) },
         onClick = onClick,
         enabled = enabled,
-        shape = MaterialTheme.shapes.medium,
-        color = if (enabled) Paper else MutedSurface,
-        border = BorderStroke(if (selected) 2.dp else 1.5.dp, if (selected) Ink else Outline),
+        shape = RoundedCornerShape(16.dp),
+        color = if (!enabled) Color(0xFFF4F4F6) else if (selected) Color(0xFFF0F7F2) else Paper,
+        border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) Color(0xFF67A27B) else Color(0xFFE8E8EB)),
         modifier = modifier.fillMaxWidth().heightIn(min = 52.dp),
     ) {
         Row(
@@ -305,57 +322,42 @@ fun ChoiceCard(
     }
 }
 
-/** The Figma answer ellipse; a selected answer adds an inner Ink dot. */
+/** A radio ring that fills green when selected. */
 @Composable
 fun AnswerIndicator(selected: Boolean) {
-    Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
-        Image(painterResource(R.drawable.ic_answer_indicator), contentDescription = null)
-        if (selected) Box(Modifier.size(10.dp).clip(RoundedCornerShape(50)).background(Ink))
+    Box(Modifier.size(18.dp).clip(RoundedCornerShape(50)).border(1.5.dp, if (selected) BrandGreen else Color(0xFFBBBBBB), RoundedCornerShape(50)),
+        contentAlignment = Alignment.Center) {
+        if (selected) Box(Modifier.size(9.dp).clip(RoundedCornerShape(50)).background(BrandGreen))
     }
 }
 
-/** Label on the left, SemiBold value on the right (Figma info rows). */
+/** Label on the left, SemiBold value on the right. */
 @Composable
 fun InfoRow(label: String, value: String) {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = InkSecondary)
-        Text(
-            value,
-            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
-            color = Ink,
-            textAlign = TextAlign.End,
-            modifier = Modifier.weight(1f),
-        )
+        Text(label, fontSize = 13.sp, lineHeight = 20.sp, color = Color(0xFF777777))
+        Text(value, fontSize = 13.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF333333),
+            textAlign = TextAlign.End, modifier = Modifier.weight(1f))
     }
 }
 
-/** 6dp track with an Ink fill (question progress and score bars). */
+/** 8dp rounded track with a green fill (question progress and score bars). */
 @Composable
 fun ProgressTrack(fraction: Float, modifier: Modifier = Modifier) {
-    Box(
-        modifier
-            .fillMaxWidth()
-            .height(6.dp)
-            .clip(RoundedCornerShape(3.dp))
-            .background(Divider),
-    ) {
-        Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).height(6.dp).background(Ink))
+    Box(modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xFFE6EBE7))) {
+        Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).height(8.dp).clip(RoundedCornerShape(4.dp)).background(BrandGreen))
     }
 }
 
-/** Small outlined tag (4dp corners), e.g. “AI” or “기존 일정”. */
+/** Small soft tag, e.g. “AI” or “기존 일정”. */
 @Composable
 fun Tag(text: String, mono: Boolean = false) {
     Text(
         text,
-        style = if (mono) MonoStyles.tag else MaterialTheme.typography.labelSmall.copy(
-            fontSize = MonoStyles.tag.fontSize,
-            fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
-        ),
-        color = Ink,
-        modifier = Modifier
-            .border(1.dp, Ink, MaterialTheme.shapes.extraSmall)
-            .padding(horizontal = 6.dp, vertical = 1.dp),
+        style = if (mono) MonoStyles.tag else MaterialTheme.typography.labelSmall.copy(fontSize = MonoStyles.tag.fontSize,
+            fontWeight = FontWeight.Medium),
+        color = Color(0xFF4F775A),
+        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(Color(0xFFEDF4EE)).padding(horizontal = 7.dp, vertical = 2.dp),
     )
 }
 
@@ -381,15 +383,11 @@ fun DashedBox(modifier: Modifier = Modifier, content: @Composable RowScope.() ->
     )
 }
 
-/** Muted gray note box (Figma #F3F3F3 summary cards). */
+/** Soft green summary box. */
 @Composable
 fun MutedBox(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(MaterialTheme.shapes.large)
-            .background(MutedSurface)
-            .padding(16.dp),
+        modifier = modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFFF0F6F2)).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
         content = content,
     )
@@ -397,12 +395,12 @@ fun MutedBox(modifier: Modifier = Modifier, content: @Composable ColumnScope.() 
 
 @Composable
 fun Note(text: String, modifier: Modifier = Modifier) {
-    Text(text, style = MaterialTheme.typography.bodySmall, color = InkSecondary, modifier = modifier)
+    Text(text, fontSize = 12.sp, lineHeight = 19.sp, color = Color(0xFF888888), modifier = modifier)
 }
 
 @Composable
 fun FieldLabel(text: String) {
-    Text(text, style = MaterialTheme.typography.labelMedium, color = InkBody)
+    Text(text, fontSize = 12.sp, color = Color(0xFF777777))
 }
 
 /** Centered spinner and message for loading states. */
@@ -413,22 +411,22 @@ fun LoadingBlock(message: String, detail: String? = null) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        CircularProgressIndicator(color = Ink, trackColor = Divider, strokeWidth = 3.dp, modifier = Modifier.size(36.dp))
-        Text(message, style = MaterialTheme.typography.titleSmall, color = Ink, textAlign = TextAlign.Center)
+        CircularProgressIndicator(color = BrandGreen, trackColor = Color(0xFFE5F1E9), strokeWidth = 3.dp, modifier = Modifier.size(36.dp))
+        Text(message, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = BrandInk, textAlign = TextAlign.Center)
         if (detail != null) Note(detail)
     }
 }
 
-/** Gray-filled alert card with a 2dp Ink border and the Figma alert icon (frame 2005:474). */
+/** The prototype's soft red notice with the alert glyph. */
 @Composable
 fun AlertCard(title: String, body: String) {
-    OutlinedCard(borderColor = Ink, borderWidth = 2.dp, background = MutedSurface) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Image(painterResource(R.drawable.ic_alert), contentDescription = null)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(title, style = MaterialTheme.typography.labelLarge, color = Ink)
-                Text(body, style = MaterialTheme.typography.bodyMedium, color = InkBody)
-            }
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFFFFF0F1))
+        .border(1.dp, Color(0xFFF3D5D7), RoundedCornerShape(14.dp)).padding(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        com.swpp.licenseplanner.ui.screens.CalendarIconGlyph(com.swpp.licenseplanner.ui.screens.CalendarIcon.Alert, Color(0xFFCF3E49), 20.dp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFAA2932))
+            Text(body, fontSize = 12.sp, lineHeight = 19.sp, color = Color(0xFF8E3A41))
         }
     }
 }
@@ -442,9 +440,9 @@ fun InputBox(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, h
     Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = MaterialTheme.shapes.small,
-        color = Paper,
-        border = if (highlighted) BorderStroke(2.dp, Ink) else BorderStroke(1.5.dp, ControlBorder),
+        shape = RoundedCornerShape(8.dp),
+        color = Color(0xFFFAFAFA),
+        border = if (highlighted) BorderStroke(2.dp, Color(0xFFC23039)) else BorderStroke(1.dp, Color(0xFFE1E3E3)),
         modifier = modifier.fillMaxWidth().heightIn(min = 48.dp),
     ) {
         Box(Modifier.padding(horizontal = 12.dp, vertical = 12.dp), contentAlignment = Alignment.CenterStart) {
@@ -452,3 +450,7 @@ fun InputBox(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, h
         }
     }
 }
+
+internal val ScreenBackground = Color(0xFFF7F7F8)
+internal val BrandGreen = Color(0xFF2B8A57)
+internal val BrandInk = Color(0xFF202124)

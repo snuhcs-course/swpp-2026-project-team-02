@@ -4,6 +4,7 @@ import com.swpp.licenseplanner.TestFixtures
 import com.swpp.licenseplanner.data.*
 import com.swpp.licenseplanner.data.model.*
 import com.swpp.licenseplanner.domain.*
+import java.time.LocalDate
 import java.time.LocalDateTime
 import kotlinx.coroutines.*
 import kotlinx.coroutines.test.*
@@ -181,5 +182,46 @@ class FreeTimeViewModelTest {
             assertEquals(error is ApiError.ManualMoveRejected, o.vm.canSearchRemainingFreeTime())
             assertEquals(if (error is ApiError.ManualMoveRejected) "시간을 다시 확인해야 해요" else "서버 업데이트가 필요해요", remainingFailureMessage(error))
         }
+    }
+
+    private fun autoFixPlan(reported: Boolean, day: Int = 17): SessionPlan {
+        val request = original.copy(weeklyAvailability = mapOf(
+            "tuesday" to listOf(TimeWindow("07:00", durationMinutes = 240), TimeWindow("19:00", durationMinutes = 60)),
+            "wednesday" to listOf(TimeWindow("07:00", durationMinutes = 240)),
+            "thursday" to listOf(TimeWindow("07:00", durationMinutes = 240))))
+        val plan = SessionPlan.register(1, request, StudyPlanResponse(listOf(
+            RemainingStudyFixtures.row(1, "2026/11/$day/19/00", "2026/11/$day/20/00")), scheduleCsvFile = "plans/a.csv"), false)
+        return if (reported) plan.copy(checkIns = mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Done, 100))) else plan
+    }
+    private fun events(vararg spans: Pair<LocalDateTime, LocalDateTime>) = CalendarReadOutcome.Loaded(CalendarBusySnapshot(emptyList(), 0, 0,
+        spans.mapIndexed { index, (start, end) -> CalendarOccurrence("event-$index", null, start, end, false) }))
+    private fun at(day: Int, hour: Int, minute: Int = 0) = LocalDateTime.of(2026, 11, day, hour, minute)
+
+    @Test fun autoFixForAReportedSessionStaysOnItsDateAndReadsPhoneEventsFromTheDayBefore() = runTest(dispatcher) {
+        val o = open(autoFixPlan(reported = true))
+        // One event runs past midnight into the date and one sits before now on it; 07:30-08:00 is too short.
+        o.calendar.outcome = events(at(16, 22) to at(17, 7, 30), at(17, 8) to at(17, 8, 30))
+        val result = o.vm.calendarAutoFix(1, "study-1")
+
+        assertEquals(CalendarAutoFix.Suggested(at(17, 8, 30), false), result)
+        assertEquals(listOf(CalendarReadWindow(LocalDate.of(2026, 11, 16), LocalDate.of(2026, 11, 24))), o.calendar.windows)
+    }
+    @Test fun autoFixForAReportedSessionWithNoFreeTimeOnItsDateSuggestsNoOtherDate() = runTest(dispatcher) {
+        val o = open(autoFixPlan(reported = true))
+        o.calendar.outcome = events(at(17, 0) to at(18, 0))
+        assertEquals(CalendarAutoFix.NoTime, o.vm.calendarAutoFix(1, "study-1"))
+    }
+    @Test fun autoFixForAnUnreportedSessionStillSearchesFromNowAndReadsFromToday() = runTest(dispatcher) {
+        val o = open(autoFixPlan(reported = false))
+        o.calendar.outcome = events(at(17, 0) to at(18, 0))
+        val result = o.vm.calendarAutoFix(1, "study-1")
+
+        assertEquals(CalendarAutoFix.Suggested(at(18, 7), false), result)
+        assertEquals(listOf(CalendarReadWindow(now.toLocalDate(), LocalDate.of(2026, 11, 24))), o.calendar.windows)
+    }
+    @Test fun autoFixForAReportedSessionOnALaterDateReadsFromToday() = runTest(dispatcher) {
+        val o = open(autoFixPlan(reported = true, day = 19))
+        o.vm.calendarAutoFix(1, "study-1")
+        assertEquals(now.toLocalDate(), o.calendar.windows.single().start)
     }
 }

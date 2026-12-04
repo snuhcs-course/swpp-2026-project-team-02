@@ -223,8 +223,8 @@
       "expected_rows": [
         {
           "schedule_id": "study-1",
-          "start_date": "2026/11/19/00/11",
-          "end_date": "2026/11/19/00/41",
+          "start_date": "2026/11/19/00/15",
+          "end_date": "2026/11/19/00/45",
           "topic": "함수"
         }
       ]
@@ -348,8 +348,8 @@
       "expected_rows": [
         {
           "schedule_id": "study-1",
-          "start_date": "2026/11/16/18/11",
-          "end_date": "2026/11/16/18/41",
+          "start_date": "2026/11/16/18/15",
+          "end_date": "2026/11/16/18/45",
           "topic": "함수"
         }
       ]

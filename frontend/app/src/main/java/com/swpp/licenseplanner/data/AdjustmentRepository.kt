@@ -28,7 +28,14 @@ data class ManualMove(
     val newStart: LocalDateTime,
     val confirmOutsideAvailability: Boolean = false,
     val confirmExternalOverlap: Boolean = false,
+    /** How this move is saved; chosen at the last moment before sending, so the repository never chooses again. */
+    val route: MoveRoute = MoveRoute.Manual,
+    /** Future study sessions a batch move leaves under 30 minutes, which the learner confirmed; never sent by the manual route. */
+    val confirmShortened: List<ShortenedSession> = emptyList(),
 )
+
+/** The request kind that saves a chosen-time move: the manual request, or one revisioned batch `moves` entry. */
+enum class MoveRoute { Manual, Batch }
 
 sealed interface AdjustmentOutcome {
     /** The validated updated plan; [response] carries rows, CSV and an optional summary. */

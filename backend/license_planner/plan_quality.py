@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from fractions import Fraction
 
 from schedule_adjuster.models import ScheduleEntry
@@ -11,7 +11,7 @@ from schedule_adjuster.study_sessions import MIN_STUDY_SESSION, study_sessions
 
 from .catalog import Certification
 from .models import PlanRequest, StudyBlock, TopicStatistics
-from .scheduler import generate_schedule, usable_segments_by_date
+from .scheduler import PLACEMENT_STEP_MINUTES, generate_schedule, usable_segments_by_date
 from .settings import EXTERNAL_SCHEDULE_ID_PREFIX
 from .topic_budget import rebalance_topic_minutes, validate_topic_budget
 
@@ -37,8 +37,13 @@ def final_window_dates(workload: list[dict]) -> set[str]:
     return chosen
 
 
-def _buffered_workloads(workload: list[dict], segments_by_day: dict[date, list[tuple[datetime, datetime]]]):
-    """Reserve the tail of the last continuous interval, even across midnight."""
+def reserve_options(workload: list[dict], segments_by_day: dict[date, list[tuple[datetime, datetime]]]):
+    """Yield (buffer_start, buffer_dates): the recovery time a plan keeps free.
+
+    The tail of the last continuous interval, even across midnight, starts at
+    buffer_start. buffer_dates are the dates kept free before the final window
+    and may be empty.
+    """
     segments = [segment for day in sorted(segments_by_day) for segment in segments_by_day[day]]
     start, end = segments[-1]
     for earlier_start, earlier_end in reversed(segments[:-1]):
@@ -55,6 +60,15 @@ def _buffered_workloads(workload: list[dict], segments_by_day: dict[date, list[t
         if buffer_start in tried or (end - buffer_start).total_seconds() / 60 >= review_window_minutes:
             continue
         tried.add(buffer_start)
+        earlier = [item for item in workload if item["date"] < buffer_start.strftime("%Y/%m/%d")]
+        final = final_window_dates(earlier)
+        early = [item for item in earlier if item["date"] not in final]
+        yield buffer_start, {item["date"] for back, item in enumerate(reversed(early)) if back % BUFFER_EVERY == 0}
+
+
+def _buffered_workloads(workload: list[dict], segments_by_day: dict[date, list[tuple[datetime, datetime]]]):
+    """Workloads that leave the reserved tail and, when there are any, the buffer dates free."""
+    for buffer_start, buffers in reserve_options(workload, segments_by_day):
         late_only = []
         for item in workload:
             day = datetime.strptime(item["date"], "%Y/%m/%d").date()
@@ -62,13 +76,43 @@ def _buffered_workloads(workload: list[dict], segments_by_day: dict[date, list[t
                             for left, right in segments_by_day[day] if left < buffer_start)
             if remaining:
                 late_only.append({**item, "minutes": remaining})
-        earlier = [item for item in workload if item["date"] < buffer_start.strftime("%Y/%m/%d")]
-        final = final_window_dates(earlier)
-        early = [item for item in earlier if item["date"] not in final]
-        buffers = {item["date"] for back, item in enumerate(reversed(early)) if back % BUFFER_EVERY == 0}
         if buffers:
             yield buffer_start, [item for item in late_only if item["date"] not in buffers]
         yield buffer_start, late_only
+
+
+def replan_reserves(free: list[tuple[datetime, datetime]]) -> list[tuple[datetime | None, frozenset[date]]]:
+    """Reserves a re-plan tries over its sorted free intervals: full, tail only, then none.
+
+    Each item is (buffer_start, buffer_dates); (None, empty) reserves nothing.
+    Only continuous free time of at least MIN_STUDY_SESSION counts, and fewer
+    than MIN_DATES_FOR_BUFFER usable dates reserve nothing, as for new plans.
+    """
+    chains: list[list[datetime]] = []
+    for start, end in free:
+        if chains and start <= chains[-1][1]:
+            chains[-1][1] = max(chains[-1][1], end)
+        else:
+            chains.append([start, end])
+    segments_by_day: dict[date, list[tuple[datetime, datetime]]] = {}
+    for start, end in chains:
+        if end - start < MIN_STUDY_SESSION:
+            continue
+        while start < end:  # a kept chain contributes each minute to its own date
+            midnight = datetime.combine(start.date() + timedelta(days=1), time())
+            segments_by_day.setdefault(start.date(), []).append((start, min(end, midnight)))
+            start = midnight
+    workload = [{"date": day.strftime("%Y/%m/%d"), "minutes": sum(int((right - left).total_seconds() // 60)
+                                                                for left, right in segments)}
+                for day, segments in sorted(segments_by_day.items())]
+    reserves: list[tuple[datetime | None, frozenset[date]]] = []
+    if len(workload) >= MIN_DATES_FOR_BUFFER:
+        for buffer_start, buffers in reserve_options(workload, segments_by_day):
+            if buffers:
+                reserves.append((buffer_start, frozenset(datetime.strptime(day, "%Y/%m/%d").date()
+                                                         for day in buffers)))
+            reserves.append((buffer_start, frozenset()))
+    return [*reserves, (None, frozenset())]
 
 
 def _study_entries(schedule: list[StudyBlock]) -> tuple[ScheduleEntry, ...]:
@@ -123,7 +167,7 @@ def improve_diagnosed_plan(request: PlanRequest, cert: Certification, statistics
         total = sum(row["minutes"] for row in candidate_workload)
         if total < sum(minimum.values()):
             continue
-        plan, budget = rebalance_topic_minutes(statistics, candidate_workload)
+        plan, budget = rebalance_topic_minutes(statistics, candidate_workload, unit=PLACEMENT_STEP_MINUTES)
         if any(budget[topic] < minutes for topic, minutes in minimum.items()):
             continue
         validate_topic_budget(statistics, budget, total)
@@ -178,13 +222,15 @@ def add_final_review(plan: list[dict], weakest_first: list[str], statistics,
     count = min(len(order), final_minutes // MIN_REVIEW_MINUTES)
     if count < 2 or len(final) == len(per_date):
         return plan
-    # Split each final date into sessions of about REVIEW_SESSION minutes (never under the minimum).
+    # Split each final date into sessions of about REVIEW_SESSION minutes (never under the minimum),
+    # in whole placement steps when every date total allows it.
+    step = PLACEMENT_STEP_MINUTES if all(minutes % PLACEMENT_STEP_MINUTES == 0 for minutes in per_date.values()) else 1
     sessions = []
     for day in final:
         capacity = per_date[day]
         pieces = max(1, capacity // review_minutes)
-        base, extra = divmod(capacity, pieces)
-        sessions += [(day, base + (1 if k < extra else 0)) for k in range(pieces)]
+        base, extra = divmod(capacity // step, pieces)
+        sessions += [(day, (base + (1 if k < extra else 0)) * step) for k in range(pieces)]
     # Fill the sessions from the exam backwards, weakest topic first, so the
     # weakest topics are reviewed last, closest to the exam.
     review: dict[str, int] = {t: 0 for t in order}
@@ -194,7 +240,7 @@ def add_final_review(plan: list[dict], weakest_first: list[str], statistics,
         for _ in range(len(order)):  # next topic in rotation that still has minutes to give
             topic = order[k % len(order)]
             k += 1
-            if review[topic] + minutes <= totals[topic] - 1:
+            if review[topic] + minutes <= totals[topic] - step:
                 break
         else:
             return plan
@@ -203,7 +249,7 @@ def add_final_review(plan: list[dict], weakest_first: list[str], statistics,
     late.reverse()
     early_budget = {t: totals[t] - review[t] for t in order}
     early_workload = [{"date": day, "minutes": minutes} for day, minutes in sorted(per_date.items()) if day not in final]
-    early, _ = rebalance_topic_minutes(statistics, early_workload, budget=early_budget)
+    early, _ = rebalance_topic_minutes(statistics, early_workload, budget=early_budget, unit=step)
     return _merge(early) + _merge(late)
 
 
@@ -218,9 +264,11 @@ def split_long_blocks(schedule: list, max_minutes: int = MAX_SESSION_MINUTES) ->
         minutes = int((block.end_datetime - block.start_datetime).total_seconds() // 60)
         count = -(-minutes // max_minutes) if minutes > max_minutes else 1
         start = block.start_datetime
-        base, extra = divmod(minutes, count)
+        # Pieces keep whole placement steps when the block itself is a whole number of steps.
+        step = PLACEMENT_STEP_MINUTES if minutes % PLACEMENT_STEP_MINUTES == 0 else 1
+        base, extra = divmod(minutes // step, count)
         for k in range(count):
-            end = start + timedelta(minutes=base + (1 if k < extra else 0))
+            end = start + timedelta(minutes=(base + (1 if k < extra else 0)) * step)
             pieces.append(replace(block, start_datetime=start, end_datetime=end if k < count - 1 else block.end_datetime))
             start = end
     prefix = schedule[0].schedule_id.rsplit("-", 1)[0] if schedule else "study"

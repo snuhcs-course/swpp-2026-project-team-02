@@ -3,21 +3,185 @@
 Android app for the License Planner MVP (Kotlin, Jetpack Compose, single `:app`
 module, minSdk 26, target SDK 36).
 
-**Flow:** home (계획 생성 / 내 계획). An explicitly saved draft adds 이어서 만들기.
-Creation: select 컴퓨터활용능력 2급 →
-enter preparation start and exam dates → choose current level and answer example
-questions → set weekday study windows (and optional per-week changes; see
-[Study availability](#study-availability)) → generate a plan → browse it by week and
-day in its plan view; Back from a new plan returns home. 내 계획 opens
-저장된 계획; choosing a plan opens the same plan view. Adjustment starts there:
+**Calendar home.** The app opens on today's month. The plan drawer switches
+among year, month, week and day, opens a plan or 저장된 계획, and shows each
+plan's exam date with D-N or D-DAY until the exam passes. A plan's switch hides
+its sessions from the calendar and search, and its exam date from the calendar.
+Visibility is local to the demo flavor or live API URL. New plans are visible by default. If the
+setting cannot be read, all plans are visible. A failed write leaves the
+current on-screen choice in effect for the process.
+
+Use the toolbar or swipe an empty part of the calendar to page. Weeks run from
+Sunday to Saturday, as in the month grid and calendar-prototype.
+
+Opening a plan from the drawer or the saved-plan list shows its detail: preparation
+start and exam date with D-N, overall progress against the expected progress
+(the share of minutes scheduled up to today; unreported sessions count as 0%),
+counts by report status, time per topic, and the collapsible session list. A
+status filters the list; a session opens its week outlined, with a button back
+to the detail. Topics open their own progress and sessions. 주별 일정 · 계획 관리
+is gone; the plan management box at the bottom offers 이 계획 다시 만들기 and, for the plan just made, 입력 바꿔 새 계획 만들기. The drawer marks a
+plan that is behind with a red dot.
+
+Progress counts work rather than rows. A session's workload is its scheduled
+minutes less the minutes that follow-up sessions took over, and its credit is its
+reported percent of its scheduled minutes, at most its workload; unreported counts
+as 0%. When a session leaves the plan because a remaining-study re-plan, a reload,
+an adjustment, an exam-date change or a deletion replaced it, the whole minutes it
+had credited stay in the plan's, the topic's and the expected progress as carried
+minutes, so a 60-minute session at 50% still counts 30 of 60 minutes after its
+rest is placed again under a new ID. Credit rounds down to whole minutes only when
+a session leaves, and the unfinished rest takes the fraction: a 61-minute session
+at 50% shows 50% while it is in the plan and 49% (30 of 61) after it is replaced;
+sessions still in the plan are not rounded. A topic whose only work was carried is
+listed after the current topics. Deleting a session that has a report keeps its
+credited minutes and drops the unfinished rest; deleting an unreported or 못 했어요
+session drops its workload, since the learner chose not to study it.
+
+The detail also lists 재진단 기록, the newest five reassessments (1차 재진단,
+numbered from the oldest) with date and score such as 12/18 (67%), and
+전체 진단 기록 for every record, newest first. Each plan keeps its own records.
+A record is added when 이대로 바꾸기 succeeds, stored with the plan, and opens a
+read-only page with the date and score, each topic as 처음 진단 N% → 이번 진단 M%
+(기록 없음 where the first diagnostic did not cover the topic), and every question
+as it was shown with its options, the chosen and correct answers and the
+explanation. Records from a demo plan carry 예시 기록. Viewing a record sends no
+request and changes nothing.
+
+전체 학습 현황 in the drawer opens a page that sums progress, the expected line,
+assigned and credited time, completed sessions and the status counts of the plans
+shown on the calendar (plans hidden by their switch are left out), above a
+time-ordered list of their sessions that a status narrows and a session opens in
+its week. On the month view a round button opens a sheet in place of the day
+agenda with the same combined progress and counts. The handle (tap or drag down),
+the button and Back close it, and 전체 학습 현황 열기 opens the page. With no plan
+shown both say so.
+
+The detail's ✎ renames the plan (1–40 characters, kept only on this device;
+clearing it restores 계획 N) and 🗑 deletes it: the plan disappears from the
+calendar with 실행 취소 for 8 s, and only then is it deleted from the server and
+this device. A failed deletion shows the plan again with the reason.
+
+수정 next to the exam date changes it (live plans only). A study session that
+ends after the new date and has no remaining minutes (done, or taken over by a
+linked follow-up) stays where it is, also after the exam. When no other session
+ends after the new date the exam date is saved at once; otherwise the server
+places those sessions again before the new date (`remaining_preview`), each with
+its remaining minutes (partly keeps only its rest, missed and unreported count in
+full), and the calendar shows the unsaved proposal, blinking, with the before and
+after exam dates. The kept sessions are named by `keep_after_exam_ids` on the
+saving `batch`, and while any stay, the preview and the result dialog say 「남은
+공부 시간이 없는 일정은 시험일 뒤에 있어도 그대로 둬요.」 적용하기
+saves the exam date and the placements together (`batch`). Both requests carry
+the plan's current server revision, read first from `GET /study-plans`; when the
+stored rows differ from the rows shown, nothing is sent. 적용하기 also checks
+that the placed sessions, their minutes and the kept sessions are still the ones
+previewed; if a report or follow-up changed meanwhile, nothing is sent and the
+date must be previewed again. The preview of 남은 진행도로 일정 다시 짜기 is
+checked the same way.
+
+남은 진행도로 일정 다시 짜기 on a live plan's detail uses the same preview: it
+places every session's remaining study (unreported counts as not done, partly
+keeps only its rest, done stays) again from now until the exam, shows the
+proposal on the calendar and saves it with 적용하기. Demo plans keep the
+previous remaining-study screen. Each session the server places again takes a new
+ID, so the credited minutes of the sessions it replaces stay in progress as carried
+minutes.
+
+`+` → 오늘의 일정 lists today's exam dates and entries; a study session's slider
+(or 못 했어요 / 일부 / 다 했어요) records its progress on release through the same
+local save as 공부 기록하기.
+
+`+` → 학습 일정 추가 adds one study session to a live plan: plan, topic (one of
+the plan's or typed), date, start and length. A time outside the study windows or
+over another calendar entry asks first (그래도 추가). 이 학습 일정 삭제 on a
+session's detail hides it at once with 실행 취소 for 8 s; only after that is the
+deletion sent, so undo needs no request and keeps the session's ID and report.
+Both use the revisioned `batch` mode (`additions`, `deletions`).
+
+Long-press a study session of an adjustable plan and drag it to move it; an
+unreported session can be picked up only until it starts, a reported one (done,
+partly or missed) at any time. Month view proposes the date under the finger and keeps the time; week and day
+views move it in 15-minute steps from its own time, also across days. Resting
+in a side zone for 0.8 s pages the calendar. The session blinks at its proposed
+place while the bottom sheet shows the target date, the before and after times,
+the date's entries in month view and cancel/confirm. Confirm is unavailable for
+a time in the past for an unreported session, before the preparation start,
+ending after the exam date or overlapping another study session of the plan. A
+reported session moves only within its own date: other dates are dimmed in month
+view and refused with 「기록한 일정은 같은 날 안에서만 옮길 수 있어요.」, and on its
+own date it may go to an earlier time that has already passed. Confirming sends
+the move through the same chosen-time flow as 시간 직접 옮기기, including the
+calendar overlap review and the one-time outside-window question; the sheet shows
+its progress. The destination and the source are checked again at the moment of
+sending: a destination in the past of a reported session is sent as one `batch`
+`moves` entry instead of the manual request, and an unreported session that has
+started meanwhile is refused with 「이미 시작한 일정은 기록한 뒤에 옮길 수 있어요.」.
+If that move would cut a longer study block so that a future block falls under
+30 minutes, 「30분보다 짧아지는 일정이 생겨요.」 lists each interval before anything
+is saved or sent; 옮기기 sends one `batch` with exactly that list as
+`confirm_shortened_sessions`, 취소 sends and saves nothing. 자동 수정하기 on the
+calendar suggests a time for a reported session only on its own date, including a
+time that has passed, and reads phone events from the day before so an event
+crossing midnight is respected. In month view,
+tap a date to see its sessions below the grid. Drag or tap the sheet handle to
+expand it and swipe across the sheet to page by day. Study entries show report
+status, with `!` on sessions with a current calendar conflict notice. 시험일
+marks an exam date. Use `?` for the legend and gestures. Back from a detail
+keeps the calendar view, date, sheet and scroll position. A new app process
+starts on today's month.
+
+With calendar read permission already granted, phone events appear in gray
+stripes and open read-only. Search matches topics across all dates for visible
+plans and phone titles within the range shown under the search box. The app
+reads the displayed year in year view and the displayed and neighboring
+periods in other views. The drawer explains when phone events are unavailable.
+Phone titles are held in memory for display, kept out of saved data, logs and
+requests, and cleared on permission loss or a failed read. Busy-time reads
+continue to use timing data only.
+
+**Creation.** Use `+` or the drawer's 학습 계획 생성. The `+` menu adds
+이어서 만들기 for an explicitly saved draft. The screens follow calendar-prototype's
+three stages (자격증 선택, 진단 평가, 시간·날짜 설정), with back and × in the
+toolbar: select 컴퓨터활용능력 2급 → choose current level and answer example
+questions → see the result → enter preparation start and exam dates → paint the
+weekly study time on the half-hour grid (a stroke from an empty cell paints, from
+a painted cell erases; a stroke changes only the windows it touches, so minute-exact
+windows elsewhere in the day stay as entered; drag the hour rail to scroll; 실행 취소
+restores the exact earlier windows for 6 s and disappears when the week, its
+source or the edited week changes or the day is edited another way;
+분 단위로 직접 입력하기 opens the exact window editor) with optional
+per-week changes (see [Study availability](#study-availability)) → generate a
+plan. The new plan opens on the calendar month of its first session, every
+session blinking, with 새 학습 계획 미리보기 below: 확정 keeps it; 취소 asks
+first and then deletes it from the server and this device (the plan is saved as
+soon as it is generated) and returns to 공부 시간 with every entered input and
+the earlier availability kept, no draft written; a failed or uncertain deletion
+keeps the preview with its message. The drawer and 저장된 계획 open the plan detail.
+Adjustment starts there:
 일정 조정하기 → 일정 조정 → mark one missed study session → see the updated
 plan, or move that session to a time you choose (시간 직접 옮기기); Back returns
 to the plan view. See [Plan adjustment](#plan-adjustment).
 Calendar reviews can also lead to a single-session move, opened in 일정 조정
 above the current screen (Back returns there), or a confirmed
 replacement of the selected plan. See [Calendar conflict review](#calendar-conflict-review).
-Both the new plan and a reopened saved plan let you record how each study session
-went (공부 기록하기); see [Study reports](#study-reports).
+A study session's page follows calendar-prototype: plan and topic with its
+status, a card with the date and time (날짜·시간 수정 opens the move on the
+calendar while the session can still move), the progress bar and 얼마나
+학습했나요? choices, which save the report at once, and 🗑 in the toolbar.
+After 일부 했어요 or 못 했어요 on a live plan, 남은 N분 이어서 공부하기 opens
+학습 일정 추가 prefilled with the topic, the remaining minutes and the first free
+time; the original session and its report stay, and the minutes added (at most
+the remaining ones) count as taken over from that session, and any minutes beyond
+that are new work. The
+offer after saving a report (see [Remaining study re-planning](#remaining-study-re-planning))
+is a different flow that replaces the session.
+Open a study session from the calendar or search to see its plan, topic, time,
+duration, and report. 공부 기록하기 uses the same editor as the plan view.
+Future unreported sessions show their record-from date. After an eligible
+report is saved, 나중에 or cancelling the follow-up returns to session detail.
+Finishing a follow-up also shows the added session's date and time there. Back
+to search restores the query and list position. See [Study reports](#study-reports).
 
 **Plan view (내 계획).** Below the heading, any demo disclosure, calendar notices
 and save alert, the week picker is followed by that week's totals
@@ -63,16 +227,17 @@ implemented.
   available/assigned time, and a link from an adjustment's original position to
   its destination. The HE branch's review rounds were not merged.
 - The topic budgets from `feat/p10-topic-budget` are merged. Diagnosed live
-  plans use every free minute in continuous stretches of at least 30 minutes.
-  The backend sets each date's total and splits it across topics by score. The
-  demo planner fills the same free minutes locally. Android displays the
+  plans use free time in continuous stretches of at least 30 minutes; with six
+  or more study dates the backend keeps recovery time and a final review (P9,
+  see [P9 v2 results](../docs/iter5-plan-quality/P9_V2_RESULTS.md)). The backend sets each date's total and splits it across
+  topics by score. The demo planner fills every such free minute locally. Android displays the
   returned study rows through the existing plan screen.
 - **Remaining study re-plan.** The [backend batch endpoint](../backend/FRONTEND_INTEGRATION_GUIDE.md#remaining-work-re-planning)
   is implemented on this branch. The Android flow is available for new and
-  reopened plans. Its review shows scheduled, actual and remaining minutes
-  before confirmation. Done rows contribute zero. Missed and unreported rows
-  contribute their scheduled duration. A partly completed 60-minute row with
-  20 minutes reported contributes 40 minutes. A reported positive remainder
+  reopened plans. Its review shows scheduled minutes, progress and remaining
+  minutes before confirmation. Done rows contribute zero. Missed and unreported
+  rows contribute their scheduled duration. A partly completed 60-minute row
+  reported at 40% contributes 36 minutes. A reported positive remainder
   gets a fresh row ID, with its prior report kept locally under the original
   ID. Placement uses the plan's saved calendar intervals and preserves all
   existing phone events. The UI distinguishes local save retry from
@@ -161,6 +326,11 @@ writers. Coverage includes:
   plan completion removing the draft. Fresh injected state exercises restoration.
 - Multiple windows per day, reordering and removal, and cancelling a window edit
   before changing between the recurring schedule and a one-week override.
+- One new window added to several weekdays at once, and an overlap on one chosen
+  day adding nothing while the dialog keeps its times and chips.
+- The selected week's dates and actions shown before the weekday list; replacing
+  one week's hours leaves the base and neighbouring weeks unchanged, and its
+  no-study and reset actions follow.
 - Calendar review before generation, disposal of late reads after cancellation,
   changed observations before dispatch, and fallback to previously imported busy
   rows when a fresh read fails.
@@ -329,7 +499,7 @@ about the model or the deployed server.
 | `live` | Yes | `GET /certifications/computer_specialist_level_2/questions` | `POST /study-plans` (OpenRouter `openai/gpt-6-luna`, server-side) | `POST /schedules/adjust`; `GET /study-plans` only to reload the selected plan |
 
 **Use `demo` for evaluation without a backend.** Its plans are a demonstration
-calculation, not backend or AI output. Demo workload: like a live plan, it
+calculation, not backend or AI output. Demo workload: it
 fills free stretches of at least 30 continuous minutes inside the entered
 windows and preparation period, outside imported busy rows. Adjacent topic
 blocks form one session and can each be shorter than 30 minutes. It splits
@@ -366,9 +536,9 @@ the live variant with:
 
 For a USB-connected device, run `adb reverse tcp:8000 tcp:8000` and set the
 build property to `http://127.0.0.1:8000/api/v1`. Debug builds allow cleartext
-HTTP to `10.0.2.2`, `127.0.0.1`, `localhost`, and the assigned deployment host
-`swpp26t02.147-46-242-174.sslip.io`. Release builds allow cleartext HTTP only
-to that deployment host. API keys stay in the backend; the app never calls the
+HTTP to `10.0.2.2`, `127.0.0.1`, `localhost`, and the legacy deployment host
+`swpp26t02.147-46-242-174.sslip.io`. Release builds allow no cleartext HTTP;
+the public API is `https://team2.swpp-2026-b.snu.ac.kr/api/v1`. API keys stay in the backend; the app never calls the
 model provider directly. The live API contract is unchanged by the model choice.
 
 The signed release APK for the public endpoint is built by the `Prod APK`
@@ -381,7 +551,7 @@ source commit with any result, since a local debug build is a different APK.
 A live debug build can target the public server directly:
 
 ```bash
-./gradlew :app:assembleLiveDebug -PlicensePlanner.apiBaseUrl=http://swpp26t02.147-46-242-174.sslip.io/api/v1 --no-daemon
+./gradlew :app:assembleLiveDebug -PlicensePlanner.apiBaseUrl=https://team2.swpp-2026-b.snu.ac.kr/api/v1 --no-daemon
 adb install -r app/build/outputs/apk/live/debug/app-live-debug.apk
 ```
 
@@ -398,17 +568,17 @@ guide](../deploy/README.md) for whether the public server enforces device tokens
 ### Live release builds
 
 Before packaging, `assembleLiveRelease` and `bundleLiveRelease` check
-`licensePlanner.apiBaseUrl`. It must be an absolute `http://` or `https://` URL
-with a host. HTTP is accepted only for a host that
-`app/src/release/res/xml/network_security_config.xml` permits for cleartext
-(currently `swpp26t02.147-46-242-174.sslip.io`). Host case, port, and a trailing
+`licensePlanner.apiBaseUrl`. It must be an absolute `https://` URL with a host;
+HTTP would be accepted only for a host that
+`app/src/release/res/xml/network_security_config.xml` permits for cleartext,
+and it currently permits none. Host case, port, and a trailing
 slash do not matter. Any HTTPS host is accepted; the build does not contact it,
 so passing does not prove that the server is reachable or its certificate valid.
-The default emulator URL, `localhost`, the raw server IP, and other HTTP hosts fail
-the build with the allowed host named. Debug and demo builds are not checked.
+The default emulator URL, `localhost`, the raw server IP, and every other HTTP URL
+fail the build. Debug and demo builds are not checked.
 
 ```bash
-./gradlew assembleLiveRelease -PlicensePlanner.apiBaseUrl=http://swpp26t02.147-46-242-174.sslip.io/api/v1
+./gradlew assembleLiveRelease -PlicensePlanner.apiBaseUrl=https://team2.swpp-2026-b.snu.ac.kr/api/v1
 ```
 
 Release signing uses four properties: `licensePlanner.releaseStoreFile`,
@@ -420,6 +590,104 @@ set, all four must be nonblank. Otherwise Gradle stops during configuration, for
 every task, and names the missing or blank properties without printing their
 values. Pass signing values only from a protected source such as CI secrets. The
 `Prod APK` workflow requires all four secrets and verifies the APK signature.
+
+**Version code.** `licensePlanner.versionCode` sets the packaged version code:
+a whole number from 1 to 2100000000, defaulting to 1 when unset. `0`, `abc` and
+other values stop the build before packaging and name the property. Android
+installs an update in place only with the same application ID and signing
+certificate and a higher code, so check the highest code already distributed
+before building a candidate, and confirm the result with
+`aapt2 dump badging <apk>`:
+
+```bash
+./gradlew assembleLiveRelease -PlicensePlanner.apiBaseUrl=https://team2.swpp-2026-b.snu.ac.kr/api/v1 -PlicensePlanner.versionCode=7
+```
+
+The `Prod APK` workflow passes `GITHUB_RUN_NUMBER` plus the repository variable
+`LIVE_VERSION_CODE_FLOOR` (1 when unset); for example run 40 gives 41, or 110
+with a floor of 70. A rerun keeps its run number and so its code, so start a new
+run for a fix build. Before going back to workflow builds after distributing a
+locally built APK, raise the floor to at least that APK's code. Keep the floor
+unchanged while rerunning a workflow.
+
+### Evaluator builds
+
+`assembleLiveEvaluator` builds the only variant with opt-in Firebase
+diagnostics, for Alpha/Beta testers. The variant uses the live application ID,
+release signing, the release network policy and the same API URL check as
+`assembleLiveRelease`. There is no demo evaluator. Its inputs are Gradle
+properties:
+
+- `licensePlanner.evaluatorFirebaseConfig`: path to the project's
+  `google-services.json`, which must stay outside the checkout. The build reads
+  it from that path and never copies it into the tree. `google-services.json`
+  is ignored in Git.
+- `licensePlanner.evaluatorPhase`: `alpha`, `beta` or `verify`, where `verify`
+  goes with the separate verification project.
+- `licensePlanner.evaluatorFeedbackUrl`: the HTTPS problem-report form. Required
+  for `beta`; Alpha and verification builds may omit it. Include any parameter
+  the form needs for prefilling (for a Google Form, the `viewform?usp=pp_url`
+  link).
+- `licensePlanner.evaluatorFeedbackBuildField` and
+  `licensePlanner.evaluatorFeedbackDeviceField`: the form's field IDs (for a
+  Google Form, `entry.<number>`) that receive the app version and build, and the
+  phone model and Android version. Required for `beta`; letters, digits, `.`,
+  `_` and `-` only.
+- `licensePlanner.evaluatorQa`: optional, `true` or `false` (default). `true`
+  adds `app/src/evaluatorQa/`, which puts QA crash and ANR triggers in the
+  participation dialog for stability-report checks on a test phone. Omitted or
+  `false`, the no-op `app/src/evaluatorDistribution/` is used instead. Builds
+  distributed to testers must omit it. A QA build needs its own reserved version
+  code, which must never be used for a distributed APK.
+
+A missing, unreadable or in-checkout config, an unknown phase, a non-HTTPS form
+URL, a Beta build without the form URL or either field ID, a field ID with other
+characters, or an `evaluatorQa` value other than `true` or
+`false` stops the build before packaging. The message
+names the property and never prints the config's contents. Pass the
+version-code and signing properties as for a live release:
+
+```bash
+./gradlew assembleLiveEvaluator \
+  -PlicensePlanner.apiBaseUrl=https://team2.swpp-2026-b.snu.ac.kr/api/v1 \
+  -PlicensePlanner.evaluatorFirebaseConfig=/path/outside/repo/google-services.json \
+  -PlicensePlanner.evaluatorPhase=alpha -PlicensePlanner.versionCode=<allocated code>
+```
+
+Without the release key, `-PlicensePlanner.evaluatorDebugSigning=true` signs the evaluator
+with the building machine's debug key instead (ignored when release signing is set). Such an APK
+installs only as a fresh install: it cannot update a release-signed app, nor a debug APK signed
+on another machine. Keep building later evaluator updates on the same machine so that its debug
+key stays the same.
+
+The Firebase Gradle plugins are applied only when an evaluator config is
+supplied, and the SDKs are evaluator-only dependencies. Demo, live debug and
+live release APKs therefore contain no Firebase classes, providers or collection
+metadata. Build them without the evaluator properties. The evaluator manifest
+starts with Analytics, advertising ID, SSAID, ad personalization and
+Crashlytics collection off. It removes `AD_ID`, `ACCESS_ADSERVICES_AD_ID` and
+`ACCESS_ADSERVICES_ATTRIBUTION` from the packaged manifest.
+
+Evaluator builds add a `테스트 참여 및 피드백` button at the end of the calendar's side panel. Its
+dialog holds the opt-in usage-diagnostics choice and any crash or ANR reports
+waiting for `보내기` or `삭제`. Beta builds also offer `문제 신고`: the dialog
+first shows the app version, build, phone model and Android version, which are
+the only details passed on. `신고 양식 열기` then opens the form in the browser
+with those values in the two configured fields. The tester reviews and submits
+the form there; the app submits and records nothing. If no app can open the
+form, the same details are shown as selectable text with `정보 복사`. Alpha and
+verification builds have no `문제 신고`; Alpha problems go on the observer
+sheet. A Beta build looks like this:
+
+```bash
+./gradlew assembleLiveEvaluator \
+  -PlicensePlanner.apiBaseUrl=https://team2.swpp-2026-b.snu.ac.kr/api/v1 \
+  -PlicensePlanner.evaluatorFirebaseConfig=/path/outside/repo/google-services.json \
+  -PlicensePlanner.evaluatorPhase=beta -PlicensePlanner.versionCode=<allocated code> \
+  -PlicensePlanner.evaluatorFeedbackUrl='<form prefill URL>' \
+  -PlicensePlanner.evaluatorFeedbackBuildField=entry.<build field> \
+  -PlicensePlanner.evaluatorFeedbackDeviceField=entry.<device field>
+```
 
 Planning calls the model synchronously and can take tens of seconds (request timeout
 120 s). The matching routes and JSON contract are documented in
@@ -559,6 +827,24 @@ match. Editing the form or a failed generation never removes an entry. The app
 never imports plans from the server; it reads the server's plan list only to
 reload one plan it already has (see below).
 
+**Saved-plan cards.** Each card in 저장된 계획 shows its number, the preparation
+and exam dates, a summary of the inputs that produced it, and its study-session
+count. The summary comes only from the plan's stored creation request, never its
+adjusted rows: base study days and weekly time (주 4일 · 주 6시간 30분), then
+캘린더 일정 N개 반영 when calendar events were applied and 주별 변경 N주 when weeks
+were replaced. A base week without windows reads 기본 시간 없음 instead of 주 0일.
+Older saved collections show the same summary, and listing them rewrites nothing.
+The summary wraps at large text sizes, and the whole card remains one tap target.
+
+**Making a new plan from a plan's inputs.** While a new plan's inputs are still
+held, its plan view offers 입력 바꿔 새 계획 만들기, which reopens those inputs at
+공부 시간. On that route the generate button reads 새 계획 만들기, with the note
+계획 N은 그대로 두고 새 계획을 만들어요 above it; editing inputs or going back
+through earlier steps keeps both. Generating adds a new numbered plan and leaves
+the source plan unchanged. Starting 계획 생성 from home, resuming or discarding a
+draft, or registering the new plan returns the button to 계획 만들기. The route is
+not saved, so after the process ends the step reads 계획 만들기 again.
+
 **Local storage.** The list is saved on the device, so it survives rotation,
 navigation, closing the app and process death. Each entry keeps its number,
 original creation request (dates, assessment, windows), current rows, CSV text
@@ -573,9 +859,13 @@ created before this storage existed, cannot be recovered from the server,
 whose list lacks the original creation inputs. Form input that was not
 explicitly saved as a draft, navigation and the moved-session tag are not saved.
 
-**Snapshot versions.** Saving writes snapshot version 6, which retains the next
-plan number even when the newest plan is deleted. Version 5 added plan-scoped
-timing-only conflict digests. Each entry keeps that plan's study-session reports (status and actual minutes) by study-row ID;
+**Snapshot versions.** Saving writes snapshot version 8, which retains the next
+plan number even when the newest plan is deleted. Version 8 adds three per-plan
+fields: the follow-up links (for each follow-up session, the source session, the
+minutes it took over and, while an add or delete request has no known outcome, a
+pending marker), the minutes carried from sessions that left the plan (by their
+old ID, with their topic) and the reassessment records, oldest first. Version 5 added plan-scoped
+timing-only conflict digests. Each entry keeps that plan's study-session reports (status and progress percent) by study-row ID;
 identical IDs in two plans never share a report, and a report whose row is no
 longer in the plan is kept but not shown as a current session's. Next to the
 entries, version 4 has an optional slot for one unfinished plan creation: the
@@ -621,10 +911,26 @@ outcome write fails, the result stays unsaved in memory and local retry writes t
 same plan plus draft removal without another generation. Ending the process before
 that succeeds restores the earlier saved draft, not the unsaved result or request.
 
-Versions 1 through 5 still load. Versions 1 and 2 load without reports, v3
-retains reports, v4 also retains drafts, and v5 retains conflict decisions.
-Older snapshots use the highest saved plan number plus one. The next save
-writes version 6. To downgrade after a version 6 save, use a compatible backup.
+Versions 1 through 7 still load. Versions 1 and 2 load without reports, v3
+retains reports, v4 also retains drafts, v5 retains conflict decisions, and v6
+retains the next plan number. Older snapshots without that number use the
+highest saved plan number plus one; plan numbers, the saved draft and kept
+conflict decisions of a version 6 file load unchanged. Versions 1 to 7 load
+with no follow-up links, no carried minutes and no reassessment records, so
+their progress figures are unchanged. The next save writes version 8.
+Version 3 to 6 reports saved actual minutes, so they convert when
+loaded: 다 했어요 becomes 100% and 못 했어요 0%, and 일부 했어요 becomes its
+actual minutes ÷ the row's scheduled minutes as a percent, rounded to the
+nearest whole percent and kept between 1% and 99%. For example, 20 minutes on
+a 60-minute row shows 33%, and 75 minutes shows 99%. These percents are
+estimates of the earlier effort as progress. A 일부 했어요 report whose row is
+no longer in the plan keeps its minutes, is neither shown nor counted, and
+converts the same way if a validated reload or adjustment restores that row.
+Loading does not rewrite the file. Downgrading is not supported: an older build
+cannot open plans saved as version 8, and using one requires clearing the
+app's data, which deletes its saved plans and draft. A version 8 file whose
+three fields are missing or invalid, and a version before 8 that has them, fails
+to load like any other corruption.
 
 To delete a plan, scroll to 「계획 삭제」 in its plan view and confirm. Live
 mode removes the server copy before saving the removal on this device. Demo
@@ -803,9 +1109,24 @@ read-only text (기존 공부 시간 · 60분 (그대로 유지)), and a preview
 at the session's current time; 이 시간으로 옮기기 stays disabled
 (날짜나 시작 시간을 바꿔 주세요) until another time is chosen. Back or the top-bar
 arrow discards the draft without a request and returns to the same plan,
-week and selection. While the request runs, back and every action are held
+week and selection. While the request runs, every action is held
 (옮기는 중…), and rotation keeps the draft and the request without sending it
 again, because the draft lives in the ViewModel.
+
+**Leaving a sending move.** Once a live move has been sent (its
+unresolved-request snapshot is saved), system Back and the top-bar arrow stay
+available and ask 기다리지 않고 나갈까요? (이미 서버에 반영됐을 수 있어요. 나가면 최신
+계획을 불러온 뒤에 다시 조정할 수 있어요.). 계속 기다리기, or dismissing the dialog,
+keeps the editor sending; the response is then handled as below. The dialog
+survives rotation, and nothing is sent again. 기다리지 않고 나가기 stops waiting
+without cancelling anything on the server: the editor closes to 일정 조정 in
+the reload-required state, with the moved session as its target, exactly as
+for a lost response. No success, rollback or new time is shown, the plan is
+saved on the device in that state, and other saved plans are unchanged. A
+response that arrives later, success or failure, is ignored: it changes no
+rows and saves nothing. 최신 계획 불러오기 then shows the server's saved rows, and
+a session and time must be chosen again. Before the snapshot is saved, Back is
+still held. Demo moves finish locally and never show the dialog.
 
 The app first sends the chosen time without the exception. If the time is
 otherwise valid but outside the plan's study windows, the screen asks
@@ -876,9 +1197,9 @@ message in [Validation errors](#validation-errors). The current app then shows
 이 계획에는 시험일 정보가 저장되어 있지 않아요. 홈의 '계획 생성'에서 새 계획을
 만든 뒤 그 계획에서 조정해 주세요. in the existing error panel. Every plan, its rows,
 the selection and the original inputs stay as they were, and nothing is sent
-automatically. 다시 시도 follows the usual rules and gets the same answer; Back
-returns to the plan view and then the list, and Home's 계획 생성 is the way
-forward. Old plans stay viewable.
+automatically. 다시 시도 gets the same answer. Back returns through the plan
+view to the screen it was opened from. To start a new plan, use 학습 계획 생성
+from the calendar's `+` menu or drawer. Old plans stay viewable.
 Earlier app releases do not know this message and show the general
 요청 정보를 확인하지 못했어요 instead; only an app update changes that.
 
@@ -931,8 +1252,21 @@ The editor provides start and end time pickers. An earlier end belongs to the
 following day and is labeled 다음 날; equal times disable 확인. 확인 applies
 both times together, while 취소 or Back keeps the entered list. 삭제 removes
 only its identified window, promoting the next one when necessary. Removing
-the final window leaves that weekday empty. Week-specific actions appear side
-by side above the weekday list.
+the final window leaves that weekday empty.
+
+**Several weekdays at once.** When 시간대 추가 opens a new window, the dialog
+also shows a row of weekday chips (같은 시간에 공부할 요일). The opened weekday
+is always on and cannot be turned off; the other days start off. The duration
+note names the chosen days, for example 공부 시간 1시간 30분 · 월·수·금 3일에
+추가. 확인 adds the same window to every chosen weekday in the opened scope:
+the base week, or only the replacement week being edited. If any new window
+would overlap another effective window (including an overnight spill into the
+next day, the Sunday/Monday spill and a replaced week's neighbours), nothing
+is added. The dialog stays open with its times and chosen days, marks the
+overlapping chips and names them (for example 수요일과 겹쳐요). Changing a
+time or a chip clears that message. With only the opened day chosen, it adds
+that one window as before, and the screen's usual overlap message applies.
+Editing an existing window shows no chips and changes only that window.
 
 Every base and replacement-week window participates in totals, validation,
 requests and creation drafts. Dialog targets retain their weekday, week and
@@ -940,7 +1274,11 @@ captured list. Changing week cannot apply a pending edit to another window.
 
 **Weeks.** With valid dates, a Monday-based week picker (`N / M주`) covers the
 weeks from the preparation start to the day before the exam; other weeks cannot be
-shown or changed. Each week is one of:
+shown or changed. The picker sits in an outlined group directly under the
+heading, ahead of any carried-in time and the weekday list. The group also holds
+a line saying which hours the selected week uses (이번 주는 기본 시간을 사용해요,
+이번 주는 이 주에만 정한 시간을 사용해요 or 이번 주는 공부하지 않도록 정했어요)
+and that week's two actions, stacked. Each week is one of:
 
 - 기본 시간 (no change for that week): 매주 기본 시간 changes the recurring
   base for every such week.
@@ -1438,16 +1776,21 @@ once its week is shown again (for example after changing weeks or reopening the
 plan). A session that already has a report keeps it and stays editable, even
 after an adjustment or move places it on a later date.
 
-The editor shows the plan, topic, scheduled time and planned duration, then the
-status (다 했어요 / 일부 했어요 / 못 했어요; none is preselected for a new report) and
-the actual minutes as a separate field. 다 했어요 suggests the planned minutes;
-both 다 했어요 and 일부 했어요 accept any positive whole number of minutes, including
-more than planned; 못 했어요 disables the field and saves 0. Invalid entries show
-an error and keep the saved report. 기록 저장하기 / 기록 수정하기 saves explicitly
-and returns to the plan unless the saved report offers a follow-up. 취소 or back
-writes nothing before saving. Rows show the saved status
-and actual minutes (for example 다 했어요 · 실제 20분) apart from the scheduled
-duration.
+The editor shows the plan, topic, scheduled time and planned duration, then a
+진행률 bar with a typed percent field beside it (whole numbers 0 to 100), then
+the status (다 했어요 / 일부 했어요 / 못 했어요). A new report opens at 0% with no
+status selected. 다 했어요 sets 100% and 못 했어요 sets 0%; 일부 했어요 keeps a
+value from 1% to 99% and sets 50% from 0% or 100%. Any bar or field input
+selects the status for its value, even when the value does not change: 100% is
+다 했어요, 0% is 못 했어요 and anything between is 일부 했어요. So tapping the bar
+at 0%, typing 0, or a TalkBack decrease at 0% records 못 했어요, while only
+focusing the field selects nothing. The app does not ask for actual minutes.
+Invalid entries (blank, above 100, negative, decimal or text) show an error
+beside the field, a missing status shows an error beside the status choices,
+and either keeps the saved report. 기록 저장하기 / 기록 수정하기 saves explicitly
+and returns to the plan or session detail unless the saved report offers a follow-up. 취소 or back
+writes nothing before saving. Rows show the saved status and percent (for
+example 일부 · 40%) apart from the scheduled duration.
 
 If the save fails, the editor says 공부 기록을 저장하지 못했어요 and offers
 다시 저장하기; after closing it, the row shows the edit with 저장 안 됨 and the plan
@@ -1459,9 +1802,16 @@ skip (이미 아는 내용이에요) action and no history of earlier reports.
 ## Remaining study re-planning
 
 Saving **못 했어요** or **일부 했어요** on a ready plan with entered study windows
-offers **빈 시간에 이어서 공부하기** when that topic has minutes left. Saving the
+offers **빈 시간에 이어서 공부하기** when that session has minutes left: its
+scheduled minutes less the reported percent of them, less any minutes that a
+follow-up session already took over. Saving the
 report reads no calendar and sends no request. **나중에** returns to the plan
-with the report saved and the schedule unchanged.
+view or session detail where the editor was opened, with the report saved and
+the schedule unchanged.
+
+This offer replaces the session with a fresh row for the remainder. It is not the
+session page's 남은 N분 이어서 공부하기 (live plans only), which keeps the session
+and adds one session for its rest through the add request.
 
 Opening the offer checks calendar read access and lists up to three times on
 different dates in the usual study band before the exam. Each suggestion shows
@@ -1480,8 +1830,8 @@ uses the save and reload behavior below. Calendar export stays separate.
 The plan view of a generated or reopened plan offers **남은 공부 다시 계획하기**
 (일정 조정 does not) independently
 of single-session movement and reporting. Its scrollable review identifies the
-selected plan, each current study row's status and planned/actual/remaining
-minutes, and the total. Cancel writes nothing. A zero total shows
+selected plan, each current study row's status and planned minutes, progress and
+remaining minutes, and the total. Cancel writes nothing. A zero total shows
 다시 배치할 남은 공부가 없어요 with no request or save. Explicit confirmation
 (**남은 공부 다시 배치하기**) submits exactly one batch. The result lists the
 accepted session count/minutes and complete dated times; 계획 보기 returns to
@@ -1539,26 +1889,34 @@ and requires a fresh review. Lost/malformed responses, conflicts and server/stor
 failures require explicit selected-plan reload, with no mutation replay after
 restart. Accepted rows show saving, saved, or unsaved accurately; **다시 저장하기**
 retries only that captured local snapshot and settles only its matching result.
-Existing v1–v5 collections still load without rewriting; explicit saves use v5.
+Existing v1–v7 collections still load without rewriting; explicit saves use v8.
 Replaced partly/missed source reports remain stored under their old IDs and leave
-the current schedule. The fresh remainder starts unreported. Calendar copies need
+the current schedule, and the minutes they had credited stay in progress as
+carried minutes. The fresh remainder starts unreported. Calendar copies need
 the existing separate export flow and are never synchronized by this action.
 
 ## Remaining study calculation
 
 Remaining work uses each current study row's scheduled whole minutes: done → 0,
-missed or unreported → the full duration, partly → max(planned − actual, 0).
-A done/20, partly/20, missed/0 and unreported set of four 60-minute rows contributes
-0 + 40 + 60 + 60 = 160 minutes. Partial effort at or above the planned time
-contributes zero without changing the report. Overdue, in-progress and future
+missed or unreported → the full duration, partly → planned × (100 − percent) ÷ 100
+rounded up to whole minutes, in every case less the minutes that follow-up
+sessions took over and never below zero. A done (100%), partly 25%, missed (0%) and unreported
+set of four 60-minute rows contributes 0 + 45 + 60 + 60 = 165 minutes, and a
+45-minute row at 33% contributes 31. A partly report never leaves zero: at 99% a
+60-minute row leaves 1 minute and a 120-minute row leaves 2. This includes older
+reports that were converted from actual minutes at or above the planned time,
+which used to leave nothing and now leave that remainder. The remainder is
+placed only under the existing short-remainder rules. Overdue, in-progress and future
 unreported rows all contribute their full duration; external rows and reports for
 absent rows contribute nothing.
 
-Unreported rows retain their IDs. Positive reported remainders receive fresh IDs
-above current study rows and all historical report and calendar acknowledgment
-keys. Reports and acknowledgment maps stay under their original IDs; new rows
+In this calculation (the demo screen and the offer after a report) unreported rows
+retain their IDs; the live plan-view re-plan gives every placement a fresh ID.
+Positive reported remainders receive fresh IDs above current study rows, all
+historical report and calendar acknowledgment keys, and the IDs of follow-up
+links and carried minutes. Reports and acknowledgment maps stay under their original IDs; new rows
 start unreported. Re-planning an unreported remainder uses its current duration,
-so previous actual minutes are not subtracted again. Unsupported durations or
+so previous progress is not subtracted again. Unsupported durations or
 exhausted numeric IDs are refused visibly.
 
 The local demo batch places complete sessions in source start/end/numeric-ID
@@ -1584,7 +1942,8 @@ first diagnostic and as neither an official nor a validated assessment, and
 each question offers 모르겠음. **결과 보기** needs every answer. The results
 show each question's answer, correct answer and explanation, and each topic as
 **처음 진단 N%** → **이번 진단 M%**, with no pass or mastery prediction. Results
-are discarded on leaving; no reassessment history is kept.
+are discarded on leaving unless the update is confirmed; a confirmed update is
+kept as a record in the plan's 재진단 기록 (see the plan detail above).
 
 **남은 공부에 반영해 보기** previews the change without saving it. Only future
 unreported study rows change, and only their topics: dates, times and total
@@ -1671,8 +2030,9 @@ older servers show **서버 업데이트가 필요해요** and never substitute 
 - Unsaved form edits are held in memory. An explicitly saved creation draft and
   the generated-plan list can be reopened on the same device.
 - Live plans pass through the OpenRouter Luna model, but with the 18 reviewed
-  questions it decides neither the amount nor the dates: the backend fills every
-  usable entered minute and splits it by score. A model failure or timeout still
+  questions it decides neither the amount nor the dates: the backend sets each
+  date's minutes from the usable entered time, keeping P9 recovery time on plans
+  with six or more study dates, and splits them by score. A model failure or timeout still
   fails generation, and unreviewed questions still need model classification.
 - Demo plans follow the local rule in [Flavors](#flavors). They fill every free
   minute and are not an estimate of the preparation the exam needs. The
@@ -1681,6 +2041,13 @@ older servers show **서버 업데이트가 필요해요** and never substitute 
   in [Validation errors](#validation-errors), with retry and “입력 수정하기”. It
   does not open the demo shortfall screen; the warning-origin exam-date editor
   remains demo-only.
+- Open question: whether learners mean the entered study time as a limit or a
+  target, and how they prefer work spread across weekdays. Plans currently
+  use the usable entered time, less P9 recovery time where it applies; user
+  testing has not settled this.
+- Proven insufficient time is explained only in the free-text 422
+  `error.message`; whether to add structured shortfall fields to the API is
+  undecided.
 - Validation wording depends on the backend's free-text `error.message`. If that
   text changes, the app shows the neutral fallback until the mapping is updated.
 - The app shows them under “계획 요약” in a plain gray box, without the AI tag, so the label does not claim model authorship.

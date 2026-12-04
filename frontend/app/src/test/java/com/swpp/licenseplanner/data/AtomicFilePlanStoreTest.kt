@@ -89,21 +89,21 @@ class AtomicFilePlanStoreTest {
         return SessionPlan(ordinal, request, demo, StudyPlanResponse(rows, "csv", null, file), file, checkIns = mapOf(*reports))
     }
 
-    private val partly45 = StudyCheckIn(StudyCheckInStatus.Partly, 45)
-    private val done20 = StudyCheckIn(StudyCheckInStatus.Done, 20)
+    private val partly50 = StudyCheckIn(StudyCheckInStatus.Partly, 50)
+    private val done20 = StudyCheckIn(StudyCheckInStatus.Done, 100)
     private val missed = StudyCheckIn(StudyCheckInStatus.Missed, 0)
 
     /** Two plans sharing study IDs; the first awaits a reload and keeps a report for a row it no longer shows. */
     private val earlier = PlanSnapshot(
         listOf(
-            plan(1, demo = false, "study-1" to partly45, "study-9" to done20).copy(recovery = PlanRecovery.ReloadRequired, recoveryScheduleId = "study-2"),
+            plan(1, demo = false, "study-1" to partly50, "study-9" to done20).copy(recovery = PlanRecovery.ReloadRequired, recoveryScheduleId = "study-2"),
             plan(2, demo = false, "study-1" to missed),
         ),
     )
     private val later = PlanSnapshot(
         listOf(
             earlier.plans[0],
-            plan(2, demo = false, "study-1" to done20, "study-2" to partly45),
+            plan(2, demo = false, "study-1" to done20, "study-2" to partly50),
             plan(3, demo = false),
         ),
     )
@@ -115,6 +115,13 @@ class AtomicFilePlanStoreTest {
 
     private fun encoded(snapshot: PlanSnapshot, scope: String = liveX) = PlanSnapshotCodec.encode(snapshot, scope).encodeToByteArray()
 
+    /** Reports as an earlier build saved them: minutes of the 30-minute row or of a row no longer shown. */
+    private fun String.asMinutes() = replace("\"percent\":50", "\"actual_minutes\":15").replace("\"percent\":100", "\"actual_minutes\":20")
+        .replace("\"percent\":0", "\"actual_minutes\":0")
+
+    /** An entry as a build before version 8 wrote it, without the progress and history fields. */
+    private fun String.withoutProgressFields() = replace(",\"follow_ups\":{},\"carried_work\":{},\"reassessments\":[]", "")
+
     @Test fun reportsAreReplacedWithTheWholeCollection() = runTest {
         val first = store(liveX)
         assertEquals(PlanStoreLoad.Loaded(PlanSnapshot.EMPTY), first.load())
@@ -125,7 +132,7 @@ class AtomicFilePlanStoreTest {
         assertArrayEquals(encoded(later), atomic(liveX).baseFile.readBytes())
         val restored = (store(liveX).load() as PlanStoreLoad.Loaded).snapshot
         assertEquals(later, restored)
-        assertEquals(partly45, restored.plans[0].checkInFor("study-1"))
+        assertEquals(partly50, restored.plans[0].checkInFor("study-1"))
         assertEquals(done20, restored.plans[1].checkInFor("study-1"))
         assertEquals(done20, restored.plans[0].checkIns["study-9"])
         assertEquals(PlanRecovery.ReloadRequired, restored.plans[0].recovery)
@@ -213,7 +220,7 @@ class AtomicFilePlanStoreTest {
     }
 
     @Test fun unusableSavedDataIsNotOverwrittenWithReports() = runTest {
-        val unsupported = String(encoded(earlier)).replaceFirst("\"version\":6", "\"version\":7").encodeToByteArray()
+        val unsupported = String(encoded(earlier)).replaceFirst("\"version\":8", "\"version\":9").encodeToByteArray()
         val cases = mapOf(
             "unsupported version" to (unsupported to PlanLoadFailure.Unsupported),
             "malformed" to ("{\"version\":3,".encodeToByteArray() to PlanLoadFailure.Malformed),
@@ -324,8 +331,8 @@ class AtomicFilePlanStoreTest {
         val cases = mapOf(
             "unknown step" to (text.replaceFirst("\"step\":\"questions\"", "\"step\":\"generate\"") to PlanLoadFailure.Malformed),
             "cursor past the end" to (text.replaceFirst("\"question_index\":0", "\"question_index\":4") to PlanLoadFailure.Invalid),
-            "draft in version 3" to (text.replaceFirst("\"version\":6", "\"version\":3").replace(Regex(",\"next_plan_ordinal\":[0-9]+"), "").replace("\"kept_conflicts\":{},", "").replace(",\"kept_conflicts\":{}", "") to PlanLoadFailure.Invalid),
-            "unsupported version" to (text.replaceFirst("\"version\":6", "\"version\":7") to PlanLoadFailure.Unsupported),
+            "draft in version 3" to (text.replaceFirst("\"version\":8", "\"version\":3").withoutProgressFields().asMinutes().replace(Regex(",\"next_plan_ordinal\":[0-9]+"), "").replace("\"kept_conflicts\":{},", "").replace(",\"kept_conflicts\":{}", "") to PlanLoadFailure.Invalid),
+            "unsupported version" to (text.replaceFirst("\"version\":8", "\"version\":9") to PlanLoadFailure.Unsupported),
         )
         for ((case, value) in cases) {
             val (savedText, reason) = value
@@ -343,7 +350,7 @@ class AtomicFilePlanStoreTest {
     }
 
     @Test fun loadingAnEarlierVersionDoesNotRewriteIt() = runTest {
-        val legacy = String(encoded(earlier)).replaceFirst("\"version\":6", "\"version\":3").replace(Regex(",\"next_plan_ordinal\":[0-9]+"), "").replace("\"kept_conflicts\":{},", "").replace(",\"kept_conflicts\":{}", "").encodeToByteArray()
+        val legacy = String(encoded(earlier)).replaceFirst("\"version\":8", "\"version\":3").withoutProgressFields().asMinutes().replace(Regex(",\"next_plan_ordinal\":[0-9]+"), "").replace("\"kept_conflicts\":{},", "").replace(",\"kept_conflicts\":{}", "").encodeToByteArray()
         val file = atomic(liveX)
         file.baseFile.writeBytes(legacy)
         assertTrue(file.baseFile.setLastModified(1_000_000L))

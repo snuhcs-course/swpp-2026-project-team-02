@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       api_base_url:
-        description: Optional live API base URL override (HTTPS, or HTTP only for the release-allowlisted host); otherwise LIVE_API_BASE_URL is used.
+        description: Optional live API base URL override (HTTPS, e.g. https://team2.swpp-2026-b.snu.ac.kr/api/v1); otherwise LIVE_API_BASE_URL is used.
         required: false
         type: string
   push:
@@ -35,6 +35,9 @@ jobs:
       KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
       KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
       KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      # Raise this repository variable to at least the highest locally distributed version code
+      # before returning to workflow builds; a rerun keeps its run number and so its code.
+      VERSION_CODE_FLOOR: ${{ vars.LIVE_VERSION_CODE_FLOOR }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,6 +62,12 @@ jobs:
           test -n "$KEYSTORE_PASSWORD" || { echo "ANDROID_KEYSTORE_PASSWORD is required"; exit 1; }
           test -n "$KEY_ALIAS" || { echo "ANDROID_KEY_ALIAS is required"; exit 1; }
           test -n "$KEY_PASSWORD" || { echo "ANDROID_KEY_PASSWORD is required"; exit 1; }
+          floor="${VERSION_CODE_FLOOR:-1}"
+          [[ "$floor" =~ ^[1-9][0-9]{0,9}$ ]] || { echo "LIVE_VERSION_CODE_FLOOR must be a positive whole number; got '$floor'"; exit 1; }
+          version_code=$(( GITHUB_RUN_NUMBER + floor ))
+          (( version_code <= 2100000000 )) || { echo "Version code $version_code exceeds 2100000000"; exit 1; }
+          echo "Version code: run $GITHUB_RUN_NUMBER + floor $floor = $version_code"
+          echo "VERSION_CODE=$version_code" >> "$GITHUB_ENV"
 
       - name: Restore signing keystore
         shell: bash
@@ -73,6 +82,7 @@ jobs:
         run: >-
           ./gradlew --no-daemon assembleLiveRelease
           -PlicensePlanner.apiBaseUrl="$API_BASE_URL"
+          -PlicensePlanner.versionCode="$VERSION_CODE"
           -PlicensePlanner.releaseStoreFile="$RUNNER_TEMP/licenseplanner-release.jks"
           -PlicensePlanner.releaseStorePassword="$KEYSTORE_PASSWORD"
           -PlicensePlanner.releaseKeyAlias="$KEY_ALIAS"

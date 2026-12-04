@@ -107,7 +107,7 @@ process:
 
 | POST route | Per token | Per client IP | Whole server |
 | --- | ---: | ---: | ---: |
-| `/study-plans` | 3 | 12 | 24 |
+| `/study-plans` | 10 | 60 | 120 |
 | `/schedules/adjust` (reassessment previews) | 12 | 40 | 60 |
 | `/schedules/adjust` (manual, batch, remaining, remaining_preview) | 60 | 240 | 600 |
 | `/schedules/adjust` (automatic, reassessment commits and other modes) | 12 | 40 | 60 |
@@ -718,7 +718,12 @@ earlier than the latest of the preparation start, `replan_from` and the
 server's next Asia/Seoul minute, and ends by the exam timestamp. Touching rows
 are not overlaps; existing overlaps among unselected rows are kept. Placement is
 the same rule set as the schedule-adjuster README describes; it never splits a
-session.
+session. When at least six usable dates remain before the exam, it first keeps
+the recovery time of a new plan free (the last 60 minutes, else 30, of the last
+continuous study interval, and every fourth usable date before the final window).
+If the batch does not fit that way it keeps only the tail free, then nothing, so
+a request that fits without recovery time still succeeds. Confirmed destinations
+(`new_start_date`) are not restricted.
 
 Success returns `schedules`, `schedule_csv`, the same file identity and URL,
 the retained `availability_snapshot`, `action` `replanned_remaining`, a Korean
@@ -917,7 +922,7 @@ Batch `remaining` object: `replan_from` and `sources` follow the preview rules. 
 }
 ```
 
-Example preview response (`availability_snapshot`, `schedules` and `schedule_csv` shortened). 120 minutes cannot fit in one 90-minute window, so the source is split into the earliest free 90-minute piece and a 30-minute piece after `study-4`.
+Example preview response (`availability_snapshot`, `schedules` and `schedule_csv` shortened). 120 minutes cannot fit in one 90-minute window, so the source is split into pieces of at most 60 minutes (here 60, 30 and 30). A period with at least six usable dates also keeps its recovery time free (the last 60 minutes before the exam and every fourth usable date), as this example's period does, and the pieces avoid it unless the batch fits no other way.
 
 ```json
 {
@@ -928,13 +933,14 @@ Example preview response (`availability_snapshot`, `schedules` and `schedule_csv
   "preparation_start": "2026/11/16/00/00",
   "availability_snapshot": {"weekly_availability": {"monday": [{"start": "19:00", "duration_minutes": 90, "end": "20:30"}]}, "availability_overrides": {}},
   "placements": [
-    {"schedule_id": "study-10", "source_schedule_id": "study-7", "start_date": "2026/11/20/19/00", "end_date": "2026/11/20/20/30", "topic": "정보 보안"},
-    {"schedule_id": "study-11", "source_schedule_id": "study-7", "start_date": "2026/11/21/20/00", "end_date": "2026/11/21/20/30", "topic": "정보 보안"}
+    {"schedule_id": "study-10", "source_schedule_id": "study-7", "start_date": "2026/11/20/19/00", "end_date": "2026/11/20/20/00", "topic": "정보 보안"},
+    {"schedule_id": "study-11", "source_schedule_id": "study-7", "start_date": "2026/11/20/20/00", "end_date": "2026/11/20/20/30", "topic": "정보 보안"},
+    {"schedule_id": "study-12", "source_schedule_id": "study-7", "start_date": "2026/11/22/20/00", "end_date": "2026/11/22/20/30", "topic": "정보 보안"}
   ],
-  "schedules": [{"schedule_id": "study-10", "start_date": "2026/11/20/19/00", "end_date": "2026/11/20/20/30", "topic": "정보 보안"}],
+  "schedules": [{"schedule_id": "study-10", "start_date": "2026/11/20/19/00", "end_date": "2026/11/20/20/00", "topic": "정보 보안"}],
   "schedule_csv": "schedule_id,start_date,end_date,topic\n...",
   "action": "remaining_preview",
-  "agent_summary": "남은 공부 1개, 총 120분을 일정 2개로 나눠 배치할 수 있어요.",
+  "agent_summary": "남은 공부 1개, 총 120분을 일정 3개로 나눠 배치할 수 있어요.",
   "tool_calls": []
 }
 ```
@@ -957,8 +963,9 @@ The learner moved `study-11` to the freed 11/23 slot and keeps `study-5`, which 
     "replan_from": "2026/11/20/12/00",
     "sources": [{"schedule_id": "study-7", "remaining_minutes": 120}],
     "placements": [
-      {"schedule_id": "study-10", "source_schedule_id": "study-7", "start_date": "2026/11/20/19/00", "end_date": "2026/11/20/20/30"},
-      {"schedule_id": "study-11", "source_schedule_id": "study-7", "start_date": "2026/11/23/19/00", "end_date": "2026/11/23/19/30"}
+      {"schedule_id": "study-10", "source_schedule_id": "study-7", "start_date": "2026/11/20/19/00", "end_date": "2026/11/20/20/00"},
+      {"schedule_id": "study-11", "source_schedule_id": "study-7", "start_date": "2026/11/23/19/00", "end_date": "2026/11/23/19/30"},
+      {"schedule_id": "study-12", "source_schedule_id": "study-7", "start_date": "2026/11/22/20/00", "end_date": "2026/11/22/20/30"}
     ]
   },
   "busy_intervals": [{"start_date": "2026/11/25/19/00", "end_date": "2026/11/25/20/00"}]

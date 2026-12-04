@@ -45,10 +45,18 @@ class GeneratedPlanReassessmentTest {
             "self_assessment" to JsonPrimitive(""), "study_days_per_week" to JsonPrimitive(5))))
         val original = ApiJson.decodeFromJsonElement<StudyPlanResponse>(fixture.getValue("generated"))
         val clock = requireNotNull(WireDateTime.parseOrNull(fixture.getValue("replan_from").jsonPrimitive.content))
-        val reports = fixture.getValue("check_ins").jsonObject.mapValues { (_, item) ->
+        // The shared backend fixture records actual minutes; the app stores progress percent.
+        val reports = fixture.getValue("check_ins").jsonObject.mapValues { (id, item) ->
             val record = item.jsonObject
-            StudyCheckIn(StudyCheckInStatus.valueOf(record.getValue("status").jsonPrimitive.content),
-                record.getValue("actualMinutes").jsonPrimitive.int)
+            val status = StudyCheckInStatus.valueOf(record.getValue("status").jsonPrimitive.content)
+            val row = original.schedules.single { it.scheduleId == id }
+            val scheduled = java.time.Duration.between(requireNotNull(WireDateTime.parseOrNull(row.startDate)),
+                requireNotNull(WireDateTime.parseOrNull(row.endDate))).toMinutes()
+            when (status) {
+                StudyCheckInStatus.Done -> StudyCheckIn(status, 100)
+                StudyCheckInStatus.Missed -> StudyCheckIn(status, 0)
+                StudyCheckInStatus.Partly -> StudyCheckIn.partlyFromMinutes(record.getValue("actualMinutes").jsonPrimitive.int, scheduled)
+            }
         }
         if (filename == "generated_plan_reassessment.json") {
             assertTrue(reports.values.any { it.status == StudyCheckInStatus.Done })

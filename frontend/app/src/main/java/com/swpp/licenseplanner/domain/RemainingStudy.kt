@@ -32,10 +32,10 @@ object RemainingStudy {
         fun suffix(id: String): Long = requireNotNull(studyId.matchEntire(id)?.groupValues?.get(1)?.toLongOrNull()) {
             "공부 일정 번호를 처리할 수 없어요."
         }
-        var next = (current.map { suffix(it.scheduleId) } +
-            (plan.checkIns.keys + plan.keptConflicts.keys).mapNotNull {
-                if (studyId.matches(it)) suffix(it) else null
-            }).maxOrNull() ?: 0L
+        current.forEach { suffix(it.scheduleId) }
+        var next = plan.highestReservedStudyNumber()
+        val taken = plan.followUps.values.filter { it.pending != FollowUpPending.ADD && it.minutes > 0 }
+            .groupBy { it.source }.mapValues { (_, links) -> links.sumOf { it.minutes.toLong() } }
         val sorted = current.filter { onlyScheduleId == null || it.scheduleId == onlyScheduleId }
             .sortedWith(compareBy<ScheduleRow> { it.startDate }.thenBy { it.endDate }.thenBy { suffix(it.scheduleId) })
         var total = 0L
@@ -47,11 +47,13 @@ object RemainingStudy {
             val planned = duration.toInt()
             val report = plan.checkInFor(row.scheduleId)
             require(report == null || report.isValid) { "공부 기록을 읽을 수 없어요." }
-            val remaining = when (report?.status) {
-                StudyCheckInStatus.Done -> 0
-                StudyCheckInStatus.Partly -> (planned - report.actualMinutes).coerceAtLeast(0)
-                StudyCheckInStatus.Missed, null -> planned
+            val percent = when (report?.status) {
+                StudyCheckInStatus.Done -> 100
+                StudyCheckInStatus.Partly -> report.percent
+                StudyCheckInStatus.Missed, null -> 0
             }
+            val linked = (taken[row.scheduleId] ?: 0L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            val remaining = StudyMinutes.remaining(planned, percent, linked)
             total = Math.addExact(total, remaining.toLong())
             val replacement = if (remaining > 0 && report != null) "study-${Math.incrementExact(next).also { next = it }}" else row.scheduleId
             RemainingContribution(row, report, planned, remaining, replacement)
@@ -81,14 +83,14 @@ object RemainingStudy {
             var placed: ScheduleRow? = null
             while (date.atStartOfDay() < exam && placed == null) {
                 for (window in context.windowsFor(date)) {
-                    var start = maxOf(lower, window.start)
+                    var start = gridStart(maxOf(lower, window.start), candidate)
                     val until = minOf(exam, window.end)
                     while (start.plusMinutes(contribution.remainingMinutes.toLong()) <= until) {
                         val end = start.plusMinutes(contribution.remainingMinutes.toLong())
                         val busy = PlanGrouping.sessions(candidate)
                         val blockers = busy.filter { it.start < end && start < it.end }
                         if (blockers.isNotEmpty()) {
-                            start = blockers.maxOf { it.end }
+                            start = gridStart(blockers.maxOf { it.end }, candidate)
                             continue
                         }
                         val row = contribution.source.copy(scheduleId = contribution.replacementId,
@@ -97,7 +99,7 @@ object RemainingStudy {
                             placed = row
                             break
                         }
-                        start = StudySessions.nextEnd(start, busy) ?: break
+                        start = gridStart(StudySessions.nextEnd(start, busy) ?: break, candidate)
                     }
                     if (placed != null) break
                 }
@@ -106,5 +108,19 @@ object RemainingStudy {
             candidate += placed ?: return null
         }
         return candidate.sortedWith(compareBy<ScheduleRow> { it.startDate }.thenBy { it.endDate }.thenBy { it.scheduleId })
+    }
+
+    /** Minutes of the grid the backend places on (schedule_adjuster.study_sessions.PLACEMENT_STEP_MINUTES). */
+    const val PLACEMENT_STEP_MINUTES = 5
+
+    /**
+     * Matches the backend's placement_start: a start exactly at a study row's end stays, so a
+     * remainder can continue a session back to back; any other start moves to the next 5-minute mark.
+     */
+    internal fun gridStart(value: LocalDateTime, rows: List<ScheduleRow>): LocalDateTime {
+        val wire = WireDateTime.format(value)
+        if (rows.any { !it.scheduleId.startsWith("external-") && it.endDate == wire }) return value
+        val floor = value.withSecond(0).withNano(0).minusMinutes((value.minute % PLACEMENT_STEP_MINUTES).toLong())
+        return if (floor == value) floor else floor.plusMinutes(PLACEMENT_STEP_MINUTES.toLong())
     }
 }
