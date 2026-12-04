@@ -314,71 +314,19 @@ changed; CI starts from a fresh checkout, so its tests always run.
 
 ### Demo Compose UI tests
 
-`app/src/androidTestDemo/.../ui/MainFlowUiTest.kt` mounts the real navigation,
+`app/src/androidTestDemo/.../ui/SmokeFlowUiTest.kt` mounts the real navigation,
 screens and ViewModel in a standard Compose test activity, using production demo
 repositories, a test-owned AtomicFile store, and injected calendar readers and
-writers. Coverage includes:
+writers. The smoke tests exercise three user outcomes through test tags,
+accessibility descriptions and action labels.
 
-- Home-bound save/discard/stay for visible and system Back; untouched defaults,
-  delayed/failed saves and local retry, failed discard and explicit replacement.
-- Same-question resume without refetching, an earlier edit moving the checkpoint,
-  a replaced availability week with several windows per day and busy rows, and atomic
-  plan completion removing the draft. Fresh injected state exercises restoration.
-- Multiple windows per day, reordering and removal, and cancelling a window edit
-  before changing between the recurring schedule and a one-week override.
-- One new window added to several weekdays at once, and an overlap on one chosen
-  day adding nothing while the dialog keeps its times and chips.
-- The selected week's dates and actions shown before the weekday list; replacing
-  one week's hours leaves the base and neighbouring weeks unchanged, and its
-  no-study and reset actions follow.
-- Calendar review before generation, disposal of late reads after cancellation,
-  changed observations before dispatch, and fallback to previously imported busy
-  rows when a fresh read fails.
-- Export conflict review and final copy confirmation, plan replacement with local
-  save retry, and preservation of other plans and a separately saved draft.
-- Foreground conflict notices, persistence of a keep decision across reopen, a
-  new warning when the occurrence or study time changes, and separate consent for
-  outside-window and external-calendar overlap on a manual move.
-- New study reports gated until the scheduled device date, and report controls
-  reachable under long topic text or while the keyboard is open.
+- Launching shows the empty calendar home.
+- Leaving creation saves a draft that the home menu offers to resume.
+- Hiding a plan in the plan list removes its sessions from the calendar, and the
+  choice survives a relaunch.
 
-- Creation through all 18 loaded questions, unknown-answer scores, authored-example
-  disclosure, weekday minutes entry, written/demo plan rows, week bounds and home count.
-- Disabled progression for missing certification, equal/reversed dates, an unanswered
-  question and empty availability; ordinary valid corrections enable progression.
-- Replacing a normal answer with unknown and retaining that sole selection through
-  forward navigation and the activity's system Back dispatcher.
-- Generating, restoring from saved bytes with fresh navigation/ViewModel/store,
-  selecting and automatically adjusting a row, and reopening the saved new time.
-  Saved-row comparisons confirm only the target times changed; the result card shows
-  the topic and the sent and saved rows' full times with 이 기기에 저장했어요;
-  restoration does not replay adjustment or retain the card or success marker.
-- Showing the outside-window question without manual scrolling, resubmitting the
-  retained time for fresh validation and applying only an explicitly confirmed move,
-  with the chosen time in the result card.
-- Showing usable overnight carry-in during the first empty preparation week and
-  a later replaced week.
-- Reporting a generated plan's session from a later week: no preselected status, a
-  status-required error, done suggesting the scheduled minutes then edited, partly
-  with overtime after a rejected nonnumeric entry, cancel keeping the saved report,
-  return to the same week, and no planning or adjustment request.
-- Reporting a reopened saved plan's session as missed (minutes disabled, zero saved)
-  without changing the session selected for adjustment, then reopening it.
-- A report save refused by the test-owned store: the edit stays shown as unsaved
-  with the earlier report kept on disk, a local 다시 저장하기 saves it once without a
-  request, and the report follows its session through an adjustment and reopening.
-- An adjustment whose save the test-owned store holds and then refuses: the result
-  card stays with 기기에 저장하는 중이에요 (no saved wording or retry yet), then
-  아직 이 기기에 저장하지 못했어요 with the single storage-alert 다시 저장하기 and the
-  old rows on disk, then 이 기기에 저장했어요 after a local retry with one adjustment
-  and no further request.
-
-The host grants calendar permission on the disposable emulator and supplies
-synthetic read and write outcomes. It needs no backend, model, calendar account
-or real events. Fixed dates, clocks, locale and timezone make cases repeatable. Each test removes only
-its own plan directory after disposing navigation and clearing its ViewModel owner.
-This injected host bypasses `MainActivity.Factory`; it does not verify production
-activity wiring, process death, live Compose behavior or physical-device behavior.
+JVM tests cover draft state and evaluator diagnostics behavior. The live fixture
+tests below cover plan generation, adjustment and persistence through the API.
 
 Before installing or running connected tests, use `adb devices -l` and confirm
 exactly one attached, disposable API 35 AVD (the CI baseline). The current
@@ -389,9 +337,15 @@ never use a device containing a user's app installation. Then run from `frontend
 ```bash
 export ANDROID_SERIAL=<disposable-emulator-serial>
 bash ./gradlew --no-daemon :app:connectedDemoDebugAndroidTest --console=plain \
-  -Pandroid.testInstrumentationRunnerArguments.class=com.swpp.licenseplanner.ui.MainFlowUiTest \
+  -Pandroid.testInstrumentationRunnerArguments.class=com.swpp.licenseplanner.ui.SmokeFlowUiTest \
   -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true
 ```
+
+The host grants calendar permission on the disposable emulator and supplies
+synthetic read and write outcomes; it needs no backend, model, calendar account
+or real events. Fixed dates, clocks, locale and timezone make cases repeatable. It
+bypasses `MainActivity.Factory`, so it does not verify production activity wiring,
+process death or physical-device behavior.
 
 The leave-installed option retains only these disposable test packages so private
 diagnostics can be pulled after Gradle finishes; stop/delete the throwaway AVD after
@@ -406,8 +360,7 @@ it and avoids its real provider operations.
 Demo XML results are under `app/build/outputs/androidTest-results/connected/debug/flavors/demo/`
 and HTML reports under `app/build/reports/androidTests/connected/debug/flavors/demo/`.
 On assertion failure, the test writes a semantics tree and screenshot to the demo
-app's private `files/compose-ui-diagnostics/<method>/failure.{txt,png}`. Creation and
-adjustment also save representative screenshots there for visual inspection. Pull
+app's private `files/compose-ui-diagnostics/<method>/failure.{txt,png}`. Pull
 only this test-owned directory before any uninstall, from `frontend/`:
 
 ```bash
@@ -422,19 +375,7 @@ fails if either fails. Its always-run evidence upload preserves separate reports
 explicitly pulled UI diagnostics and fixture logs for seven days. A local pass
 does not establish a hosted run; hosted execution remains unverified until observed.
 
-The HE branch's `WorkflowRecoveryUiTest` was not merged. In the demo
-`MainFlowUiTest`, `cancellingGenerationKeepsTheSavedDraftAndAllInputs` covers
-cancelling generation, and `overnightAndOverrideGraphsFollowThePlanThroughALaterWeekMove`
-covers the daily chart across weeks and following a moved session to its
-destination. The contextual-help UI check opens each screen's corner guidance action.
-No instrumentation test opens the error-details retry path. The live HTTP cancellation contract has its own JVM tests.
-
-The remaining-work flow is covered by
-`remainingReviewCancelAndRepeatedReplanPreserveEffortIdentityAndOtherPlans`
-(a 60-minute row with 20 minutes reported, cancel and confirm, a repeated
-re-plan, another saved plan and the creation draft kept, no calendar write) and
-`remainingSaveFailureRetriesLocallyAndEmptyOrNoFitHasAReturnPath` (local save
-retry, zero-work and no-fit outcomes).
+The live HTTP cancellation contract has its own JVM tests.
 
 ### Live instrumentation test
 
