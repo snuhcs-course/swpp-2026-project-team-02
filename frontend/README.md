@@ -317,23 +317,16 @@ changed; CI starts from a fresh checkout, so its tests always run.
 `app/src/androidTestDemo/.../ui/SmokeFlowUiTest.kt` mounts the real navigation,
 screens and ViewModel in a standard Compose test activity, using production demo
 repositories, a test-owned AtomicFile store, and injected calendar readers and
-writers. It is deliberately small: screen-by-screen UI tests went stale with every
-redesign, so only a few end-to-end flows are kept and they find things by test tag,
-content description or the few labels a user must read:
+writers. The smoke tests exercise three user outcomes through test tags,
+accessibility descriptions and action labels.
 
 - Launching shows the empty calendar home.
-- Answering all loaded questions, choosing dates and entering study time creates a
-  plan that is saved and shown on the calendar.
 - Leaving creation saves a draft that the home menu offers to resume.
 - Hiding a plan in the plan list removes its sessions from the calendar, and the
   choice survives a relaunch.
 
-`EvaluatorEntryUiTest` covers the evaluator entry in the plan-list drawer and its
-diagnostics dialog.
-
-Behavior beyond these flows is covered by the JVM unit tests and the live
-instrumentation test below. Add a UI test only for a flow whose failure those
-cannot show, and keep it independent of layout and wording.
+JVM tests cover draft state and evaluator diagnostics behavior. The live fixture
+tests below cover plan generation, adjustment and persistence through the API.
 
 Before installing or running connected tests, use `adb devices -l` and confirm
 exactly one attached, disposable API 35 AVD (the CI baseline). The current

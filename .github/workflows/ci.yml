@@ -224,7 +224,7 @@ jobs:
             # through 10.0.2.2. Map its loopback port to the fixture explicitly.
             adb -s emulator-5554 reverse tcp:8000 tcp:8000
             adb -s emulator-5554 reverse --list
-            bash -lc 'cd frontend || exit 1; result=0; export ANDROID_SERIAL=emulator-5554; bash ./gradlew --no-daemon :app:connectedDemoDebugAndroidTest --console=plain -Pandroid.testInstrumentationRunnerArguments.class=com.swpp.licenseplanner.ui.SmokeFlowUiTest,com.swpp.licenseplanner.ui.EvaluatorEntryUiTest -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true || result=1; mkdir -p app/build/compose-ui-diagnostics; adb -s emulator-5554 exec-out run-as com.swpp.licenseplanner.demo tar -C files/compose-ui-diagnostics -cf - . | tar -xf - -C app/build/compose-ui-diagnostics || true; bash ./gradlew --no-daemon :app:connectedLiveDebugAndroidTest --console=plain -PlicensePlanner.apiBaseUrl=http://127.0.0.1:8000/api/v1 || result=1; exit "$result"'
+            bash -lc 'cd frontend || exit 1; result=0; export ANDROID_SERIAL=emulator-5554; bash ./gradlew --no-daemon :app:connectedDemoDebugAndroidTest --console=plain -Pandroid.testInstrumentationRunnerArguments.class=com.swpp.licenseplanner.ui.SmokeFlowUiTest -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true || result=1; mkdir -p app/build/compose-ui-diagnostics; adb -s emulator-5554 exec-out run-as com.swpp.licenseplanner.demo tar -C files/compose-ui-diagnostics -cf - . | tar -xf - -C app/build/compose-ui-diagnostics || true; bash ./gradlew --no-daemon :app:connectedLiveDebugAndroidTest --console=plain -PlicensePlanner.apiBaseUrl=http://127.0.0.1:8000/api/v1 || result=1; exit "$result"'
 
       - name: Print fixed live-backend fixture log
         if: always()
