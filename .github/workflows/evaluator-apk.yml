@@ -1,0 +1,144 @@
+name: Evaluator APK
+
+# Builds the release-signed liveEvaluator APK (opt-in Firebase usage diagnostics) for alpha and
+# beta distribution, e.g. the ONE store upload. Run it from the Actions tab once this file is on
+# the default branch, or push any branch named evaluator-build/<name> that contains it; a push
+# takes the phase and feedback form settings from the EVALUATOR_* repository variables.
+on:
+  push:
+    branches:
+      - 'evaluator-build/**'
+  workflow_dispatch:
+    inputs:
+      phase:
+        description: Evaluator phase shown in the app and recorded with every event.
+        required: true
+        type: choice
+        options:
+          - beta
+          - alpha
+        default: beta
+      api_base_url:
+        description: Live API base URL (HTTPS).
+        required: true
+        type: string
+        default: https://team2.swpp-2026-b.snu.ac.kr/api/v1
+      feedback_url:
+        description: HTTPS feedback form URL (required for beta, e.g. a Google Form viewform link).
+        required: false
+        type: string
+      feedback_build_field:
+        description: Form field ID prefilled with the build, e.g. entry.123456789 (required for beta).
+        required: false
+        type: string
+      feedback_device_field:
+        description: Form field ID prefilled with the device, e.g. entry.987654321 (required for beta).
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: evaluator-apk-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-live-evaluator:
+    name: Build signed live evaluator APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      PHASE: ${{ inputs.phase || vars.EVALUATOR_PHASE || 'beta' }}
+      API_BASE_URL: ${{ inputs.api_base_url || vars.LIVE_API_BASE_URL }}
+      FEEDBACK_URL: ${{ inputs.feedback_url || vars.EVALUATOR_FEEDBACK_URL }}
+      FEEDBACK_BUILD_FIELD: ${{ inputs.feedback_build_field || vars.EVALUATOR_FEEDBACK_BUILD_FIELD }}
+      FEEDBACK_DEVICE_FIELD: ${{ inputs.feedback_device_field || vars.EVALUATOR_FEEDBACK_DEVICE_FIELD }}
+      FIREBASE_CONFIG_BASE64: ${{ secrets.EVALUATOR_FIREBASE_CONFIG_BASE64 }}
+      KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      # Same version code rule as Prod APK, so a store update always gets a higher code.
+      VERSION_CODE_FLOOR: ${{ vars.LIVE_VERSION_CODE_FLOOR }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: build-tools;36.0.0
+
+      - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+
+      - name: Validate evaluator inputs
+        shell: bash
+        run: |
+          [[ "$PHASE" == alpha || "$PHASE" == beta ]] || { echo "Phase must be alpha or beta; got '$PHASE'"; exit 1; }
+          [[ "$API_BASE_URL" == https://* ]] || { echo "API base URL must be HTTPS (input or LIVE_API_BASE_URL); got '$API_BASE_URL'"; exit 1; }
+          test -n "$FIREBASE_CONFIG_BASE64" || { echo "EVALUATOR_FIREBASE_CONFIG_BASE64 is required"; exit 1; }
+          test -n "$KEYSTORE_BASE64" || { echo "ANDROID_KEYSTORE_BASE64 is required"; exit 1; }
+          test -n "$KEYSTORE_PASSWORD" || { echo "ANDROID_KEYSTORE_PASSWORD is required"; exit 1; }
+          test -n "$KEY_ALIAS" || { echo "ANDROID_KEY_ALIAS is required"; exit 1; }
+          test -n "$KEY_PASSWORD" || { echo "ANDROID_KEY_PASSWORD is required"; exit 1; }
+          floor="${VERSION_CODE_FLOOR:-1}"
+          [[ "$floor" =~ ^[1-9][0-9]{0,9}$ ]] || { echo "LIVE_VERSION_CODE_FLOOR must be a positive whole number; got '$floor'"; exit 1; }
+          version_code=$(( GITHUB_RUN_NUMBER + floor ))
+          (( version_code <= 2100000000 )) || { echo "Version code $version_code exceeds 2100000000"; exit 1; }
+          echo "Version code: run $GITHUB_RUN_NUMBER + floor $floor = $version_code"
+          echo "VERSION_CODE=$version_code" >> "$GITHUB_ENV"
+
+      - name: Restore signing keystore and Firebase config
+        shell: bash
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/licenseplanner-release.jks"
+          echo "$FIREBASE_CONFIG_BASE64" | base64 --decode > "$RUNNER_TEMP/google-services.json"
+          test -s "$RUNNER_TEMP/licenseplanner-release.jks"
+          test -s "$RUNNER_TEMP/google-services.json"
+          chmod 600 "$RUNNER_TEMP/licenseplanner-release.jks" "$RUNNER_TEMP/google-services.json"
+
+      - name: Assemble signed live evaluator APK
+        shell: bash
+        run: |
+          args=(
+            -PlicensePlanner.apiBaseUrl="$API_BASE_URL"
+            -PlicensePlanner.evaluatorPhase="$PHASE"
+            -PlicensePlanner.evaluatorFirebaseConfig="$RUNNER_TEMP/google-services.json"
+            -PlicensePlanner.versionCode="$VERSION_CODE"
+            -PlicensePlanner.releaseStoreFile="$RUNNER_TEMP/licenseplanner-release.jks"
+            -PlicensePlanner.releaseStorePassword="$KEYSTORE_PASSWORD"
+            -PlicensePlanner.releaseKeyAlias="$KEY_ALIAS"
+            -PlicensePlanner.releaseKeyPassword="$KEY_PASSWORD"
+          )
+          [ -z "$FEEDBACK_URL" ] || args+=(-PlicensePlanner.evaluatorFeedbackUrl="$FEEDBACK_URL")
+          [ -z "$FEEDBACK_BUILD_FIELD" ] || args+=(-PlicensePlanner.evaluatorFeedbackBuildField="$FEEDBACK_BUILD_FIELD")
+          [ -z "$FEEDBACK_DEVICE_FIELD" ] || args+=(-PlicensePlanner.evaluatorFeedbackDeviceField="$FEEDBACK_DEVICE_FIELD")
+          ./gradlew --no-daemon assembleLiveEvaluator "${args[@]}"
+
+      - name: Verify APK signature
+        shell: bash
+        run: >-
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs
+          app/build/outputs/apk/live/evaluator/app-live-evaluator.apk
+
+      - name: Upload signed live evaluator APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: live-evaluator-${{ env.PHASE }}-apk-${{ github.sha }}
+          path: frontend/app/build/outputs/apk/live/evaluator/app-live-evaluator.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Remove restored secrets
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/licenseplanner-release.jks" "$RUNNER_TEMP/google-services.json"
