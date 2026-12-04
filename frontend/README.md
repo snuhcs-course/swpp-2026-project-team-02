@@ -328,6 +328,9 @@ content description or the few labels a user must read:
 - Hiding a plan in the plan list removes its sessions from the calendar, and the
   choice survives a relaunch.
 
+`EvaluatorEntryUiTest` covers the evaluator entry in the plan-list drawer and its
+diagnostics dialog.
+
 Behavior beyond these flows is covered by the JVM unit tests and the live
 instrumentation test below. Add a UI test only for a flow whose failure those
 cannot show, and keep it independent of layout and wording.

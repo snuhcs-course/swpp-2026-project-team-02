@@ -31,7 +31,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** The Home participation entry and its diagnostics dialog, driven by a fake collector. */
+/** The plan-list drawer's participation entry and its diagnostics dialog, driven by a fake collector. */
 @RunWith(AndroidJUnit4::class)
 class EvaluatorEntryUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
@@ -97,7 +97,12 @@ class EvaluatorEntryUiTest {
         }
     }
 
+    private fun openPlanList() {
+        compose.onNodeWithContentDescription("계획 목록").performClick()
+    }
+
     private fun openEntry() {
+        openPlanList()
         compose.onNodeWithText(ENTRY).assertIsDisplayed().performClick()
         compose.onNodeWithText("사용 진단").assertIsDisplayed()
     }
@@ -151,6 +156,8 @@ class EvaluatorEntryUiTest {
         setUp()
 
         compose.onNodeWithContentDescription("계획 또는 일정 생성").assertIsDisplayed()
+        openPlanList()
+        compose.onNodeWithText("전체 학습 현황").assertIsDisplayed()
         compose.onNodeWithText(ENTRY).assertDoesNotExist()
     }
 
