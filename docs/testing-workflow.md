@@ -124,17 +124,17 @@ After preflight, from `frontend/` with the launcher above:
 ```bash
 # Targeted method; ANDROID_SERIAL must already identify the disposable emulator.
 bash ./gradlew --daemon :app:connectedDemoDebugAndroidTest --console=plain \
-  '-Pandroid.testInstrumentationRunnerArguments.class=com.swpp.licenseplanner.ui.MainFlowUiTest#blocksIncompleteInputsUntilTheyAreCorrected' \
+  '-Pandroid.testInstrumentationRunnerArguments.class=com.swpp.licenseplanner.ui.SmokeFlowUiTest#launchShowsTheEmptyCalendarHome' \
   -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true
 
 # Full class, when required for a broader gate.
 bash ./gradlew --daemon :app:connectedDemoDebugAndroidTest --console=plain \
-  -Pandroid.testInstrumentationRunnerArguments.class=com.swpp.licenseplanner.ui.MainFlowUiTest \
+  -Pandroid.testInstrumentationRunnerArguments.class=com.swpp.licenseplanner.ui.SmokeFlowUiTest \
   -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true
 ```
 
 These connected examples have **not been executed as written**.
-The method exists in `MainFlowUiTest` in `androidTestDemo`.
+The method exists in `SmokeFlowUiTest` in `androidTestDemo`.
 The explicit demo task and class filter exclude live instrumentation and the
 separate `CalendarProviderIntegrationTest`, which performs real provider operations.
 Do not substitute aggregate instrumentation. A method pass does not replace
