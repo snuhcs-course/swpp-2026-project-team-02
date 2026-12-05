@@ -82,3 +82,24 @@ resolved, a lower bound when some are not); see the
 [integration guide](../FRONTEND_INTEGRATION_GUIDE.md). Treat the exposed key as temporary MVP-only behavior;
 replace it with a trusted assessment/grading boundary before using protected
 or high-stakes questions.
+
+## National professional exam banks
+
+`real_estate_agent_first_exam.json` (공인중개사 1차) and
+`housing_manager_assistant_first_exam.json` (주택관리사보 1차) hold the 2023–2025
+first-round A-type items from the HRDK CSV
+([data.go.kr 15166208](https://www.data.go.kr/data/15166208/fileData.do),
+KOGL Type 1, attribution required). Items marked `[원문참조]` (figures or
+tables) are left out. Each bank selects 18 onboarding and 18 different
+reassessment questions from 2025, split evenly across its subjects; the subject
+is the planning `topic`. Ten items carry hand-written sections and
+explanations; the other selected items use the subject as `syllabus_section`
+and the final answer as `explanation`. Every other item stays a `draft`.
+
+Both routes add a `source` field to each external question with its
+attribution, which clients must show with the question.
+
+```powershell
+python -m assessment_questionnaire.import_professional_exams <csv_path>  # rebuild from the CSV
+python -m assessment_questionnaire.import_professional_exams --reselect  # recompute selections only
+```
