@@ -139,6 +139,8 @@ internal fun AddSessionDialog(
                     }
                 }
                 FieldTitle("학습 주제")
+                if (plan?.isDemo == true) Text("UI 확인용 데모 일정이에요. 이 기기에만 저장되며 서버에는 전송되지 않아요.",
+                    Modifier.padding(bottom = 10.dp), fontSize = 11.sp, lineHeight = 17.sp, color = Color(0xFF7C8580))
                 if (topics.isNotEmpty()) FlowRow(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     topics.forEach { option -> Chip(option, option == topic) { topic = option } }

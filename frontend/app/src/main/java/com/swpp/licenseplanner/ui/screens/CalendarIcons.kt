@@ -16,7 +16,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /** Line icons of calendar-prototype, drawn on its 24-unit grid with a 1.8 stroke. */
-internal enum class CalendarIcon { Menu, Prev, Next, Search, Help, Alert, Back, Calendar, Edit, Trash, Clock }
+internal enum class CalendarIcon { Menu, Prev, Next, Search, Help, Alert, Back, Calendar, CalendarCheck, Edit, Trash, Clock, Palette, Settings, Comment }
 
 @Composable
 internal fun CalendarIconGlyph(icon: CalendarIcon, color: Color = Color(0xFF202124), size: Dp = 23.dp, modifier: Modifier = Modifier) {
@@ -32,6 +32,41 @@ internal fun CalendarIconGlyph(icon: CalendarIcon, color: Color = Color(0xFF2021
             drawPath(path, color, style = stroke)
         }
         when (icon) {
+            CalendarIcon.Comment -> {
+                line(4f to 4f, 20f to 4f, 20f to 17f, 10f to 17f, 4f to 21f, 4f to 4f)
+                line(8f to 9f, 16f to 9f)
+                line(8f to 13f, 14f to 13f)
+            }
+            CalendarIcon.Settings -> {
+                val gear = Path().apply {
+                    for (index in 0 until 32) {
+                        val angle = Math.toRadians(index * 11.25 - 90.0)
+                        val radius = if (index % 4 in 1..2) 10f else 8f
+                        val x = (12f + kotlin.math.cos(angle).toFloat() * radius) * unit
+                        val y = (12f + kotlin.math.sin(angle).toFloat() * radius) * unit
+                        if (index == 0) moveTo(x, y) else lineTo(x, y)
+                    }
+                    close()
+                }
+                drawPath(gear, color, style = stroke)
+                drawCircle(color, 3.2f * unit, p(12f, 12f), style = stroke)
+            }
+            CalendarIcon.Palette -> {
+                val outline = Path().apply {
+                    moveTo(12f * unit, 3f * unit)
+                    cubicTo(6.5f * unit, 3f * unit, 3f * unit, 7f * unit, 3f * unit, 12f * unit)
+                    cubicTo(3f * unit, 17f * unit, 7f * unit, 21f * unit, 12f * unit, 21f * unit)
+                    cubicTo(15f * unit, 21f * unit, 15.5f * unit, 19f * unit, 14f * unit, 17f * unit)
+                    cubicTo(13f * unit, 15.5f * unit, 14f * unit, 14f * unit, 16f * unit, 14f * unit)
+                    cubicTo(19f * unit, 14f * unit, 21f * unit, 13f * unit, 21f * unit, 10.5f * unit)
+                    cubicTo(21f * unit, 6f * unit, 17f * unit, 3f * unit, 12f * unit, 3f * unit)
+                    close()
+                }
+                drawPath(outline, color, style = stroke)
+                listOf(7f to 10f, 10f to 6.8f, 15f to 7f, 17.5f to 10.5f, 7.5f to 15f).forEach { (x, y) ->
+                    drawCircle(color, 1.2f * unit, p(x, y))
+                }
+            }
             CalendarIcon.Menu -> {
                 line(4f to 6f, 20f to 6f)
                 line(4f to 12f, 20f to 12f)
@@ -60,12 +95,13 @@ internal fun CalendarIconGlyph(icon: CalendarIcon, color: Color = Color(0xFF2021
                 line(10f to 11f, 10f to 16f)
                 line(14f to 11f, 14f to 16f)
             }
-            CalendarIcon.Calendar -> {
+            CalendarIcon.Calendar, CalendarIcon.CalendarCheck -> {
                 drawRoundRect(color, p(4f, 5f), Size(16f * unit, 15f * unit),
                     androidx.compose.ui.geometry.CornerRadius(2f * unit), style = stroke)
                 line(8f to 3f, 8f to 7f)
                 line(16f to 3f, 16f to 7f)
                 line(4f to 10f, 20f to 10f)
+                if (icon == CalendarIcon.CalendarCheck) line(8.5f to 14.5f, 11f to 17f, 15.5f to 12.5f)
             }
             CalendarIcon.Search -> {
                 drawCircle(color, 6.5f * unit, p(10.5f, 10.5f), style = stroke)

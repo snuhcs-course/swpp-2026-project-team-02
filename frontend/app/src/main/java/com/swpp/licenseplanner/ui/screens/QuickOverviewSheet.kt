@@ -86,23 +86,11 @@ internal fun QuickOverviewSheet(
     onClose: () -> Unit,
 ) {
     val maxHeight = (LocalConfiguration.current.screenHeightDp.dp * 0.6f)
-    Surface(Modifier.fillMaxWidth().testTag("quick-overview-sheet"), shape = RoundedCornerShape(topStart = 25.dp, topEnd = 25.dp), color = Color.White, shadowElevation = 14.dp) {
+    CalendarPanelSurface(Modifier.fillMaxWidth().testTag("quick-overview-sheet")
+        .dragDownToDismiss(onProgress = {}, onDismiss = onClose, dismissLabel = "전체 학습 현황 닫기"),
+        color = Color.White, shadowElevation = 0.dp) {
         Column(Modifier.heightIn(max = maxHeight).verticalScroll(rememberScrollState())
-            .padding(start = 23.dp, end = 23.dp, top = 2.dp, bottom = 18.dp)) {
-            Box(Modifier.fillMaxWidth().height(32.dp).testTag("quick-overview-handle").pointerInput(Unit) {
-                var drag = 0f
-                detectVerticalDragGestures(
-                    onDragStart = { drag = 0f },
-                    onDragEnd = { if (drag > 48.dp.toPx()) onClose() },
-                    onVerticalDrag = { change, amount ->
-                        change.consume()
-                        drag += amount
-                    },
-                )
-            }.semantics { contentDescription = "전체 학습 현황 닫기" }.clickable(onClick = onClose),
-                contentAlignment = Alignment.Center) {
-                Box(Modifier.size(36.dp, 4.dp).background(Color(0xFFDFDFDF), RoundedCornerShape(3.dp)))
-            }
+            .padding(start = 23.dp, end = 23.dp, top = 18.dp, bottom = 18.dp)) {
             Text("전체 학습 현황", Modifier.semantics { heading() }, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             if (progress == null) {
                 Text(NO_SHOWN_PLANS, Modifier.padding(top = 12.dp).testTag("quick-overview-empty"), fontSize = 13.sp,

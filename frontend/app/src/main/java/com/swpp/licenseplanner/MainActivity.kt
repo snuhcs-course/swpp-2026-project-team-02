@@ -15,6 +15,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        com.swpp.licenseplanner.ui.theme.ScheduleColors.load(applicationContext)
         setContent {
             LicensePlannerTheme {
                 // Ordinary builds have no collector, so their telemetry records nothing.

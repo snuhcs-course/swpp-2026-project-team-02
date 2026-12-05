@@ -90,6 +90,7 @@ fun AppScreen(
     scrollable: Boolean = true,
     scrollState: ScrollState = rememberScrollState(),
     trailing: @Composable RowScope.() -> Unit = {},
+    aboveAction: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Scaffold(
@@ -98,13 +99,16 @@ fun AppScreen(
         topBar = { TopBar(title, navIcon, onNav, trailing) },
         bottomBar = { if (footer != null) Footer(footer) },
     ) { padding ->
-        val base = Modifier.padding(padding).fillMaxSize()
+        Box(Modifier.padding(padding).fillMaxSize()) {
+        val base = Modifier.fillMaxSize()
         Column(
             modifier = (if (scrollable) base.verticalScroll(scrollState) else base)
-                .padding(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 24.dp),
+                .padding(start = 18.dp, end = 18.dp, top = 8.dp, bottom = if (aboveAction != null) 80.dp else 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
             content = content,
         )
+        if (aboveAction != null) Box(Modifier.align(Alignment.BottomEnd).padding(end = 22.dp, bottom = 12.dp)) { aboveAction() }
+        }
     }
 }
 

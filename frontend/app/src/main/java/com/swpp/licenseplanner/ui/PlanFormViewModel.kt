@@ -22,6 +22,10 @@ import com.swpp.licenseplanner.data.UnavailableReassessment
 import com.swpp.licenseplanner.data.remainingResponseProblem
 import com.swpp.licenseplanner.domain.FollowUpLink
 import com.swpp.licenseplanner.domain.FollowUpPending
+import com.swpp.licenseplanner.domain.calendarTimeCommitOrder
+import com.swpp.licenseplanner.domain.CalendarTimeEdit
+import com.swpp.licenseplanner.domain.ConflictBatchPlanner
+import com.swpp.licenseplanner.domain.plansAfterTimeEdits
 import com.swpp.licenseplanner.domain.FreeTime
 import com.swpp.licenseplanner.domain.RemainingContribution
 import com.swpp.licenseplanner.domain.RemainingWork
@@ -604,7 +608,8 @@ class PlanFormViewModel(
      * An adjustment or reload is in flight, or a calendar export holds its plan; each must finish
      * on the plan it started from.
      */
-    private val busy get() = deleting || adjusting || reloading || exporting || readingCalendar || _calendarConflict.value != null ||
+    private var calendarTimeSaving = false
+    private val busy get() = calendarTimeSaving || deleting || adjusting || reloading || exporting || readingCalendar || _calendarConflict.value != null ||
         _manualReview.value != null || _freeTimeSearch.value != null || _remainingStudy.value.holdsSource ||
         _reassessment.value != null || sessionEditSending
 
@@ -612,7 +617,7 @@ class PlanFormViewModel(
     private val sessionEditSending get() = _deletionsSending.value.isNotEmpty() || _sessionAdd.value is SessionAddState.Sending
 
     /** A request that changes a plan on the server is out; a deletion is sent only after it is answered. */
-    private val planRequestInFlight get() = deleting || adjusting || reloading || _sessionAdd.value is SessionAddState.Sending ||
+    private val planRequestInFlight get() = calendarTimeSaving || deleting || adjusting || reloading || _sessionAdd.value is SessionAddState.Sending ||
         _reassessment.value is ReassessmentState.Committing || _remainingStudy.value is RemainingStudyState.Loading ||
         _examChange.value is ExamChangeState.Saving
 
@@ -718,7 +723,7 @@ class PlanFormViewModel(
         fun unchecked(source: SessionPlan, failure: CalendarReadOutcome): PlanConflictNotice {
             val previous = _notices.value[source.ordinal]?.takeIf { noticeSourceCurrent(it.source) }
             return previous?.copy(phase = NoticePhase.Stale, conflicts = CalendarConflictResult(
-                previous.conflicts.matches.filter { it.target.interval.end > currentMinute() }), failure = failure)
+                previous.conflicts.matches.filter { it.target.interval.end > currentMinute() && it.occurrence.end > currentMinute() }), failure = failure)
                 ?: PlanConflictNotice(source, failure = failure)
         }
         if (!foregroundGrant) {
@@ -747,7 +752,7 @@ class PlanFormViewModel(
                         if (!noticeSourceCurrent(source)) { noticePending = true; continue }
                         val snapshot = (outcome as? CalendarReadOutcome.Loaded)?.snapshot
                         val result = if (snapshot != null) PlanConflictNotice(source,
-                            CalendarConflicts.compare(targets.filter { it.interval.end > currentMinute() }, snapshot.occurrences), NoticePhase.Checked, currentMinute())
+                            CalendarConflicts.compare(targets.filter { it.interval.end > currentMinute() }, snapshot.occurrences.filter { it.end > currentMinute() }), NoticePhase.Checked, currentMinute())
                         else unchecked(source, outcome)
                         _notices.update { it + (source.ordinal to result) }
                     }
@@ -873,12 +878,24 @@ class PlanFormViewModel(
             if (week == null) {
                 state.copy(availability = state.availability + windows.mapValues { DayAvailability.of(it.value) })
             } else {
-                val current = state.availabilityOverrides[week]?.takeIf { week in state.studyWeeks } ?: return@edit state
+                if (week !in state.studyWeeks) return@edit state
+                val current = state.availabilityOverrides[week] ?: state.availability
                 state.copy(availabilityOverrides = state.availabilityOverrides +
                     (week to current + windows.mapValues { DayAvailability.of(it.value) }))
             }
         }
         return true
+    }
+
+    fun paintAvailability(week: LocalDate, brush: com.swpp.licenseplanner.domain.AvailabilityBrush,
+        cells: Map<Weekday, Set<Int>>, paint: Boolean) {
+        if (!canEditWindow() || week !in _form.value.studyWeeks) return
+        edit(CreationStep.AVAILABILITY) { com.swpp.licenseplanner.domain.paintAvailability(it, week, brush, cells, paint) }
+    }
+
+    fun restoreAvailabilityPainting(before: com.swpp.licenseplanner.domain.AvailabilityPaintState) {
+        if (!canEditWindow()) return
+        edit(CreationStep.AVAILABILITY) { before.restore(it) }
     }
 
     /** Removing the last window keeps an explicit replacement week present. */
@@ -954,13 +971,79 @@ class PlanFormViewModel(
             state.copy(
                 availabilityOverrides = if (replacement == null) state.availabilityOverrides - monday
                 else state.availabilityOverrides + (monday to replacement),
+                availabilityRest = if (replacement == null) state.availabilityRest - monday else state.availabilityRest,
             )
         }
         _availabilityWeek.value = monday
         return true
     }
 
-    /** Starts an explicit device-calendar import. No calendar is read before this action. */
+    private val _calendarSync = MutableStateFlow<CalendarSyncSelection?>(null)
+    val calendarSync = _calendarSync.asStateFlow()
+    private var calendarSyncId = 0
+
+    fun openCalendarSync() {
+        if (_calendarSync.value?.applying == true) return
+        val id = ++calendarSyncId
+        _calendarSync.value = CalendarSyncSelection(loading = true)
+        viewModelScope.launch {
+            val result = calendarReadRepository.calendars()
+            if (id != calendarSyncId) return@launch
+            _calendarSync.value = when (result) {
+                is CalendarListOutcome.Loaded -> {
+                    val calendars = result.calendars.distinctBy { it.id }
+                    val available = calendars.map { it.id }.toSet()
+                    CalendarSyncSelection(calendars, calendarReadRepository.selectedCalendarIds()?.intersect(available) ?: available)
+                }
+                CalendarListOutcome.PermissionMissing -> CalendarSyncSelection(needsPermission = true)
+                CalendarListOutcome.Unavailable -> CalendarSyncSelection(error = "캘린더 목록을 불러오지 못했어요. 다시 시도해 주세요.")
+            }
+        }
+    }
+
+    fun toggleSyncCalendar(id: Long) {
+        _calendarSync.update { state -> state?.takeUnless { it.loading || it.applying || it.calendars.none { c -> c.id == id } }
+            ?.copy(selected = if (id in state.selected) state.selected - id else state.selected + id, error = null) ?: state }
+    }
+
+    fun closeCalendarSync() {
+        if (_calendarSync.value?.applying == true) return
+        calendarSyncId++
+        _calendarSync.value = null
+    }
+
+    fun confirmCalendarSync() {
+        val state = _calendarSync.value ?: return
+        if (state.loading || state.applying || state.selected.isEmpty()) return
+        if (busy || generating) { _calendarSync.value = state.copy(error = "진행 중인 작업이 끝난 뒤 다시 시도해 주세요."); return }
+        val id = calendarSyncId
+        _calendarSync.value = state.copy(applying = true, error = null)
+        viewModelScope.launch {
+            if (!calendarReadRepository.selectCalendars(state.selected)) {
+                if (id == calendarSyncId) _calendarSync.value = state.copy(error = "선택한 캘린더를 연결하지 못했어요. 권한과 캘린더 목록을 다시 확인해 주세요.")
+                return@launch
+            }
+            if (id != calendarSyncId) return@launch
+            calendarReadId++
+            clearBusySchedules()
+            _calendarRead.value = CalendarReadState.Idle
+            foregroundEpoch++ // Discard an in-flight conflict check for the earlier selection.
+            foregroundGrant = true
+            _notices.value = emptyMap()
+            noticePending = true
+            calendarDisplay.refresh(calendarHome.view, calendarHome.anchor, true, refreshExisting = true)
+            refreshNoticesWhenIdle()
+            _calendarSync.value = null
+        }
+    }
+
+    /** Reads without opening a permission prompt; entering the editor refreshes granted calendars. */
+    fun refreshAvailabilityCalendar() {
+        if (_calendarRead.value in setOf(CalendarReadState.Loading, CalendarReadState.RequestingPermission, CalendarReadState.AwaitingPermission)) return
+        if (startCalendarRead()) onCalendarReadPermission(true)
+    }
+
+    /** Starts an explicit device-calendar import. */
     fun startCalendarRead(): Boolean {
         val examDate = _form.value.examDate ?: return false
         if (generating || busy || !examDate.isAfter(_form.value.preparationStart)) return false
@@ -1263,7 +1346,12 @@ class PlanFormViewModel(
         if (!reviewSourceCurrent(review) || !storageReady) return
         val reviewed = review.request.copy(busySchedules = if (unchecked) review.request.busySchedules else review.snapshot!!.schedules)
         lastGenerationReview = review.copy(request = reviewed)
-        val request = plannedFromNow(reviewed)
+        val timed = plannedFromNow(reviewed)
+        val request = timed.copy(busySchedules = com.swpp.licenseplanner.domain.generationBusy(
+            timed.busySchedules, _plans.value, calendarHome.hiddenPlans,
+            WireDateTime.parseOrNull(timed.preparationStart)!!, WireDateTime.parseOrNull(timed.examDate)!!,
+            review.source?.ordinal,
+        ))
         if (review.kind == ConflictKind.Creation) {
             advanceCreationStep(CreationStep.AVAILABILITY)
             _calendarConflict.value = null
@@ -1943,6 +2031,220 @@ class PlanFormViewModel(
      * calendar overlap review, the one-time outside-window question, the server's checks and the
      * save all apply; the outcome is followed in [adjustment]. Returns whether the move was opened.
      */
+    internal suspend fun applyCalendarTimeEdits(sources: List<SessionPlan>, edits: List<com.swpp.licenseplanner.domain.CalendarTimeEdit>,
+                                               acceptWarnings: Boolean, requireConflictFree: Boolean = false): com.swpp.licenseplanner.domain.CalendarTimeApplyResult {
+        fun rejected(message: String, consent: Boolean = false) =
+            com.swpp.licenseplanner.domain.CalendarTimeApplyResult(false, message, consent)
+        if (busy || generating || !regenerationSaveReady()) return rejected("진행 중인 작업이나 저장을 마친 뒤 다시 확인해 주세요.")
+        if (edits.isEmpty()) return com.swpp.licenseplanner.domain.CalendarTimeApplyResult(true)
+        if (edits.map { it.ordinal to it.scheduleId }.distinct().size != edits.size) return rejected("중복된 일정 변경이 있어요.")
+        val touched = edits.map { it.ordinal }.toSet()
+        val originals = sources.filter { it.ordinal in touched }.associateBy { it.ordinal }
+        if (touched.any { originals[it] == null || originals[it] != plan(it) }) return rejected("계획이나 기록이 바뀌었어요. 취소하고 다시 조정해 주세요.")
+        val candidates = com.swpp.licenseplanner.domain.plansAfterTimeEdits(_plans.value, edits).associateBy { it.ordinal }
+        val minute = currentMinute()
+        var outside = 0
+        var overlaps = 0
+        for (edit in edits) {
+            val source = originals.getValue(edit.ordinal)
+            val row = source.current.schedules.firstOrNull { it.scheduleId == edit.scheduleId && source.isStudy(it.scheduleId) }
+                ?: return rejected("학습 일정을 찾을 수 없어요.")
+            val entry = com.swpp.licenseplanner.ui.screens.CalendarEntry(source.ordinal, row.scheduleId, row.topic,
+                requireNotNull(WireDateTime.parseOrNull(row.startDate)), requireNotNull(WireDateTime.parseOrNull(row.endDate)))
+            if (!com.swpp.licenseplanner.ui.screens.canStartCalendarMove(entry, source, minute)) return rejected("지금은 옮길 수 없는 학습 일정이 있어요.")
+            val draft = com.swpp.licenseplanner.ui.screens.CalendarMoveDraft(entry, edit.start, true)
+            com.swpp.licenseplanner.ui.screens.calendarMoveProblem(draft, candidates.getValue(edit.ordinal), minute)?.let {
+                return rejected(it.message)
+            }
+            if (AvailabilityWire.context(source.original)?.fitsOneWindow(draft.start, draft.end) != true) outside++
+            val busyRows = candidates.values.filter { it.ordinal !in calendarHome.hiddenPlans }
+                .flatMap { owner -> PlanGrouping.sessions(owner.current.schedules).filter { owner.ordinal != edit.ordinal || it.isExternal } }
+            if (busyRows.any { it.start < draft.end && it.end > draft.start }) overlaps++
+        }
+        if (requireConflictFree && touched.any { ordinal ->
+                !StudySessions.keepsSessions(PlanGrouping.sessions(candidates.getValue(ordinal).current.schedules),
+                    edits.filter { it.ordinal == ordinal }.map { it.scheduleId }.toSet(),
+                    PlanGrouping.sessions(originals.getValue(ordinal).current.schedules), minute)
+            }) return rejected("30분보다 짧아지는 학습 구간이 있어요. 이어지는 일정도 함께 조정해 주세요.")
+        if (requireConflictFree && overlaps > 0)
+            return rejected("선호 시간 밖이거나 다른 일정과 겹치는 변경이 있어요. 다시 계산한 뒤 확인해 주세요.")
+        if (!acceptWarnings && (outside > 0 || overlaps > 0)) return rejected(listOfNotNull(
+            "선호 시간 밖의 일정 ${outside}개".takeIf { outside > 0 },
+            "다른 계획·기존 일정과 겹치는 일정 ${overlaps}개".takeIf { overlaps > 0 }
+        ).joinToString("\n") + "\n그래도 이번 시간 조정을 적용할까요?", true)
+        val commitOrder = if (requireConflictFree) calendarTimeCommitOrder(_plans.value, edits)
+            ?: return rejected("일정들이 서로의 원래 자리를 사용하고 있어요. 하나를 빈 시간으로 조정한 뒤 다시 확인해 주세요.") else touched.toList()
+        calendarTimeSaving = true
+        try {
+            val destinations = edits.map { edit ->
+                PlanGrouping.sessions(candidates.getValue(edit.ordinal).current.schedules).single { it.scheduleId == edit.scheduleId }
+            }
+            val freshPhone = readCalendar(CalendarReadWindow(destinations.minOf { it.start }.toLocalDate(),
+                destinations.maxOf { it.end }.toLocalDate().plusDays(1)))
+            if (requireConflictFree && freshPhone !is CalendarReadOutcome.Loaded)
+                return rejected("휴대폰 일정을 새로 확인하지 못했어요. 캘린더 권한과 연결을 확인하고 다시 계산해 주세요.")
+            val phone = (freshPhone as? CalendarReadOutcome.Loaded)?.snapshot?.occurrences.orEmpty()
+                .filter { requireConflictFree || !it.allDay }.map { BusyInterval(it.start, it.end) }
+            if ((requireConflictFree || !acceptWarnings) && destinations.any { session -> phone.any { it.start < session.end && it.end > session.start } })
+                return if (requireConflictFree) rejected("휴대폰 일정이 바뀌어 다시 겹쳐요. 다시 계산한 뒤 확인해 주세요.")
+                    else rejected("휴대폰 캘린더 일정과 시간이 겹쳐요. 그래도 이번 시간 조정을 적용할까요?", true)
+            val live = originals.values.filterNot { it.isDemo }
+            if (live.isNotEmpty() && !commit(_plans.value.map { if (it.ordinal in live.map { p -> p.ordinal })
+                    it.copy(recovery = PlanRecovery.ReloadRequired, recoveryScheduleId = null) else it })) {
+                return rejected("기기에 저장하지 못해 변경 요청을 보내지 않았어요. 먼저 다시 저장해 주세요.")
+            }
+            var accepted = 0
+            val saveOrder = if (requireConflictFree) commitOrder.mapNotNull(originals::get) else live + originals.values.filter { it.isDemo }
+            for (source in saveOrder) {
+                if (source.isDemo) {
+                    updatePlan(source.ordinal) { it.withRows(it.current.copy(schedules = candidates.getValue(source.ordinal).current.schedules,
+                        scheduleCsv = "", agentSummary = null)) }
+                    accepted++
+                    continue
+                }
+                val otherBusy = candidates.values.filter { it.ordinal != source.ordinal && it.ordinal !in calendarHome.hiddenPlans }
+                    .flatMap { PlanGrouping.sessions(it.current.schedules) }.map { BusyInterval(it.start, it.end) }
+                when (val result = planEditRepository.moveSessions(source, edits.filter { it.ordinal == source.ordinal },
+                    confirmOutside = acceptWarnings, confirmExternal = acceptWarnings, busy = phone + otherBusy)) {
+                    is PlanEditOutcome.Success -> {
+                        updatePlan(source.ordinal) { it.withRows(result.value).copy(recovery = PlanRecovery.Ready, recoveryScheduleId = null) }
+                        accepted++
+                    }
+                    is PlanEditOutcome.Failure -> {
+                        val uncertain = result.error.requiresReload() || result.error is ApiError.ServerFailure || result.error is ApiError.ServerUnavailable
+                        if (uncertain || result.error == ApiError.PlanNotFound) updatePlan(source.ordinal) {
+                            it.copy(recovery = if (result.error == ApiError.PlanNotFound) PlanRecovery.Missing else PlanRecovery.ReloadRequired)
+                        }
+                        commit(_plans.value)
+                        return com.swpp.licenseplanner.domain.CalendarTimeApplyResult(accepted > 0 || uncertain,
+                            (if (accepted > 0) "${accepted}개 계획은 반영됐어요. " else "") + result.error.adjustmentMessage())
+                    }
+                }
+            }
+            val saved = commit(_plans.value)
+            return com.swpp.licenseplanner.domain.CalendarTimeApplyResult(true,
+                if (saved) null else "조정한 일정이 아직 기기에 저장되지 않았어요. 다시 저장해 주세요.")
+        } finally {
+            calendarTimeSaving = false
+        }
+    }
+
+    private val _conflictBatch = MutableStateFlow<ConflictBatchState?>(null)
+    val conflictBatch = _conflictBatch.asStateFlow()
+    private var conflictBatchId = 0
+
+    fun startConflictBatch(keys: List<Pair<Int, String>>): Boolean {
+        if (_conflictBatch.value?.applying == true) return false
+        val id = ++conflictBatchId
+        val nowAtStart = currentMinute()
+        val upcoming = keys.filter { (ordinal, id) -> plan(ordinal)?.current?.schedules?.firstOrNull { it.scheduleId == id }
+            ?.endDate?.let(WireDateTime::parseOrNull)?.let { it > nowAtStart } == true }.toSet()
+        val state = ConflictBatchState(_plans.value.toList(), calendarHome.hiddenPlans.toSet(), upcoming, loading = true)
+        _conflictBatch.value = state
+        if (busy || generating || !storageReady) {
+            _conflictBatch.value = state.copy(loading = false, error = "진행 중인 작업이나 저장을 마친 뒤 다시 계산해 주세요.")
+            return true
+        }
+        viewModelScope.launch {
+            if (id != conflictBatchId) return@launch
+            if (state.targets.isEmpty()) {
+                _conflictBatch.value = state.copy(loading = false, ready = true)
+                return@launch
+            }
+            val owners = state.sources.filter { it.ordinal in state.targets.map { key -> key.first } }
+            val exam = owners.mapNotNull { WireDateTime.parseOrNull(it.original.examDate)?.toLocalDate() }.maxOrNull()
+            val first = owners.flatMap { owner -> PlanGrouping.sessions(owner.current.schedules)
+                .filter { (owner.ordinal to it.scheduleId) in state.targets } }.minOfOrNull { it.start.toLocalDate() }
+            val now = currentMinute()
+            if (exam == null || first == null || !exam.plusDays(1).isAfter(minOf(first, now.toLocalDate()))) {
+                _conflictBatch.value = state.copy(loading = false, error = "다시 배치할 충돌 일정과 시험일을 확인해 주세요.")
+                return@launch
+            }
+            val phone = readCalendar(CalendarReadWindow(minOf(first, now.toLocalDate()), exam.plusDays(1)))
+            if (id != conflictBatchId) return@launch
+            if (phone !is CalendarReadOutcome.Loaded) {
+                _conflictBatch.value = state.copy(loading = false, needsPermission = phone == CalendarReadOutcome.PermissionMissing,
+                    error = "휴대폰 일정을 확인하지 못했어요. 캘린더 권한과 연결을 확인한 뒤 다시 계산해 주세요. 실제 일정은 바뀌지 않았어요.")
+                return@launch
+            }
+            val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                val computation = kotlin.coroutines.coroutineContext
+                com.swpp.licenseplanner.domain.ConflictBatchPlanner.propose(state.sources.filter { it.ordinal !in state.hidden },
+                    state.targets, phone.snapshot.occurrences, now) { processed, total ->
+                    computation.ensureActive()
+                    _conflictBatch.update { current -> if (id == conflictBatchId) current?.copy(processed = processed, total = total) else current }
+                }
+            }
+            if (id != conflictBatchId) return@launch
+            _conflictBatch.value = if (state.sources != _plans.value || state.hidden != calendarHome.hiddenPlans)
+                state.copy(loading = false, error = "계획이나 표시 상태가 바뀌었어요. 다시 계산해 주세요.")
+            else state.copy(loading = false, ready = result.error == null, edits = result.edits, error = result.error, related = result.related,
+                unresolved = result.unresolved, phone = phone.snapshot.occurrences,
+                processed = state.targets.size * (state.targets.size + 1) * 6, total = state.targets.size * (state.targets.size + 1) * 6)
+        }
+        return true
+    }
+
+    fun closeConflictBatch() {
+        if (_conflictBatch.value?.applying == true) return
+        conflictBatchId++
+        _conflictBatch.value = null
+    }
+
+    /** Only updates the proposal. The final confirm is the only path to the repository. */
+    fun stageConflictBatch(ordinal: Int, scheduleId: String, start: LocalDateTime): Boolean {
+        val state = _conflictBatch.value ?: return false
+        if (!state.ready || state.loading || state.applying || state.needsRebuild || state.completed) return false
+        fun reject(message: String): Boolean { _conflictBatch.value = state.copy(error = message); return false }
+        if (state.sources != _plans.value || state.hidden != calendarHome.hiddenPlans) return reject("계획이 바뀌었어요. 최신 계획을 확인해 주세요.")
+        val owner = state.sources.firstOrNull { it.ordinal == ordinal } ?: return false
+        val row = PlanGrouping.sessions(owner.current.schedules).firstOrNull { it.scheduleId == scheduleId && !it.isExternal } ?: return false
+        val entry = com.swpp.licenseplanner.ui.screens.CalendarEntry(ordinal, scheduleId, row.topic, row.start, row.end)
+        if (!com.swpp.licenseplanner.ui.screens.canStartCalendarMove(entry, owner, currentMinute()))
+            return reject("이미 시작한 미기록 일정은 옮길 수 없어요. 해당 일정의 학습 기록을 먼저 확인해 주세요.")
+        val candidateEdits = state.edits.filterNot { it.ordinal == ordinal && it.scheduleId == scheduleId } +
+            listOfNotNull(CalendarTimeEdit(ordinal, scheduleId, start).takeIf { start != row.start })
+        val candidates = plansAfterTimeEdits(state.sources, candidateEdits)
+        val draft = com.swpp.licenseplanner.ui.screens.CalendarMoveDraft(entry, start, true)
+        com.swpp.licenseplanner.ui.screens.calendarMoveProblem(draft, candidates.single { it.ordinal == ordinal }, currentMinute())?.let {
+            if (it != com.swpp.licenseplanner.ui.screens.CalendarMoveProblem.StudyOverlap) return reject(it.message)
+        }
+        _conflictBatch.value = state.copy(edits = candidateEdits, error = null,
+            unresolved = ConflictBatchPlanner.unresolved(candidates.filter { it.ordinal !in state.hidden },
+                candidates.filter { it.ordinal !in state.hidden }.flatMap { plan -> PlanGrouping.sessions(plan.current.schedules)
+                    .filterNot { it.isExternal }.map { plan.ordinal to it.scheduleId } }.toSet(), state.phone, currentMinute()))
+        return true
+    }
+
+    fun dismissConflictBatchConsent() { _conflictBatch.update { it?.copy(confirmationMessage = null) } }
+
+    fun confirmConflictBatch(acceptOutside: Boolean = false) {
+        val state = _conflictBatch.value ?: return
+        if (state.loading || state.applying || state.edits.isEmpty() || state.needsRebuild || state.completed) return
+        if (state.sources != _plans.value || state.hidden != calendarHome.hiddenPlans) {
+            _conflictBatch.value = state.copy(needsRebuild = true, error = "계획이나 표시 상태가 바뀌었어요. 다시 계산해 주세요.")
+            return
+        }
+        _conflictBatch.value = state.copy(applying = true, error = null, confirmationMessage = null)
+        viewModelScope.launch {
+            val result = applyCalendarTimeEdits(state.sources, state.edits, acceptOutside, requireConflictFree = true)
+            if (!result.applied && state.sources == _plans.value) {
+                _conflictBatch.value = state.copy(applying = false, error = result.message,
+                    confirmationMessage = result.message.takeIf { result.needsConsent })
+                return@launch
+            }
+            val remaining = state.edits.filter { edit -> plan(edit.ordinal)?.current?.schedules?.firstOrNull { it.scheduleId == edit.scheduleId }
+                ?.startDate?.let(WireDateTime::parseOrNull) != edit.start }
+            val applied = state.edits.size - remaining.size
+            _conflictBatch.value = if (result.applied && result.message == null && remaining.isEmpty()) state.copy(applying = false, completed = true, applied = applied)
+                else state.copy(sources = _plans.value.toList(), applying = false, edits = remaining, applied = applied, needsRebuild = true,
+                    error = (result.message ?: "수정 결과를 확인하지 못했어요. 최신 계획을 확인한 뒤 다시 계산해 주세요.") +
+                        if (applied > 0) "\n${applied}개 일정은 이미 반영됐어요. 남은 일정은 다시 계산해 주세요." else "\n확인된 변경은 없어요. 최신 계획을 확인해 주세요.")
+            noticePending = true
+            refreshNoticesWhenIdle()
+        }
+    }
+
     fun moveFromCalendar(ordinal: Int, scheduleId: String, start: LocalDateTime): Boolean {
         if (generating || busy || !regenerationSaveReady()) return false
         val plan = plan(ordinal)?.takeIf { it.canAdjust && it.isStudy(scheduleId) } ?: return false
@@ -2071,6 +2373,25 @@ class PlanFormViewModel(
         val preview = _examChange.value as? ExamChangeState.Preview ?: return false
         val plan = plan(preview.ordinal) ?: return false
         if (busy || !storageReady) return false
+        if (plan.isDemo && preview.kind == PlanEditKind.Remaining) {
+            if (preview.preview.revision != plan.current.hashCode().toString() || remainingSplit(plan) != preview.split) {
+                _examChange.value = ExamChangeState.Failed(plan.ordinal, preview.examDate, "계획이 바뀌었어요. 다시 미리 보기 해 주세요.", preview.kind)
+                return false
+            }
+            _examChange.value = ExamChangeState.Saving(plan.ordinal, preview.examDate, preview, preview.kind)
+            viewModelScope.launch {
+                updatePlan(plan.ordinal) { it.withRows(it.current.copy(schedules = preview.preview.rows,
+                    scheduleCsv = "", agentSummary = null)) }
+                if (!commit(_plans.value)) {
+                    finishTask(TrackedTask.RemainingStudy, TaskResult.Failure, TaskReason.LocalStorage)
+                    _examChange.value = ExamChangeState.Failed(plan.ordinal, preview.examDate, "이 기기에 저장하지 못했어요. 다시 저장해 주세요.", preview.kind)
+                    return@launch
+                }
+                finishTask(TrackedTask.RemainingStudy, TaskResult.Success)
+                _examChange.value = ExamChangeState.Done(plan.ordinal, preview.examDate, preview.preview.placements.size, preview.kind)
+            }
+            return true
+        }
         val current = if (preview.kind == PlanEditKind.Remaining) remainingSplit(plan)
             else WireDateTime.parseOrNull(preview.preview.examDate)?.let { examSplit(plan, it) }
         if (current != preview.split) {
@@ -2163,7 +2484,7 @@ class PlanFormViewModel(
     fun startRemainingReplan(ordinal: Int): Boolean {
         if (remainingStudyBlockReason(ordinal) != null || !storageReady ||
             _examChange.value.let { it is ExamChangeState.Loading || it is ExamChangeState.Saving }) return false
-        val plan = plan(ordinal)?.takeIf { !it.isDemo } ?: return false
+        val plan = plan(ordinal) ?: return false
         val exam = WireDateTime.parseOrNull(plan.original.examDate)?.toLocalDate() ?: return false
         val work = runCatching { RemainingStudy.calculate(plan) }.getOrNull() ?: return false
         val pending = work.contributions.filter { it.remainingMinutes > 0 }
@@ -2174,6 +2495,24 @@ class PlanFormViewModel(
             val now = currentMinute()
             val examTime = WireDateTime.parseOrNull(plan.original.examDate)!!
             val sources = pending.map { PlanEditSource(it.source.scheduleId, it.remainingMinutes) }
+            if (plan.isDemo) {
+                val rows = RemainingStudy.place(plan, work, now.plusMinutes(1), now)
+                if (rows == null) {
+                    finishTask(TrackedTask.RemainingStudy, TaskResult.ExpectedRejection)
+                    _examChange.value = ExamChangeState.Failed(ordinal, exam, "시험일 전까지 남은 공부를 배치할 시간이 부족해요.", PlanEditKind.Remaining)
+                } else {
+                    val placements = pending.map { contribution ->
+                        val row = rows.single { it.scheduleId == contribution.replacementId }
+                        com.swpp.licenseplanner.data.PlanEditPlacement(row.scheduleId, contribution.source.scheduleId,
+                            requireNotNull(WireDateTime.parseOrNull(row.startDate)), requireNotNull(WireDateTime.parseOrNull(row.endDate)), row.topic)
+                    }
+                    val preview = PlanEditPreview(plan.current.hashCode().toString(), plan.original.examDate, now.plusMinutes(1),
+                        sources, placements, emptyList(), rows, null)
+                    _examChange.value = ExamChangeState.Preview(ordinal, exam, preview, sources.map { it.scheduleId }.toSet(),
+                        ExamSplit(sources, emptyList()), PlanEditKind.Remaining)
+                }
+                return@launch
+            }
             when (val outcome = planEditRepository.previewExamChange(plan, null, sources, now, examChangeBusy(ordinal, now, examTime))) {
                 is PlanEditOutcome.Success -> _examChange.value = if (plan(ordinal) == plan) {
                     ExamChangeState.Preview(ordinal, exam, outcome.value, sources.map { it.scheduleId }.toSet(),
@@ -2230,11 +2569,11 @@ class PlanFormViewModel(
     private val _sessionAdd = MutableStateFlow<SessionAddState?>(null)
     val sessionAdd: StateFlow<SessionAddState?> = _sessionAdd.asStateFlow()
 
-    /** Live plans that may get a new or deleted study session now. */
-    fun sessionEditablePlans(): List<SessionPlan> = _plans.value.filter { !it.isDemo && it.canAdjust }
+    /** Plans that may receive a study session; demo additions are saved locally without a request. */
+    fun sessionEditablePlans(): List<SessionPlan> = _plans.value.filter { it.canAdjust }
 
     fun canDeleteSession(ordinal: Int, scheduleId: String): Boolean =
-        plan(ordinal)?.let { !it.isDemo && it.canAdjust && it.isStudy(scheduleId) } == true && storageReady && !busy
+        plan(ordinal)?.let { it.canAdjust && it.isStudy(scheduleId) } == true && storageReady && !busy
 
     /**
      * Hides the session at once and offers undo for [SESSION_UNDO_MS]; only then is the deletion
@@ -2274,8 +2613,17 @@ class PlanFormViewModel(
             val saved = deletionSendLock.withLock {
                 while (planRequestInFlight) kotlinx.coroutines.delay(SESSION_SEND_POLL_MS)
                 val plan = plan(pending.ordinal)
-                if (plan != null && !plan.isDemo && plan.canAdjust && plan.isStudy(pending.scheduleId)) {
-                    sendSessionEdit(pending.ordinal, emptyList(), listOf(pending.scheduleId), false, false)
+                if (plan != null && plan.canAdjust && plan.isStudy(pending.scheduleId)) {
+                    if (plan.isDemo) {
+                        // Undo only hid the row; after its deadline, save this demo edit locally.
+                        updatePlan(pending.ordinal) { current ->
+                            current.withRows(current.current.copy(
+                                schedules = current.current.schedules.filterNot { it.scheduleId == pending.scheduleId },
+                                scheduleCsv = "", agentSummary = null), setOf(pending.scheduleId))
+                        }
+                        if (commit(_plans.value)) SessionEditResult.Saved
+                        else SessionEditResult.Failed("이 기기에 저장하지 못했어요. 다시 저장하기를 눌러주세요.")
+                    } else sendSessionEdit(pending.ordinal, emptyList(), listOf(pending.scheduleId), false, false)
                 } else SessionEditResult.Failed("계획을 다시 불러온 뒤 다시 시도해 주세요.")
             }
             _deletionsSending.update { it - pending }
@@ -2287,15 +2635,17 @@ class PlanFormViewModel(
 
     /** Adds one study session; a refused time asks for consent through [sessionAdd]. */
     fun addSession(draft: SessionDraft, confirmOutside: Boolean = false, confirmOverlap: Boolean = false): Boolean {
-        val plan = plan(draft.ordinal)?.takeIf { !it.isDemo && it.canAdjust } ?: return false
+        val plan = plan(draft.ordinal)?.takeIf { it.canAdjust } ?: return false
+        if (plan.isDemo && draft.followUpSource != null) return false
         if (!storageReady || busy || _sessionAdd.value is SessionAddState.Sending || !draft.end.isAfter(draft.start) ||
             draft.topic.isBlank()) return false
         _sessionAdd.value = SessionAddState.Sending(draft)
         viewModelScope.launch {
             val id = "study-${com.swpp.licenseplanner.data.highestReservedStudyId(plan) + 1}"
             val addition = com.swpp.licenseplanner.data.PlanEditPlacement(id, id, draft.start, draft.end, draft.topic.trim())
-            _sessionAdd.value = when (val result = sendSessionEdit(draft.ordinal, listOf(addition), emptyList(), confirmOutside, confirmOverlap,
-                draft.followUpSource)) {
+            val result = if (plan.isDemo) addDemoSession(plan, addition, confirmOutside, confirmOverlap)
+                else sendSessionEdit(draft.ordinal, listOf(addition), emptyList(), confirmOutside, confirmOverlap, draft.followUpSource)
+            _sessionAdd.value = when (result) {
                 SessionEditResult.Saved -> SessionAddState.Done(draft.ordinal, id, draft.start)
                 is SessionEditResult.Consent -> SessionAddState.NeedsConsent(draft,
                     outside = confirmOutside || result.outside, overlap = confirmOverlap || result.overlap, message = result.message)
@@ -2303,6 +2653,36 @@ class PlanFormViewModel(
             }
         }
         return true
+    }
+
+    /** UI-only demo additions never enter the server edit/revision/recovery flow. */
+    private suspend fun addDemoSession(plan: SessionPlan, addition: com.swpp.licenseplanner.data.PlanEditPlacement,
+        confirmOutside: Boolean, confirmOverlap: Boolean): SessionEditResult {
+        val row = com.swpp.licenseplanner.data.model.ScheduleRow(addition.scheduleId,
+            WireDateTime.format(addition.start), WireDateTime.format(addition.end), addition.topic)
+        val checked = com.swpp.licenseplanner.domain.DemoScheduleAdjuster.moveManually(plan.original,
+            plan.current.schedules + row, addition.scheduleId, addition.start, currentMinute(), confirmOutside, confirmOverlap)
+        when (checked) {
+            is com.swpp.licenseplanner.domain.DemoManualAdjustment.Rejected -> return when (checked.reason) {
+                ManualMoveRejection.OutsideStudyWindows -> SessionEditResult.Consent(true, false,
+                    "설정한 공부 시간 밖이에요. 그래도 이 시간에 추가할까요?")
+                ManualMoveRejection.ExternalEventOverlap -> SessionEditResult.Consent(false, true,
+                    "다른 일정과 겹쳐요. 그래도 추가할까요?")
+                else -> SessionEditResult.Failed(checked.reason.message())
+            }
+            com.swpp.licenseplanner.domain.DemoManualAdjustment.InvalidTarget ->
+                return SessionEditResult.Failed("추가할 일정의 날짜와 시간을 확인해주세요.")
+            is com.swpp.licenseplanner.domain.DemoManualAdjustment.Moved -> {
+                if (!confirmOverlap && examChangeBusy(plan.ordinal, addition.start, addition.end)
+                        .any { it.start < addition.end && addition.start < it.end }) {
+                    return SessionEditResult.Consent(false, true, "휴대폰 캘린더나 다른 계획의 일정과 겹쳐요. 그래도 추가할까요?")
+                }
+                updatePlan(plan.ordinal) { it.withRows(it.current.copy(schedules = checked.schedules,
+                    scheduleCsv = checked.csv, agentSummary = null)) }
+                return if (commit(_plans.value)) SessionEditResult.Saved
+                    else SessionEditResult.Failed("이 기기에 저장하지 못했어요. 다시 저장하기를 눌러주세요.")
+            }
+        }
     }
 
     /** The remaining minutes of a partly or missed session that a follow-up session would cover. */
@@ -2807,17 +3187,34 @@ class PlanFormViewModel(
      * the same whole-collection save as the report editor. Refused while anything else is editing.
      */
     fun quickCheckIn(ordinal: Int, scheduleId: String, percent: Int): Boolean {
-        if (generating || busy || !storageReady || _checkIn.value != null || !canReport(ordinal, scheduleId)) return false
-        val value = percent.coerceIn(0, 100)
-        val report = StudyCheckIn(StudyCheckIn.statusFor(value), value)
-        val updated = plan(ordinal)?.withCheckIn(scheduleId, report) ?: return false
-        if (plan(ordinal)?.checkInFor(scheduleId) == report) return true
-        updatePlan(ordinal) { updated }
-        val candidate = _plans.value
+        return quickCheckIns(mapOf((ordinal to scheduleId) to percent))
+    }
+
+    /** Saves all edits from today's popup in one collection write; validation precedes mutation. */
+    fun quickCheckIns(edits: Map<Pair<Int, String>, Int>): Boolean {
+        if (generating || busy || !storageReady || _checkIn.value != null) return false
+        if (edits.keys.any { (ordinal, id) -> !canReport(ordinal, id) }) return false
+        var candidate = _plans.value
+        for ((key, percent) in edits) {
+            val (ordinal, id) = key
+            val value = percent.coerceIn(0, 100)
+            val report = StudyCheckIn(StudyCheckIn.statusFor(value), value)
+            val source = candidate.firstOrNull { it.ordinal == ordinal } ?: return false
+            val updated = source.withCheckIn(id, report) ?: return false
+            candidate = candidate.map { if (it.ordinal == ordinal) updated else it }
+        }
+        if (candidate == _plans.value) return true
+        _plans.value = candidate
         _storage.value = PlanStorage.Saving
         val attempt = startTask(TrackedTask.StudyCheckIn)
         viewModelScope.launch { commit(candidate, attempt = attempt) }
         return true
+    }
+
+    /** The popup stays open until its single write has completed, including very fast writes. */
+    suspend fun confirmTodayCheckIns(edits: Map<Pair<Int, String>, Int>): Boolean {
+        if (!quickCheckIns(edits)) return false
+        return _storage.first { it != PlanStorage.Saving } == PlanStorage.Ready
     }
 
     /**

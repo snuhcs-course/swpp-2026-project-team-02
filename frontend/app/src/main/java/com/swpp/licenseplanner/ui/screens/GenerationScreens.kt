@@ -39,7 +39,7 @@ import com.swpp.licenseplanner.ui.userMessage
 /**
  * Loading while the single request is in flight; back asks whether to cancel generation or stay.
  * Errors offer retry of the same request and a way back to edit.
- * A new plan is shown once it is saved on the device; the navigation host routes success and
+ * A new plan's summary is shown once it is saved on the device; the navigation host routes success and
  * the demo shortfall away. If saving fails, the plan can be saved again or viewed unsaved.
  */
 @Composable
@@ -75,6 +75,9 @@ fun GenerateScreen(
     var details by rememberSaveable { mutableStateOf(false) }
     CreationFrame(
         stage = CreationStage.Schedule,
+        navigationEnabled = state == GenerationState.Loading || failure != null,
+        aboveAction = { AgentCommentButton((state as? GenerationState.Success)?.response?.agentSummary,
+            waiting = state == GenerationState.Loading) },
         title = when {
             failure != null -> "계획을 만들지 못했어요"
             unsaved -> "계획을 만들었지만 저장하지 못했어요"

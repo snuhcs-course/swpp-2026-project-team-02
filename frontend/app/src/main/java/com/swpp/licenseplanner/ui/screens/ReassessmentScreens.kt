@@ -311,7 +311,14 @@ private fun ReassessmentShell(
     onNav: (() -> Unit)?,
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
-    AppScreen(title, navIcon = if (onNav == null) null else NavIcon.Back, onNav = onNav ?: {}) {
+    val hasCommentStage = state is ReassessmentState.Previewing || state is ReassessmentState.Preview || state is ReassessmentState.Committing
+    val comment = when (state) {
+        is ReassessmentState.Preview -> state.preview.rationale
+        is ReassessmentState.Committing -> state.preview.rationale
+        else -> null
+    }
+    AppScreen(title, navIcon = if (onNav == null) null else NavIcon.Back, onNav = onNav ?: {},
+        aboveAction = if (hasCommentStage) ({ AgentCommentButton(comment, waiting = state is ReassessmentState.Previewing) }) else null) {
         Heading("${state.source.displayName} · $CERTIFICATION_NAME")
         if (state.source.isDemo) Note("로컬 시연 계산 · 서버나 AI를 사용하지 않아요.")
         content()

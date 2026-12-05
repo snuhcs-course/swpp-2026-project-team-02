@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.swpp.licenseplanner.BuildConfig
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -49,7 +50,7 @@ import com.swpp.licenseplanner.ui.theme.CalendarStudyUnreported
 /** One part of a help sheet: an optional color legend, then short lines. */
 internal class HelpSection(val title: String, val lines: List<String>, val legend: List<Pair<HelpSwatch, String>> = emptyList())
 
-internal enum class HelpSwatch { Done, Partly, Missed, Unreported, Phone, Conflict, Exam }
+internal enum class HelpSwatch { Done, Partly, Missed, Unreported, Phone, Conflict, Exam, WeeklyPreference, WeekAddition, WeekRest }
 
 /** Screen-specific guidance, shown only where the related action is available. */
 internal enum class ContextHelpTopic(val label: String, val title: String, val sections: List<HelpSection>) {
@@ -57,7 +58,7 @@ internal enum class ContextHelpTopic(val label: String, val title: String, val s
         "시작 안내",
         "캘린더 사용하기",
         listOf(
-            HelpSection("일정 색", emptyList(), listOf(
+            HelpSection("일정 색", listOf("테두리와 글자 색은 학습 상태예요. 진행률만큼 오른쪽부터 연하게 채워지고, 남은 부분은 흰색이에요."), listOf(
                 HelpSwatch.Done to "다 했어요", HelpSwatch.Partly to "일부 했어요", HelpSwatch.Missed to "못 했어요",
                 HelpSwatch.Unreported to "기록 없음", HelpSwatch.Phone to "휴대폰 일정", HelpSwatch.Conflict to "다른 일정과 충돌",
                 HelpSwatch.Exam to "시험일",
@@ -88,13 +89,21 @@ internal enum class ContextHelpTopic(val label: String, val title: String, val s
         "공부 시간 안내",
         "공부 시간과 캘린더 읽기",
         listOf(
+            HelpSection("팔레트 색상과 적용 범위", listOf(
+                "빨강 · 매주 반복: 준비 기간의 모든 주에 같은 기본 시간으로 적용해요.",
+                "파랑 · 이번 주 추가: 위에 표시된 주의 날짜 범위에만 공부 시간을 추가해요.",
+                "회색 무늬 · 이번 주 휴식: 칠한 시간만 해당 주의 공부 배정에서 제외해요. 빈칸에도 칠할 수 있어요.",
+                "팔레트 버튼을 누를 때마다 빨강 → 파랑 → 회색 순서로 바뀌어요. 색을 고르기만 하면 시간표는 바뀌지 않아요.",
+            ), listOf(HelpSwatch.WeeklyPreference to "매주 반복", HelpSwatch.WeekAddition to "이번 주 추가", HelpSwatch.WeekRest to "이번 주 휴식")),
             HelpSection("공부 시간", listOf(
                 "빈칸에서 끌면 칠하고, 칠한 칸에서 끌면 지워요. 30분 단위예요.",
                 "왼쪽 시간 눈금을 끌면 위아래로 움직여요.",
-                "‘이번 주만 바꾸기’로 그 주에만 다른 시간을, ‘이번 주 쉬기’로 공부하지 않는 주를 정해요.",
-                "분 단위가 필요하면 ‘분 단위로 직접 입력하기’를 쓰세요.",
+                "첫 칸에서 정해진 칠하기·지우기 동작은 손을 놓을 때까지 유지돼요. ‘실행 취소’는 방금 드래그한 영역 전체를 되돌려요.",
+                "분 단위가 필요하면 ‘설정’의 ‘분 단위로 직접 입력하기’를 쓰세요.",
             )),
             HelpSection("휴대폰 캘린더", listOf(
+                "회색 일정 카드는 휴대폰 일정과 다른 활성 계획의 학습이에요. 읽기 전용이며, 새 공부 일정은 해당 시간을 피해서 배정해요.",
+                "휴대폰 일정을 다시 읽으려면 ‘설정’에서 ‘캘린더 일정 불러오기’를 누르세요.",
                 "준비 시작일부터 시험일 전까지의 바쁨·미정 일정만 피해서 계획해요.",
                 "반복 일정은 날짜마다, 종일 일정은 그날 전체를 막아요.",
                 "일정 제목은 읽거나 서버로 보내지 않아요. 권한 없이도 계획을 만들 수 있어요.",
@@ -187,10 +196,32 @@ private fun HelpSample(swatch: HelpSwatch) {
     val shape = RoundedCornerShape(3.dp)
     val base = Modifier.size(22.dp, 12.dp).clip(shape)
     when (swatch) {
-        HelpSwatch.Done -> Box(base.background(CalendarStudyDone))
-        HelpSwatch.Partly -> Box(base.background(CalendarStudyPartly))
-        HelpSwatch.Missed -> Box(base.background(CalendarStudyMissed))
-        HelpSwatch.Unreported -> Box(base.background(CalendarStudyUnreported))
+        HelpSwatch.WeeklyPreference, HelpSwatch.WeekAddition, HelpSwatch.WeekRest -> {
+            val color = when (swatch) {
+                HelpSwatch.WeeklyPreference -> TimeBrush.Weekly.color
+                HelpSwatch.WeekAddition -> TimeBrush.Add.color
+                else -> TimeBrush.Exclude.color
+            }
+            androidx.compose.foundation.Canvas(base.background(color.copy(alpha = .28f))) {
+                if (swatch == HelpSwatch.WeekRest) for (line in 1..3) drawLine(color.copy(alpha = .6f),
+                    androidx.compose.ui.geometry.Offset(0f, size.height * line / 4),
+                    androidx.compose.ui.geometry.Offset(size.width, size.height * line / 4), 1.dp.toPx())
+            }
+        }
+        HelpSwatch.Done, HelpSwatch.Partly, HelpSwatch.Missed, HelpSwatch.Unreported -> {
+            val status = when (swatch) {
+                HelpSwatch.Done -> com.swpp.licenseplanner.domain.StudyCheckInStatus.Done
+                HelpSwatch.Partly -> com.swpp.licenseplanner.domain.StudyCheckInStatus.Partly
+                HelpSwatch.Missed -> com.swpp.licenseplanner.domain.StudyCheckInStatus.Missed
+                else -> null
+            }
+            val ink = calendarStudyInk(status)
+            val filled = if (swatch == HelpSwatch.Done) 1f else if (swatch == HelpSwatch.Partly) .5f else 0f
+            androidx.compose.foundation.Canvas(base.background(Color.White).border(1.dp, ink, shape)) {
+                drawRect(ink.copy(alpha = .24f), androidx.compose.ui.geometry.Offset(size.width * (1 - filled), 0f),
+                    androidx.compose.ui.geometry.Size(size.width * filled, size.height))
+            }
+        }
         HelpSwatch.Phone -> androidx.compose.foundation.Canvas(base.background(CalendarPhoneFill)) {
             var x = -size.height
             while (x < size.width) {
@@ -199,9 +230,8 @@ private fun HelpSample(swatch: HelpSwatch) {
                 x += 5.dp.toPx()
             }
         }
-        HelpSwatch.Conflict -> Box(Modifier.size(13.dp).clip(CircleShape).background(Color(0xFFD7373F)),
-            contentAlignment = Alignment.Center) { Text("!", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.White) }
-        HelpSwatch.Exam -> Text("시험일", Modifier.clip(shape).background(Color(0xFFFFE9EA)).padding(horizontal = 4.dp, vertical = 1.dp),
-            fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD0414B))
+        HelpSwatch.Conflict -> WarningBadge(Modifier, 13.dp)
+        HelpSwatch.Exam -> Text("시험일", Modifier.clip(shape).background(com.swpp.licenseplanner.ui.theme.CalendarExamFill).padding(horizontal = 4.dp, vertical = 1.dp),
+            fontSize = 9.sp, fontWeight = FontWeight.Bold, color = com.swpp.licenseplanner.ui.theme.CalendarExamInk)
     }
 }

@@ -39,6 +39,38 @@ class FollowUpViewModelTest {
 
     private fun report(percent: Int) = StudyCheckIn(StudyCheckIn.statusFor(percent), percent)
 
+    @Test fun todayConfirmationSavesMultiplePlansTogether() = runTest(dispatcher) {
+        val o = open(listOf(plan(listOf(source)), plan(listOf(source), ordinal = 2, file = "plans/b.csv")))
+        val result = async { o.vm.confirmTodayCheckIns(mapOf((1 to "study-1") to 37, (2 to "study-1") to 64)) }
+        advanceUntilIdle()
+        assertTrue(result.await())
+        assertEquals(1, o.store.count)
+        assertEquals(37, saved(o, 1).checkInFor("study-1")?.percent)
+        assertEquals(64, saved(o, 2).checkInFor("study-1")?.percent)
+    }
+
+    @Test fun todayConfirmationRefusesInvalidBatchWithoutChangingAnyReport() = runTest(dispatcher) {
+        val o = open(plan(listOf(source)))
+        assertFalse(o.vm.quickCheckIns(mapOf((1 to "study-1") to 37, (1 to "missing") to 64)))
+        assertNull(o.vm.planOf().checkInFor("study-1"))
+        assertEquals(0, o.store.count)
+    }
+
+    @Test fun todayConfirmationFailureKeepsAllEditsForRetry() = runTest(dispatcher) {
+        val o = open(listOf(plan(listOf(source)), plan(listOf(source), ordinal = 2, file = "plans/b.csv")))
+        o.store.fail += 1
+        val result = async { o.vm.confirmTodayCheckIns(mapOf((1 to "study-1") to 37, (2 to "study-1") to 64)) }
+        advanceUntilIdle()
+        assertFalse(result.await())
+        assertEquals(PlanStorage.SaveFailure, o.vm.storage.value)
+        assertNull(saved(o, 1).checkInFor("study-1"))
+        o.vm.retrySave()
+        advanceUntilIdle()
+        assertEquals(PlanStorage.Ready, o.vm.storage.value)
+        assertEquals(37, saved(o, 1).checkInFor("study-1")?.percent)
+        assertEquals(64, saved(o, 2).checkInFor("study-1")?.percent)
+    }
+
     private val source = row(1, 16, 9, 0, 60)
     private val followUpRow = row(2, 16, 18, 0, 30)
     private val link30 = FollowUpLink("study-1", 30)
@@ -635,6 +667,73 @@ class FollowUpViewModelTest {
         advanceUntilIdle()
         assertEquals(withFollowUp(), o.vm.planOf())
         assertEquals(withFollowUp(), saved(o))
+    }
+
+    @Test fun undoingADemoDeletionRestoresTheUnchangedSessionAndReportWithoutARequest() = runTest(dispatcher) {
+        scope = PlanStorageScope.of(true, "http://test/api/v1")
+        val demo = plan(listOf(source, followUpRow), mapOf("study-1" to 37), file = null)
+        val o = open(demo)
+        assertTrue(o.vm.canDeleteSession(1, "study-1"))
+        assertTrue(o.vm.deleteSession(1, "study-1", "함수"))
+        runCurrent()
+        advanceTimeBy(1_000)
+        assertEquals("study-1", o.vm.sessionDeletion.value?.scheduleId)
+        o.vm.undoSessionDeletion()
+        advanceUntilIdle()
+        assertNull(o.vm.sessionDeletion.value)
+        assertTrue(o.vm.deletionsSending.value.isEmpty())
+        assertEquals(demo, o.vm.planOf())
+        assertEquals(demo, saved(o))
+        assertTrue(o.edits.requests.isEmpty())
+    }
+
+    @Test fun aDemoDeletionCommitsLocallyAfterTheUndoDeadlineAndKeepsCreditedWork() = runTest(dispatcher) {
+        scope = PlanStorageScope.of(true, "http://test/api/v1")
+        val demo = plan(listOf(source, followUpRow), mapOf("study-1" to 50), file = null)
+        val o = open(demo)
+        assertTrue(o.vm.deleteSession(1, "study-1", "함수"))
+        advanceUntilIdle()
+        assertFalse(o.vm.planOf().isStudy("study-1"))
+        assertTrue(o.vm.planOf().isStudy("study-2"))
+        assertEquals(30, o.vm.planOf().carriedWork.getValue("study-1").minutes)
+        assertEquals(o.vm.planOf(), saved(o))
+        assertNull(o.vm.sessionDeletion.value)
+        assertTrue(o.vm.deletionsSending.value.isEmpty())
+        assertTrue(o.edits.requests.isEmpty())
+    }
+
+    @Test fun demoSessionsAreAddedLocallyWithUniqueIdsAndExistingRecordsKept() = runTest(dispatcher) {
+        scope = PlanStorageScope.of(true, "http://test/api/v1")
+        val demo = plan(listOf(source), mapOf("study-1" to 50), file = null)
+        val o = open(demo)
+        assertEquals(listOf(1), o.vm.sessionEditablePlans().map { it.ordinal })
+        val start = LocalDateTime.of(2026, 11, 16, 18, 0)
+        assertTrue(o.vm.addSession(SessionDraft(1, "UI 확인", start, start.plusMinutes(30)), true, true))
+        advanceUntilIdle()
+        val first = o.vm.sessionAdd.value as SessionAddState.Done
+        assertEquals("UI 확인", o.vm.planOf().current.schedules.first { it.scheduleId == first.scheduleId }.topic)
+        o.vm.closeSessionAdd()
+        assertTrue(o.vm.addSession(SessionDraft(1, "두 번째 일정", start.plusHours(1), start.plusHours(2)), true, true))
+        advanceUntilIdle()
+        val second = o.vm.sessionAdd.value as SessionAddState.Done
+        assertNotEquals(first.scheduleId, second.scheduleId)
+        assertEquals(demo.checkIns, o.vm.planOf().checkIns)
+        assertEquals(3, o.vm.planOf().studyCount)
+        assertEquals(o.vm.planOf(), saved(o))
+        assertTrue(o.vm.planOf().isDemo)
+        assertTrue(o.edits.requests.isEmpty())
+    }
+
+    @Test fun aDemoAdditionInThePastIsRejectedWithoutCallingTheServer() = runTest(dispatcher) {
+        scope = PlanStorageScope.of(true, "http://test/api/v1")
+        val demo = plan(listOf(source), file = null)
+        val o = open(demo)
+        val start = now.minusHours(1)
+        assertTrue(o.vm.addSession(SessionDraft(1, "과거 일정", start, start.plusMinutes(30)), true, true))
+        advanceUntilIdle()
+        assertTrue(o.vm.sessionAdd.value is SessionAddState.Failed)
+        assertEquals(demo, o.vm.planOf())
+        assertTrue(o.edits.requests.isEmpty())
     }
 
     @Test fun aDemoPlanOffersNoFollowUpAndSendsNothing() = runTest(dispatcher) {

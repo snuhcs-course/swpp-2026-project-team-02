@@ -61,6 +61,9 @@ internal fun CalendarPlanDrawer(
     conflictCount: Int = 0,
     onConflicts: () -> Unit = {},
     onOverview: () -> Unit = {},
+    onSettings: () -> Unit = {},
+    openRequested: Boolean = false,
+    onOpenHandled: () -> Unit = {},
     /** Evaluator builds only: opens 테스트 참여 및 피드백. */
     onEvaluator: (() -> Unit)? = null,
     content: @Composable (() -> Unit) -> Unit,
@@ -68,6 +71,9 @@ internal fun CalendarPlanDrawer(
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     var displayDate by remember { mutableStateOf(currentDate()) }
+    LaunchedEffect(openRequested) {
+        if (openRequested) { displayDate = currentDate(); drawer.open(); onOpenHandled() }
+    }
     fun close(next: () -> Unit = {}) { scope.launch { drawer.close(); next() } }
     BackHandler(drawer.isOpen) { close() }
     ModalNavigationDrawer(drawerState = drawer, gesturesEnabled = drawer.isOpen, scrimColor = Color(0x6617221C), drawerContent = {
@@ -83,6 +89,11 @@ internal fun CalendarPlanDrawer(
                 verticalAlignment = Alignment.CenterVertically) {
                 Text("계획 목록", Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
                     letterSpacing = (-0.7).sp, color = Color(0xFF202124))
+                IconButton(onClick = { close(onSettings) }, modifier = Modifier.size(44.dp)
+                    .semantics { contentDescription = "설정" }) {
+                    CalendarIconGlyph(CalendarIcon.Settings)
+                }
+                Spacer(Modifier.width(8.dp))
                 Box(Modifier.size(40.dp).clip(CircleShape).clickable { close() }
                     .semantics { contentDescription = "계획 목록 닫기" }, contentAlignment = Alignment.Center) {
                     Text("×", fontSize = 28.sp, fontWeight = FontWeight.Light, color = Color(0xFF202124))
@@ -186,7 +197,7 @@ private fun DrawerOverviewButton(onClick: () -> Unit) {
 @Composable
 private fun DrawerConflictButton(count: Int, onClick: () -> Unit) {
     val active = count > 0
-    val tint = if (active) Color(0xFFCF3E49) else Color(0xFFC7C9CE)
+    val tint = if (active) com.swpp.licenseplanner.ui.theme.CalendarWarning else Color(0xFFC7C9CE)
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
         .background(if (active) Color(0xFFFFF0F1) else Color(0xFFF7F7F8))
         .border(1.dp, if (active) Color(0xFFF3D5D7) else Color(0xFFEEEEEE), RoundedCornerShape(12.dp))
@@ -279,18 +290,22 @@ private fun DrawerPlanRow(
         else -> Color(0xFF92979D) to Color(0xFFE9ECEF)
     }
     val exam = WireDateTime.parseOrNull(plan.original.examDate)?.toLocalDate()
-    Box(Modifier.padding(vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp))
-        .background(if (visible) Color.White else Color(0xFFF7F7F8)).border(1.dp, Color(0xFFE8E9EB), RoundedCornerShape(18.dp))
+    Box(Modifier.padding(vertical = 10.dp).fillMaxWidth()
+        .background(if (visible) Color.White else Color(0xFFF7F7F8), RoundedCornerShape(18.dp)).border(1.dp, Color(0xFFE8E9EB), RoundedCornerShape(18.dp))
         .clickable(onClick = onOpen).semantics { contentDescription = "${plan.displayName} 열기" }) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 17.dp).then(if (visible) Modifier else Modifier.alpha(0.5f))) {
             Row(Modifier.padding(end = 58.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(27.dp, 29.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFFE6F1E9)),
                     contentAlignment = Alignment.Center) { CertificateIcon() }
                 Column(Modifier.padding(start = 8.dp).weight(1f)) {
-                    Text(CERTIFICATION_NAME, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF202124), maxLines = 1)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(CERTIFICATION_NAME, Modifier.weight(1f, fill = false), fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold, color = Color(0xFF202124), maxLines = 1)
+                        CalendarIconGlyph(CalendarIcon.Next, color = Color(0xFF999999), size = 16.dp)
+                    }
                     Text("${plan.displayName}", fontSize = 11.sp, color = Color(0xFF888888))
                 }
-                Text("›", fontSize = 19.sp, color = Color(0xFF999999))
             }
             Canvas(Modifier.padding(top = 20.dp, bottom = 17.dp).fillMaxWidth().height(20.dp)) {
                 val bar = 7.dp.toPx()
@@ -303,13 +318,21 @@ private fun DrawerPlanRow(
                 drawRect(Color(0xFF516D94), Offset(x - 1.dp.toPx(), 0f), Size(2.dp.toPx(), size.height))
                 drawRoundRect(Color(0xFF516D94), Offset(x - 4.dp.toPx(), 0f), Size(8.dp.toPx(), 4.dp.toPx()), CornerRadius(2.dp.toPx()))
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("시험일 " + (exam?.let { "%d.%02d.%02d".format(it.year, it.monthValue, it.dayOfMonth) } ?: "-"),
-                    fontSize = 11.sp, color = Color(0xFF777777))
-                val countdown = exam?.let { examCountdown(it, today) }
-                if (countdown != null) Text(countdown, Modifier.padding(start = 4.dp).clip(RoundedCornerShape(6.dp))
-                    .background(Color(0xFFDEECE2)).padding(horizontal = 5.dp, vertical = 2.dp),
-                    fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF427651))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                    Text("시험일 " + (exam?.let { "%d.%02d.%02d".format(it.year, it.monthValue, it.dayOfMonth) } ?: "-"),
+                        fontSize = 11.sp, color = Color(0xFF777777))
+                    val countdown = exam?.let { examCountdown(it, today) }
+                    if (countdown != null) Text(countdown, Modifier.padding(start = 4.dp).clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xFFDEECE2)).padding(horizontal = 5.dp, vertical = 2.dp),
+                        fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF427651))
+                }
+                if (progress.behind) Box(Modifier.size(21.dp)
+                    .background(Color(0xFFFFF4F4), CircleShape).border(1.dp, Color(0xFFEDC4C8), CircleShape)
+                    .semantics { contentDescription = "학습 진도 지연, 예상 학습 진행률보다 뒤처져 있어요" },
+                    contentAlignment = Alignment.Center) {
+                    CalendarIconGlyph(CalendarIcon.Clock, color = Color(0xFFC44F5B), size = 14.dp)
+                }
             }
             if (reload != null) {
                 Text("최신 계획을 확인해야 일정을 조정할 수 있어요.", Modifier.padding(top = 12.dp, bottom = 8.dp), fontSize = 11.sp,
@@ -320,9 +343,6 @@ private fun DrawerPlanRow(
                     enabled = reload != PlanReload.Reloading)
             }
         }
-        if (progress.behind) Box(Modifier.align(Alignment.TopEnd).padding(top = 9.dp, end = 10.dp).size(11.dp).clip(CircleShape)
-            .background(Color.White).padding(2.dp).clip(CircleShape).background(Color(0xFFD94653))
-            .semantics { contentDescription = "예상 학습 진행률보다 뒤처짐" })
         Switch(checked = visible, onCheckedChange = onToggle,
             modifier = Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 14.dp)
                 .semantics { contentDescription = "${plan.displayName} 달력에 표시" },

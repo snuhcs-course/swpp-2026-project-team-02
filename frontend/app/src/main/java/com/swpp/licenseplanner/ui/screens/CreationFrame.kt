@@ -60,6 +60,7 @@ internal class CreationAction(
     val error: String? = null,
     val note: String? = "생성될 일정은 만든 뒤 달력에서 바로 확인할 수 있어요.",
     val secondary: Pair<String, () -> Unit>? = null,
+    val secondaryEnabled: Boolean = true,
 )
 
 /**
@@ -84,32 +85,41 @@ internal fun CreationFrame(
     /** Shows the three-stage indicator and STEP 0N; [eyebrow] replaces STEP 0N when it is off. */
     showStages: Boolean = true,
     eyebrow: String? = null,
+    stageLabels: List<String> = CreationStage.entries.map { it.label },
+    stageIndex: Int = stage.ordinal,
+    /** A fixed control at the body's lower right, immediately above the action footer. */
+    aboveAction: (@Composable () -> Unit)? = null,
+    navigationEnabled: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(Modifier.fillMaxSize().background(Color(0xFFFAFAFA)).imePadding()) {
         Column(Modifier.background(Color.White).statusBarsPadding()) {
             Row(Modifier.fillMaxWidth().height(62.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                Box(Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onBack)
+                Box(Modifier.size(44.dp).clip(CircleShape).clickable(enabled = navigationEnabled, role = Role.Button, onClick = onBack)
                     .semantics { contentDescription = if (!showStages) "뒤로" else if (stage == CreationStage.Certificate) "학습 계획 생성 취소" else "이전 단계" },
-                    contentAlignment = Alignment.Center) { CalendarIconGlyph(CalendarIcon.Back) }
+                    contentAlignment = Alignment.Center) { CalendarIconGlyph(CalendarIcon.Back, if (navigationEnabled) CreationInk else Color(0xFFAAAAAA)) }
                 Text(toolbarTitle, Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = CreationInk)
                 trailing()
-                if (onClose != null) Box(Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClose)
+                if (onClose != null) Box(Modifier.size(44.dp).clip(CircleShape).clickable(enabled = navigationEnabled, role = Role.Button, onClick = onClose)
                     .semantics { contentDescription = closeLabel }, contentAlignment = Alignment.Center) {
-                    Text("×", fontSize = 28.sp, fontWeight = FontWeight.Light, color = CreationInk)
+                    Text("×", fontSize = 28.sp, fontWeight = FontWeight.Light, color = if (navigationEnabled) CreationInk else Color(0xFFAAAAAA))
                 }
             }
-            if (showStages) StageIndicator(stage)
+            if (showStages) StageIndicator(stageLabels, stageIndex)
         }
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scrollState).padding(horizontal = 22.dp, vertical = 24.dp)) {
-            Text(if (showStages) "STEP 0${stage.ordinal + 1}" else eyebrow.orEmpty(), Modifier.padding(bottom = 10.dp), fontSize = 10.sp, fontWeight = FontWeight.Bold,
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+        Column(Modifier.fillMaxSize().verticalScroll(scrollState).padding(horizontal = 22.dp, vertical = 24.dp)
+            .padding(bottom = if (aboveAction != null) 56.dp else 0.dp)) {
+            Text(if (showStages) "STEP 0${stageIndex + 1}" else eyebrow.orEmpty(), Modifier.padding(bottom = 10.dp), fontSize = 10.sp, fontWeight = FontWeight.Bold,
                 letterSpacing = 1.5.sp, color = Color(0xFF42875C))
             Text(title, Modifier.padding(bottom = 10.dp).semantics { heading() }, fontSize = 23.sp, fontWeight = FontWeight.SemiBold,
                 letterSpacing = (-0.8).sp, lineHeight = 30.sp, color = CreationInk)
             if (description != null) Text(description, Modifier.padding(bottom = 25.dp), fontSize = 12.sp, lineHeight = 21.sp,
                 color = CreationMuted)
             content()
+        }
+        if (aboveAction != null) Box(Modifier.align(Alignment.BottomEnd).padding(end = 22.dp, bottom = 12.dp)) { aboveAction() }
         }
         if (action != null) Column(Modifier.fillMaxWidth().background(Color.White).navigationBarsPadding()) {
             HorizontalDivider(color = Color(0xFFEEEEEE))
@@ -118,7 +128,7 @@ internal fun CreationFrame(
                     color = Color(0xFFC23039))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     action.secondary?.let { (text, onClick) ->
-                        CreationButton(text, Modifier.weight(1f), Color(0xFFEEEEF1), CreationInk, enabled = true, onClick = onClick)
+                        CreationButton(text, Modifier.weight(1f), Color(0xFFEEEEF1), CreationInk, enabled = action.secondaryEnabled, onClick = onClick)
                     }
                     CreationButton(action.text, Modifier.weight(if (action.secondary != null) 1.4f else 1f), CreationGreen, Color.White,
                         action.enabled, action.busy, action.onClick)
@@ -131,12 +141,12 @@ internal fun CreationFrame(
 }
 
 @Composable
-private fun StageIndicator(current: CreationStage) {
+private fun StageIndicator(labels: List<String>, current: Int) {
     Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 18.dp),
         horizontalArrangement = Arrangement.SpaceBetween) {
-        CreationStage.entries.forEach { stage ->
-            val reached = stage.ordinal <= current.ordinal
-            val active = stage == current
+        labels.forEachIndexed { index, label ->
+            val reached = index <= current
+            val active = index == current
             Row(Modifier.semantics(mergeDescendants = true) { if (active) stateDescription = "현재 단계" },
                 verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(22.dp).clip(CircleShape).background(when {
@@ -144,10 +154,10 @@ private fun StageIndicator(current: CreationStage) {
                     reached -> Color(0xFFE5F1E9)
                     else -> Color(0xFFF0F0F2)
                 }), contentAlignment = Alignment.Center) {
-                    Text(if (stage.ordinal < current.ordinal) "✓" else "${stage.ordinal + 1}", fontSize = 10.sp,
+                    Text(if (index < current) "✓" else "${index + 1}", fontSize = 10.sp,
                         color = if (active) Color.White else if (reached) Color(0xFF2B8050) else Color(0xFFAAAAAA))
                 }
-                Text(stage.label, Modifier.padding(start = 6.dp), fontSize = 10.sp,
+                Text(label, Modifier.padding(start = 6.dp), fontSize = 10.sp,
                     color = if (reached) Color(0xFF2B8050) else Color(0xFFAAAAAA))
             }
         }

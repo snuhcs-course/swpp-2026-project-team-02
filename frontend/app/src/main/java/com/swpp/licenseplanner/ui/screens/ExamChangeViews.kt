@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -117,7 +118,7 @@ internal fun ExamDateDialog(
 }
 
 @Composable
-private fun FlatButton(
+internal fun FlatButton(
     text: String, modifier: Modifier, fill: Color, content: Color, enabled: Boolean, busy: Boolean = false, onClick: () -> Unit,
 ) {
     Box(modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
@@ -154,15 +155,18 @@ internal class CalendarExamPreview(
     val summary: String? = null,
     val applyLabel: String = "적용하기",
     val cancelLabel: String = "취소",
+    val agentSummary: String? = null,
 )
 
 @Composable
 internal fun ExamPreviewSheet(preview: CalendarExamPreview) {
-    Surface(Modifier.fillMaxWidth().testTag("exam-preview-sheet"), shape = RoundedCornerShape(topStart = 25.dp, topEnd = 25.dp),
+    CalendarPanelSurface(Modifier.fillMaxWidth().testTag("exam-preview-sheet"), shape = RoundedCornerShape(topStart = 25.dp, topEnd = 25.dp),
         color = Color.White, shadowElevation = 14.dp) {
-        Column(Modifier.padding(start = 23.dp, end = 23.dp, top = 18.dp, bottom = 14.dp)) {
-            Text(preview.eyebrow ?: if (preview.remaining) "남은 공부 다시 배치 미리보기" else "시험일 변경 미리보기", fontSize = 11.sp,
-                color = ExamGreen, fontWeight = FontWeight.SemiBold)
+        Column(Modifier.calendarPanelNavigationPadding().padding(start = 23.dp, end = 23.dp, top = 18.dp, bottom = 14.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(preview.eyebrow ?: if (preview.remaining) "남은 공부 다시 배치 미리보기" else "시험일 변경 미리보기", Modifier.weight(1f), fontSize = 11.sp,
+                    color = ExamGreen, fontWeight = FontWeight.SemiBold)
+            }
             if (!preview.remaining) Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 ExamDateBox("변경 전 시험일", preview.before, Modifier.weight(1f), Color(0xFFF5F5F7), Color(0xFFE8E8EB))
                 Text("→", Modifier.padding(horizontal = 10.dp), fontSize = 16.sp, color = ExamMuted)
@@ -225,7 +229,7 @@ internal fun RemainingReplanDialog(
     }
 }
 
-/** A plan just generated: it is already saved, so 취소 deletes it and 확정 keeps it. */
+/** A generated plan: previous returns to its summary; confirmation keeps the plan. */
 internal class CalendarNewPlanPreview(
     val ordinal: Int,
     val sessions: Int,
@@ -235,16 +239,16 @@ internal class CalendarNewPlanPreview(
     val deleting: Boolean,
     val error: String?,
     val onConfirm: () -> Unit,
-    val onDelete: () -> Unit,
     val name: String = "계획 $ordinal",
+    val onBack: (() -> Unit)? = null,
+    val agentSummary: String? = null,
 )
 
 @Composable
 internal fun NewPlanSheet(preview: CalendarNewPlanPreview) {
-    var confirmDelete by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
-    Surface(Modifier.fillMaxWidth().testTag("new-plan-sheet"), shape = RoundedCornerShape(topStart = 25.dp, topEnd = 25.dp),
+    CalendarPanelSurface(Modifier.fillMaxWidth().testTag("new-plan-sheet"), shape = RoundedCornerShape(topStart = 25.dp, topEnd = 25.dp),
         color = Color.White, shadowElevation = 14.dp) {
-        Column(Modifier.padding(start = 23.dp, end = 23.dp, top = 18.dp, bottom = 14.dp)) {
+        Column(Modifier.calendarPanelNavigationPadding().padding(start = 23.dp, end = 23.dp, top = 18.dp, bottom = 14.dp)) {
             Text("새 학습 계획 미리보기", fontSize = 11.sp, color = ExamGreen, fontWeight = FontWeight.SemiBold)
             Text("${com.swpp.licenseplanner.domain.CERTIFICATION_NAME} · ${preview.name}", Modifier.padding(top = 6.dp),
                 fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = ExamInk)
@@ -252,20 +256,13 @@ internal fun NewPlanSheet(preview: CalendarNewPlanPreview) {
                 ?.let { (from, to) -> " · ${from.monthValue}월 ${from.dayOfMonth}일 – 시험일 ${to.monthValue}월 ${to.dayOfMonth}일" }.orEmpty()
             Text("학습 일정 ${preview.sessions}개 · 총 ${com.swpp.licenseplanner.domain.PlanGrouping.formatDuration(preview.minutes)}$period",
                 Modifier.padding(top = 8.dp), fontSize = 12.sp, lineHeight = 19.sp, color = Color(0xFF555555))
-            Text(if (confirmDelete) "만든 계획을 삭제할까요? 서버와 이 기기에서 모두 지워지고, 입력한 내용은 공부 시간 단계에 남아요."
-                else "깜빡이는 일정이 새로 만든 계획이에요. 확정하면 달력에 그대로 남아요.",
-                Modifier.padding(top = 4.dp), fontSize = 11.sp, lineHeight = 18.sp,
-                color = if (confirmDelete) Color(0xFFC23039) else Color(0xFF999999))
+            Text("깜빡이는 일정이 새로 만든 계획이에요. 이전 단계로 돌아가 요약을 다시 확인하거나 확정할 수 있어요.",
+                Modifier.padding(top = 4.dp), fontSize = 11.sp, lineHeight = 18.sp, color = Color(0xFF999999))
             if (preview.error != null) Text(preview.error, Modifier.padding(top = 6.dp), fontSize = 12.sp, color = Color(0xFFC23039))
             Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (confirmDelete) {
-                    FlatButton("돌아가기", Modifier.weight(1f), Color(0xFFEEEEF1), ExamInk, enabled = !preview.deleting) { confirmDelete = false }
-                    FlatButton(if (preview.deleting) "삭제하는 중…" else "삭제하기", Modifier.weight(1f), Color(0xFFD14B56), Color.White,
-                        enabled = !preview.deleting, busy = preview.deleting, onClick = preview.onDelete)
-                } else {
-                    FlatButton("취소", Modifier.weight(1f), Color(0xFFEEEEF1), ExamInk, enabled = !preview.deleting) { confirmDelete = true }
-                    FlatButton("확정", Modifier.weight(1f), ExamGreen, Color.White, enabled = !preview.deleting, onClick = preview.onConfirm)
-                }
+                FlatButton("이전 단계", Modifier.weight(1f), Color(0xFFEEEEF1), ExamInk, enabled = !preview.deleting,
+                    onClick = preview.onBack ?: preview.onConfirm)
+                FlatButton("확정", Modifier.weight(1f), ExamGreen, Color.White, enabled = !preview.deleting, onClick = preview.onConfirm)
             }
         }
     }

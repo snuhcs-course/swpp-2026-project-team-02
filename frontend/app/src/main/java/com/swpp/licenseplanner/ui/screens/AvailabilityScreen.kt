@@ -111,6 +111,8 @@ class AvailabilityActions(
     val onResetWeek: (LocalDate) -> Unit,
     /** Replaces whole window lists of the given days, for the study-time grid. */
     val onSetDays: (LocalDate?, Map<Weekday, List<WindowSpec>>) -> Unit = { _, _ -> },
+    val onPaint: (LocalDate, com.swpp.licenseplanner.domain.AvailabilityBrush, Map<Weekday, Set<Int>>, Boolean) -> Unit = { _, _, _, _ -> },
+    val onRestorePainting: (com.swpp.licenseplanner.domain.AvailabilityPaintState) -> Unit = {},
 )
 
 /**
@@ -131,161 +133,19 @@ fun AvailabilityScreen(
     onOpenCalendarSettings: () -> Unit,
     inputEditSource: Int? = null,
     onClose: (() -> Unit)? = null,
+    existingBusy: List<com.swpp.licenseplanner.domain.AvailabilityBusy> = emptyList(),
 ) {
     var editing by rememberSaveable(stateSaver = WindowTargetSaver) { mutableStateOf<AvailabilityWindowTarget?>(null) }
-    // The week whose replacement was just removed, for the confirmation line.
-    var resetWeek by rememberSaveable { mutableStateOf<Long?>(null) }
-
-    val error = form.availabilityError
-    val conflict = if (error != null) conflictText(form.studyAvailability) else null
-    val weeks = form.studyWeeks
     val week = form.shownWeek(selectedWeek)
-    val source = week?.let(form::weekSource) ?: WeekSource.BASE
-    // The editor edits the shown week's replacement, or the base when the week inherits it.
-    val editWeek = week?.takeIf { source == WeekSource.REPLACED }
-    val days = if (editWeek != null) form.availabilityOverrides.getValue(editWeek) else form.availability
     LaunchedEffect(week, form.availability, form.availabilityOverrides) {
         editing?.let { target ->
             val capturedDays = target.week?.let(form.availabilityOverrides::get) ?: form.availability
             if (target.shownWeek != week || capturedDays[target.day]?.windows().orEmpty() != target.windows) editing = null
         }
     }
-    val readingCalendar = calendarRead == CalendarReadState.RequestingPermission ||
-        calendarRead == CalendarReadState.AwaitingPermission || calendarRead == CalendarReadState.Loading
-
-    var exactOpen by rememberSaveable { mutableStateOf(false) }
-    CreationFrame(
-        stage = CreationStage.Schedule,
-        title = "나에게 맞는 학습 시간",
-        description = when {
-            conflict != null -> "입력한 시간을 확인하고 겹치는 시간대를 바꿔 주세요."
-            source == WeekSource.REPLACED -> "이 주에만 적용돼요. 다른 주의 공부 시간은 그대로예요."
-            source == WeekSource.EMPTY -> "이 주에 시작하는 공부 시간이 없어요."
-            week != null && resetWeek == week.toEpochDay() -> "${monthDay(week)} 주의 별도 설정을 지웠어요. 이제 기본 시간을 사용해요."
-            else -> "공부할 요일과 시간을 칠해주세요. 캘린더와 겹치는 시간을 제외하고 모두 계획에 써요."
-        },
-        onBack = onBack,
-        onClose = onClose,
-        trailing = { ContextHelpButton(ContextHelpTopic.AVAILABILITY) },
-        action = CreationAction(
-            text = when {
-                generating -> "계획을 만드는 중…"
-                inputEditSource != null -> "새 계획 만들기"
-                else -> "학습 계획 생성하기"
-            },
-            onClick = onGenerate,
-            enabled = error == null && !generating && !readingCalendar && plansSaved,
-            busy = generating,
-            error = if (!generating && !plansSaved) "저장된 계획을 확인한 뒤 만들 수 있어요" else null,
-            note = if (inputEditSource != null) inputEditNote(inputEditSource) else "생성될 일정은 만든 뒤 달력에서 바로 확인할 수 있어요.",
-        ),
-    ) {
-        CreationSection("공부 선호 시간",
-            if (week == null) "매주 반복되는 시간이에요." else when (source) {
-                WeekSource.REPLACED -> "이 주에만 쓰는 시간이에요. 다른 주는 매주 기본 시간을 써요."
-                WeekSource.EMPTY -> "이 주에는 공부하지 않아요."
-                else -> "매주 기본 시간이에요. 칠하면 모든 주에 반영돼요. 이 주만 바꾸려면 ‘이번 주만 바꾸기’를 눌러주세요."
-            }) {
-            if (week != null) {
-                val index = weeks.indexOf(week)
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    WeekArrow("‹", "이전 주", index > 0) { resetWeek = null; actions.onShowWeek(weeks[index - 1]) }
-                    Text("${monthDay(week)} – ${monthDay(week.plusDays(6))}", Modifier.weight(1f), fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold, color = Color(0xFF555555), textAlign = TextAlign.Center)
-                    WeekArrow("›", "다음 주", index < weeks.lastIndex) { resetWeek = null; actions.onShowWeek(weeks[index + 1]) }
-                }
-                Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    ModeChip("매주 기본", Color(0xFFD9707D), source == WeekSource.BASE, !generating) {
-                        if (source != WeekSource.BASE) { actions.onResetWeek(week); resetWeek = week.toEpochDay() }
-                    }
-                    ModeChip("이번 주만 바꾸기", Color(0xFF76A9E3), source == WeekSource.REPLACED, !generating) {
-                        if (source != WeekSource.REPLACED) actions.onReplaceWeek(week)
-                    }
-                    ModeChip("이번 주 쉬기", Color(0xFFBCA2A8), source == WeekSource.EMPTY, !generating) {
-                        if (source != WeekSource.EMPTY) actions.onClearWeek(week)
-                    }
-                }
-                for (incoming in form.incomingWindows(week)) {
-                    Text("지난주에서 이어지는 시간 · ${incomingText(incoming)}", Modifier.padding(top = 10.dp), fontSize = 11.sp,
-                        color = Color(0xFF888888))
-                }
-            }
-            if (source != WeekSource.EMPTY) {
-                StudyTimeGrid(days, week, source, editWeek, enabled = !generating && !readingCalendar && plansSaved,
-                    onCommit = { actions.onSetDays(editWeek, it) })
-                val totals = weekTotals(days.toWeekWindows())
-                if (totals.days > 0) Text("주 ${totals.days}일 · ${PlanGrouping.formatDuration(totals.minutes.toLong())}",
-                    Modifier.padding(top = 10.dp), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF4F775A))
-                Text(if (exactOpen) "분 단위 편집 닫기" else "분 단위로 직접 입력하기", Modifier.padding(top = 10.dp)
-                    .clip(RoundedCornerShape(6.dp)).clickable { exactOpen = !exactOpen }.padding(vertical = 4.dp),
-                    fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF4E875F))
-                if (exactOpen) Column {
-                    for (day in Weekday.entries) {
-                        DayRow(
-                            day = day,
-                            entry = days[day] ?: DayAvailability(),
-                            enabled = !generating && !readingCalendar && plansSaved,
-                            onEdit = { index -> editing = actions.onCapture(day, index, editWeek) },
-                            onRemove = { index -> actions.onCapture(day, index, editWeek)?.let(actions.onRemove) },
-                        )
-                    }
-                }
-            }
-            when {
-                conflict != null -> AlertCard(conflict.title, conflict.body)
-                error != null -> Text(error, Modifier.padding(top = 8.dp), fontSize = 12.sp, color = Color(0xFFC23039))
-            }
-        }
-
-        CreationSection("휴대폰 캘린더",
-            "준비 기간의 개인 일정 시간을 읽어 공부 계획과 겹치지 않게 합니다. 일정 제목은 읽거나 전송하지 않습니다.") {
-            when (calendarRead) {
-                CalendarReadState.Idle -> SecondaryButton("캘린더 일정 불러오기", onReadCalendar)
-                CalendarReadState.RequestingPermission,
-                CalendarReadState.AwaitingPermission,
-                CalendarReadState.Loading,
-                -> SecondaryButton("캘린더 일정을 읽는 중…", onReadCalendar, enabled = false)
-                is CalendarReadState.Loaded -> {
-                    MutedBox {
-                        InfoRow("반영한 일정", "${calendarRead.count}개")
-                        if (calendarRead.recurringOccurrences > 0) {
-                            InfoRow("반복 일정 발생분", "${calendarRead.recurringOccurrences}개")
-                        }
-                        if (calendarRead.allDayOccurrences > 0) {
-                            InfoRow("종일 일정", "${calendarRead.allDayOccurrences}개")
-                        }
-                        Text(
-                            "반복 일정은 준비 기간의 각 발생분을, 종일 일정은 해당 날짜 전체를 바쁜 시간으로 반영합니다.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = InkSecondary,
-                        )
-                    }
-                    SecondaryButton("캘린더 일정 다시 불러오기", onReadCalendar)
-                }
-                CalendarReadState.Empty -> {
-                    MutedBox {
-                        Text("준비 기간에 겹치는 캘린더 일정이 없습니다.", style = MaterialTheme.typography.bodyMedium, color = Ink)
-                    }
-                    SecondaryButton("캘린더 일정 다시 불러오기", onReadCalendar)
-                }
-                CalendarReadState.PermissionDenied -> {
-                    AlertCard(
-                        "캘린더가 반영되지 않았어요",
-                        "캘린더 읽기 권한이 없습니다. 권한 없이 계획을 만들거나 설정에서 권한을 허용한 뒤 다시 불러올 수 있습니다.",
-                    )
-                    SecondaryButton("권한 다시 요청하기", onReadCalendar)
-                    SecondaryButton("앱 설정 열기", onOpenCalendarSettings)
-                }
-                CalendarReadState.Unavailable -> {
-                    AlertCard(
-                        "캘린더를 읽지 못했어요",
-                        "캘린더는 반영되지 않았습니다. 계획은 그대로 만들 수 있으며, 잠시 후 다시 시도할 수 있습니다.",
-                    )
-                    SecondaryButton("다시 시도하기", onReadCalendar)
-                }
-            }
-        }
-    }
+    AvailabilityCalendarPage(form, selectedWeek, generating, plansSaved, calendarRead, actions,
+        onBack, onGenerate, onReadCalendar, onOpenCalendarSettings, inputEditSource, onClose,
+        onEditWindow = { editing = it }, existingBusy = existingBusy)
 
     editing?.let { target ->
         key(target) {
@@ -320,7 +180,7 @@ private val WindowTargetSaver = listSaver<AvailabilityWindowTarget?, Any>(
 )
 
 @Composable
-private fun DayRow(
+internal fun DayRow(
     day: Weekday,
     entry: DayAvailability,
     enabled: Boolean,
@@ -696,7 +556,7 @@ private fun dayWithWeekday(at: LocalDateTime): String =
     "${monthDay(at.toLocalDate())}(${Weekday.of(at.dayOfWeek).label})"
 
 @Composable
-private fun WeekArrow(text: String, label: String, enabled: Boolean, onClick: () -> Unit) {
+internal fun WeekArrow(text: String, label: String, enabled: Boolean, onClick: () -> Unit) {
     Box(Modifier.size(30.dp, 42.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFFF4F5F4))
         .clickable(enabled = enabled, onClick = onClick).semantics { contentDescription = label },
         contentAlignment = Alignment.Center) {

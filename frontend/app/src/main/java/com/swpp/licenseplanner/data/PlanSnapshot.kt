@@ -499,6 +499,7 @@ internal object PlanSnapshotCodec {
         /** Replacement weeks by Monday; every week lists all seven days, possibly none enabled. */
         @SerialName("availability_overrides") val availabilityOverrides: Map<String, Map<String, StoredDay>>,
         @SerialName("busy_schedules") val busySchedules: List<ScheduleRow>,
+        @SerialName("availability_rest") val availabilityRest: Map<String, Map<String, StoredDay>> = emptyMap(),
     ) {
         /** The draft, or null when any stored value is not one the input screens could hold. */
         fun domainOrNull(): CreationDraft? {
@@ -523,6 +524,9 @@ internal object PlanSnapshotCodec {
             val overrides = availabilityOverrides.entries.associate { (key, days) ->
                 (dateOrNull(key) ?: return null) to (days(days) ?: return null)
             }
+            val rest = availabilityRest.entries.associate { (key, days) ->
+                (dateOrNull(key) ?: return null) to (days(days) ?: return null)
+            }
             if (scheduleRowProblem(busySchedules) != null) return null
             val form = PlanFormState(
                 certificationId = certificationId,
@@ -533,6 +537,7 @@ internal object PlanSnapshotCodec {
                 answers = answerMap,
                 availability = base,
                 availabilityOverrides = overrides,
+                availabilityRest = rest,
                 busySchedules = busySchedules,
             )
             return CreationDraft(form, step.domain, questionIndex, week).takeIf { it.isValid }
@@ -561,6 +566,9 @@ internal object PlanSnapshotCodec {
                     availabilityOverrides = form.availabilityOverrides.toSortedMap()
                         .map { (monday, days) -> monday.format(draftDate) to days(days) }.toMap(),
                     busySchedules = form.busySchedules,
+                    availabilityRest = form.availabilityRest.toSortedMap().map { (monday, rest) ->
+                        monday.format(draftDate) to days(Weekday.entries.associateWith { rest[it] ?: com.swpp.licenseplanner.domain.DayAvailability() })
+                    }.toMap(),
                 )
             }
 

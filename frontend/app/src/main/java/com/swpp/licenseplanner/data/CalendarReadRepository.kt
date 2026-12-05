@@ -57,6 +57,9 @@ sealed interface CalendarDisplayOutcome {
 }
 
 interface CalendarReadRepository {
+    suspend fun calendars(): CalendarListOutcome = CalendarListOutcome.Unavailable
+    fun selectedCalendarIds(): Set<Long>? = null
+    suspend fun selectCalendars(ids: Set<Long>): Boolean = false
     suspend fun read(window: CalendarReadWindow): CalendarReadOutcome
     suspend fun readDisplay(window: CalendarReadWindow): CalendarDisplayOutcome = CalendarDisplayOutcome.Unavailable
 }

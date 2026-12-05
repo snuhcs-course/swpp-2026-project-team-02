@@ -6,6 +6,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -38,6 +40,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -70,6 +75,8 @@ import com.swpp.licenseplanner.ui.theme.CalendarStudyPartly
 import com.swpp.licenseplanner.ui.theme.CalendarStudyUnreported
 import java.time.LocalDate
 import kotlin.math.roundToInt
+import kotlin.math.atan2
+import kotlin.math.hypot
 
 /** Actions of the plan detail screen; a null reason means the action is available. */
 internal class PlanDetailActions(
@@ -97,6 +104,7 @@ internal class PlanDetailActions(
     /** Set only while a live plan must be read back from the server before it can be edited. */
     val reload: PlanReload? = null,
     val onReload: () -> Unit = {},
+    val onStatuses: (StudyState?) -> Unit = {},
 )
 
 /** Where reading back a live plan stands; shown beside a plan whose edit actions wait for it. */
@@ -126,11 +134,18 @@ internal val TopicColors = listOf(
 )
 
 /** The prototype's study states, with unreported sessions as their own state. */
-internal enum class StudyState(val status: StudyCheckInStatus?, val label: String, val color: Color) {
-    Done(StudyCheckInStatus.Done, "다 했어요", CalendarStudyDone),
-    Partly(StudyCheckInStatus.Partly, "일부 했어요", CalendarStudyPartly),
-    Missed(StudyCheckInStatus.Missed, "못 했어요", CalendarStudyMissed),
-    Unknown(null, "미확인", CalendarStudyUnreported);
+internal enum class StudyState(val status: StudyCheckInStatus?, val label: String) {
+    Done(StudyCheckInStatus.Done, "다 했어요"),
+    Partly(StudyCheckInStatus.Partly, "일부 했어요"),
+    Missed(StudyCheckInStatus.Missed, "못 했어요"),
+    Unknown(null, "미확인");
+
+    val color: Color get() = when (this) {
+        Done -> CalendarStudyDone
+        Partly -> CalendarStudyPartly
+        Missed -> CalendarStudyMissed
+        Unknown -> CalendarStudyUnreported
+    }
 
     companion object {
         fun of(study: PlanStudy): StudyState = entries.first { it.status == study.status }
@@ -143,7 +158,6 @@ internal fun planTimeLabel(minutes: Double): String = PlanGrouping.formatDuratio
 internal fun PlanDetailScreen(plan: SessionPlan, stats: PlanStatistics, today: LocalDate, actions: PlanDetailActions) {
     BackHandler(onBack = actions.onBack)
     var expanded by rememberSaveable(plan.ordinal) { mutableStateOf(false) }
-    var filter by rememberSaveable(plan.ordinal) { mutableStateOf<StudyState?>(null) }
     val overall = stats.overall
     DetailPage("학습 계획 상세", actions.onBack, trailing = {
         actions.onRename?.let { ToolbarIcon(CalendarIcon.Edit, "계획 이름 변경", it) }
@@ -170,16 +184,13 @@ internal fun PlanDetailScreen(plan: SessionPlan, stats: PlanStatistics, today: L
             StatRow("완료 일정", "${overall.done} / ${overall.studies.size}개")
         }
         Spacer(Modifier.height(18.dp))
-        StatusCard("전체 일정 상태별 개수", overall, filter) { state ->
-            filter = if (state == null || state == filter) null else state
-            expanded = true
-        }
+        StatusCard("전체 일정 상태별 개수", overall, null,
+            onDetails = { actions.onStatuses(null) }, onFilter = actions.onStatuses)
         Spacer(Modifier.height(18.dp))
         AllocationCard(stats.topics, overall.minutes, actions.onTopic, onDetails = actions.onTopics)
         ReassessmentHistorySection(plan.reassessments, plan.isDemo, actions.onReassessmentRecord, actions.onReassessmentHistory)
-        ScheduleSection(overall.studies, filter, expanded, onToggle = { expanded = !expanded }, onLocate = actions.onLocate,
-            note = if (filter != null) "선택한 상태를 다시 누르면 전체 일정을 보여줘요. 일정을 누르면 해당 주 보기로 이동해요."
-            else "상태별 개수를 누르면 상태별 일정을 볼 수 있어요. 일정을 누르면 해당 주 보기로 이동해요.")
+        ScheduleSection(overall.studies, null, expanded, onToggle = { expanded = !expanded }, onLocate = actions.onLocate,
+            note = "일정을 누르면 해당 주 보기로 이동해요.")
         if (actions.onRegenerate != null || actions.onEditInputs != null) {
             SectionHeading("계획 관리")
             Card {
@@ -191,6 +202,23 @@ internal fun PlanDetailScreen(plan: SessionPlan, stats: PlanStatistics, today: L
                 actions.onEditInputs?.let { ManageRow("입력 바꿔 새 계획 만들기", "이 계획의 날짜와 공부 시간을 불러와 고친 뒤 새 계획을 만들어요.", true, it) }
             }
         }
+    }
+}
+
+@Composable
+internal fun PlanStatusesScreen(plan: SessionPlan, progress: StudyProgress, initialFilter: StudyState?,
+    onBack: () -> Unit, onLocate: (PlanStudy, StudyState?) -> Unit) {
+    BackHandler(onBack = onBack)
+    var filter by rememberSaveable(plan.ordinal) { mutableStateOf(initialFilter) }
+    var expanded by rememberSaveable(plan.ordinal) { mutableStateOf(true) }
+    DetailPage("전체 일정 상태별 개수", onBack) {
+        PlanHeading(plan, null, overline = plan.displayName)
+        StatusCard("전체 일정 상태별 개수", progress, filter) { state ->
+            filter = if (state == null || state == filter) null else state
+            expanded = true
+        }
+        ScheduleSection(progress.studies, filter, expanded, onToggle = { expanded = !expanded }, onLocate = { onLocate(it, filter) },
+            note = "상태를 누르면 해당 일정만 보여줘요. 다시 누르면 전체 일정이 보여요. 일정을 누르면 해당 주 보기로 이동해요.")
     }
 }
 
@@ -429,19 +457,47 @@ private fun CardHeading(title: String, onDetails: (() -> Unit)?) {
     }
 }
 
-/** The status donut and legend; a legend row or the center filters by state, null for all. */
+/** Hit-tests the same clockwise arcs drawn by StatusCard, starting at twelve o'clock. */
+internal fun statusChartStateAt(point: Offset, diameter: Float, counts: Map<StudyState, Int>,
+    selected: StudyState? = null): StudyState? {
+    val total = counts.values.sum()
+    if (diameter <= 0f || total <= 0) return null
+    val x = point.x / diameter - .5f
+    val y = point.y / diameter - .5f
+    val angle = (Math.toDegrees(atan2(y.toDouble(), x.toDouble())) + 450.0) % 360.0
+    var end = 0.0
+    val state = StudyState.entries.firstOrNull {
+        end += (counts[it] ?: 0) * 360.0 / total
+        angle < end
+    } ?: return null
+    val halfRing = 11.0 / 142 * if (state == selected) 1.2 else 1.0
+    val radius = hypot(x.toDouble(), y.toDouble())
+    return state.takeIf { radius in (54.0 / 142 - halfRing)..(54.0 / 142 + halfRing) }
+}
+
+/** The donut's colored arcs and legend filter by state; the center selects all. */
 @Composable
-internal fun StatusCard(title: String, progress: StudyProgress, filter: StudyState?, onFilter: (StudyState?) -> Unit) {
+internal fun StatusCard(title: String, progress: StudyProgress, filter: StudyState?, onDetails: (() -> Unit)? = null,
+    onFilter: (StudyState?) -> Unit) {
     val total = progress.studies.size
     val counts = StudyState.entries.associateWith { state -> progress.studies.count { StudyState.of(it) == state } }
+    val select by rememberUpdatedState(onFilter)
     Card {
-        CardHeading(title, null)
+        CardHeading(title, onDetails)
         Spacer(Modifier.height(20.dp))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            Box(Modifier.size(130.dp).clip(CircleShape).clickable(role = Role.Button) { onFilter(null) }
-                .semantics { contentDescription = "전체 ${total}개 일정 보기"; stateDescription = if (filter == null) "선택됨" else "" },
+            Box(Modifier.size(130.dp),
                 contentAlignment = Alignment.Center) {
-                Canvas(Modifier.fillMaxSize()) {
+                Canvas(Modifier.fillMaxSize().pointerInput(counts, filter) {
+                    detectTapGestures { point ->
+                        statusChartStateAt(point, size.width.toFloat(), counts, filter)?.let { select(it) }
+                    }
+                }.semantics {
+                    contentDescription = "일정 상태별 원 그래프"
+                    customActions = StudyState.entries.filter { counts.getValue(it) > 0 }.map { state ->
+                        CustomAccessibilityAction("${state.label} ${counts.getValue(state)}개 일정 보기") { select(state); true }
+                    }
+                }) {
                     val ring = size.width * 22f / 142f
                     val inset = ring / 2 + size.width * 6f / 142f
                     val arcSize = Size(size.width - inset * 2, size.height - inset * 2)
@@ -460,7 +516,9 @@ internal fun StatusCard(title: String, progress: StudyProgress, filter: StudySta
                         }
                     }
                 }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(Modifier.size(78.dp).clip(CircleShape).clickable(role = Role.Button) { select(null) }
+                    .semantics { contentDescription = "전체 ${total}개 일정 보기"; stateDescription = if (filter == null) "선택됨" else "" },
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     Text("$total", fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
                     Text("전체 일정", fontSize = 10.sp, color = NoteGray)
                 }
@@ -485,8 +543,26 @@ internal fun StatusCard(title: String, progress: StudyProgress, filter: StudySta
     }
 }
 
+/** Returns the topic index only for a point within the allocation chart's colored ring. */
+internal fun allocationChartIndexAt(point: Offset, diameter: Float, minutes: List<Long>, total: Long): Int? {
+    if (diameter <= 0f || total <= 0) return null
+    val x = point.x / diameter - .5f
+    val y = point.y / diameter - .5f
+    if (hypot(x.toDouble(), y.toDouble()) !in (54.0 / 180)..(78.0 / 180)) return null
+    val angle = (Math.toDegrees(atan2(y.toDouble(), x.toDouble())) + 450.0) % 360.0
+    var end = 0.0
+    return minutes.indices.firstOrNull { index ->
+        val duration = minutes[index]
+        if (duration <= 0) false else {
+            end += duration * 360.0 / total
+            angle < end
+        }
+    }
+}
+
 @Composable
-private fun AllocationCard(topics: List<TopicProgress>, total: Long, onTopic: (String) -> Unit, onDetails: (() -> Unit)?) {
+internal fun AllocationCard(topics: List<TopicProgress>, total: Long, onTopic: (String) -> Unit, onDetails: (() -> Unit)?) {
+    val openTopic by rememberUpdatedState(onTopic)
     Card {
         CardHeading("학습 주제별 시간 배정", onDetails)
         Row(Modifier.padding(top = 17.dp, bottom = 22.dp)) {
@@ -495,10 +571,18 @@ private fun AllocationCard(topics: List<TopicProgress>, total: Long, onTopic: (S
                 fontWeight = FontWeight.SemiBold, color = Color(0xFF58625C))
         }
         Box(Modifier.size(180.dp).align(Alignment.CenterHorizontally), contentAlignment = Alignment.Center) {
-            Canvas(Modifier.fillMaxSize().semantics {
+            Canvas(Modifier.fillMaxSize().pointerInput(topics, total) {
+                detectTapGestures { point ->
+                    allocationChartIndexAt(point, size.width.toFloat(), topics.map { it.progress.minutes }, total)
+                        ?.let { openTopic(topics[it].name) }
+                }
+            }.semantics {
                 contentDescription = "학습 주제별 배정 시간: " + topics.joinToString(", ") {
                     "${it.name} ${planTimeLabel(it.progress.minutes.toDouble())}"
                 }.ifEmpty { "배정된 학습 일정 없음" }
+                customActions = topics.filter { it.progress.minutes > 0 }.map { topic ->
+                    CustomAccessibilityAction("${topic.name} 학습 주제 상세 보기") { openTopic(topic.name); true }
+                }
             }) {
                 val ring = size.width * 24f / 180f
                 val inset = size.width * 24f / 180f
@@ -513,7 +597,12 @@ private fun AllocationCard(topics: List<TopicProgress>, total: Long, onTopic: (S
                     start += sweep
                 }
             }
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Column(Modifier.size(104.dp).clip(CircleShape).then(
+                if (onDetails != null) Modifier.clickable(role = Role.Button, onClick = onDetails)
+                    .semantics { contentDescription = "학습 주제별 시간 배정 자세히 보기" }
+                else Modifier
+            ), horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterVertically)) {
                 Text("전체 배정 시간", fontSize = 10.sp, color = Color(0xFF929798))
                 Text(planTimeLabel(total.toDouble()), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF4B5650))
             }

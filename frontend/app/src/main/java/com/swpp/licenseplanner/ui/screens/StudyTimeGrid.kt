@@ -1,5 +1,9 @@
 package com.swpp.licenseplanner.ui.screens
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,6 +27,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,6 +40,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
@@ -48,6 +55,7 @@ import com.swpp.licenseplanner.domain.DayAvailability
 import com.swpp.licenseplanner.domain.WeekSource
 import com.swpp.licenseplanner.domain.Weekday
 import com.swpp.licenseplanner.domain.WindowSpec
+import com.swpp.licenseplanner.domain.*
 import kotlinx.coroutines.delay
 import java.time.LocalDate
 import java.time.LocalTime
@@ -57,6 +65,33 @@ private const val CELL_MINUTES = 30
 private val CellHeight = 24.dp
 private val RailWidth = 34.dp
 private val Painted = Color(0x4DDC6675)
+
+private data class PreferenceCellPaint(val fill: State<Color>, val restOpacity: State<Float>)
+
+internal typealias TimeBrush = AvailabilityBrush
+internal val TimeBrush.label: String get() = when (this) {
+    TimeBrush.Weekly -> "매주 기본"
+    TimeBrush.Add -> "이번 주 추가"
+    TimeBrush.Exclude -> "이번 주 쉬어요"
+}
+internal val TimeBrush.color: Color get() = when (this) {
+    TimeBrush.Weekly -> Color(0xFFC85D6C)
+    TimeBrush.Add -> Color(0xFF4F8CC7)
+    TimeBrush.Exclude -> Color(0xFF85858F)
+}
+
+/** The brush changes only its own layer; the first cell fixes paint/erase for the whole stroke. */
+internal fun brushSelected(brush: TimeBrush, base: Boolean, effective: Boolean): Boolean = when (brush) {
+    TimeBrush.Weekly -> base
+    TimeBrush.Add -> effective && !base
+    TimeBrush.Exclude -> base && !effective
+}
+
+internal fun brushValue(brush: TimeBrush, base: Boolean, effective: Boolean, paint: Boolean): Boolean = when (brush) {
+    TimeBrush.Weekly -> paint
+    TimeBrush.Add -> if (!base) paint else effective
+    TimeBrush.Exclude -> if (base) !paint else effective
+}
 
 /** Half-hour cells of one weekday covered by any of its windows; the part after midnight is not shown. */
 internal fun gridCells(windows: List<WindowSpec>): BooleanArray {
@@ -169,33 +204,71 @@ internal fun undoApplies(
  */
 @Composable
 internal fun StudyTimeGrid(
-    days: Map<Weekday, DayAvailability>,
+    form: PlanFormState,
     monday: LocalDate?,
-    weekSource: WeekSource,
-    target: LocalDate?,
     enabled: Boolean,
-    onCommit: (Map<Weekday, List<WindowSpec>>) -> Unit,
+    onPaint: (TimeBrush, Map<Weekday, Set<Int>>, Boolean) -> Unit,
+    onRestore: (AvailabilityPaintState) -> Unit,
+    modifier: Modifier = Modifier,
+    fullscreen: Boolean = false,
+    paintColor: Color = Painted,
+    footerAction: (@Composable () -> Unit)? = null,
+    brush: TimeBrush = TimeBrush.Weekly,
+    existingBusy: List<com.swpp.licenseplanner.domain.AvailabilityBusy> = emptyList(),
 ) {
+    val cellHeight = if (fullscreen) 30.dp else CellHeight
+    val railWidth = if (fullscreen) 38.dp else RailWidth
     val density = LocalDensity.current
-    val cellPx = with(density) { CellHeight.toPx() }
-    val source = remember(days) { Weekday.entries.associateWith { gridCells(days[it]?.windows().orEmpty()) } }
-    // The stroke in progress, over a copy of the shown cells; null between strokes.
-    var stroke by remember { mutableStateOf<Map<Weekday, BooleanArray>?>(null) }
-    var undo by remember { mutableStateOf<StrokeUndo?>(null) }
+    val cellPx = with(density) { cellHeight.toPx() }
+    val current = form.paintState()
+    var preview by remember { mutableStateOf<PlanFormState?>(null) }
+    data class PaintUndo(val week: LocalDate?, val before: AvailabilityPaintState, val after: AvailabilityPaintState)
+    var undo by remember { mutableStateOf<PaintUndo?>(null) }
     val scroll = rememberScrollState()
     LaunchedEffect(Unit) { scroll.scrollTo((cellPx * 36 - cellPx * 2).toInt()) }
     LaunchedEffect(undo) { if (undo != null) { delay(6000); undo = null } }
-    // Once the shown week, its source, the target or the changed days differ, the undo is gone for good.
-    LaunchedEffect(monday, weekSource, target, days) {
+    fun validUndo(recorded: PaintUndo): Boolean = recorded.week == monday && recorded.after == current
+    LaunchedEffect(monday, current) {
         val recorded = undo
-        if (recorded != null && !undoApplies(recorded, monday, weekSource, target, days)) undo = null
+        if (recorded != null && !validUndo(recorded)) undo = null
     }
-    val shown = stroke ?: source
+    val shownForm = preview ?: form
+    val shownBase = shownForm.availability
+    val shownRaw = monday?.let(shownForm.availabilityOverrides::get) ?: shownBase
+    val shownRest = monday?.let(shownForm.availabilityRest::get).orEmpty()
+    val base = Weekday.entries.associateWith { gridCells(shownBase[it]?.windows().orEmpty()) }
+    val raw = Weekday.entries.associateWith { gridCells(shownRaw[it]?.windows().orEmpty()) }
+    val rests = Weekday.entries.associateWith { day ->
+        gridCells(shownRest[day]?.windows().orEmpty()).also { cells ->
+            for (cell in 0 until CELLS) if (base.getValue(day)[cell] && !raw.getValue(day)[cell]) cells[cell] = true
+        }
+    }
+    val shown = Weekday.entries.associateWith { day -> BooleanArray(CELLS) { raw.getValue(day)[it] && !rests.getValue(day)[it] } }
+    // Keep each cell's transition independent, so newly touched cells do not restart earlier fades.
+    // Read animation values only inside Canvas: frames redraw without recomposing the editor.
+    val animatedCells = key(monday) {
+        Weekday.entries.associateWith { day ->
+            List(CELLS) { cell ->
+                val rest = rests.getValue(day)[cell]
+                val fill = when {
+                    rest -> TimeBrush.Exclude.color.copy(alpha = .20f)
+                    !base.getValue(day)[cell] && shown.getValue(day)[cell] -> TimeBrush.Add.color.copy(alpha = .28f)
+                    base.getValue(day)[cell] -> TimeBrush.Weekly.color.copy(alpha = .28f)
+                    else -> Color.White.copy(alpha = 0f)
+                }
+                PreferenceCellPaint(
+                    animateColorAsState(fill, tween(180, easing = FastOutSlowInEasing), label = "preference-cell-fill"),
+                    animateFloatAsState(if (rest) 1f else 0f, tween(180, easing = FastOutSlowInEasing), label = "preference-cell-rest"),
+                )
+            }
+        }
+    }
 
-    Column(Modifier.padding(top = 14.dp).fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color.White)
-        .border(1.dp, Color(0xFFE9E9EC), RoundedCornerShape(10.dp)).testTag("study-time-grid")) {
+    Column(modifier.fillMaxWidth().background(Color.White).then(if (fullscreen) Modifier else
+        Modifier.padding(top = 14.dp).clip(RoundedCornerShape(10.dp))
+            .border(1.dp, Color(0xFFE9E9EC), RoundedCornerShape(10.dp))).testTag("study-time-grid")) {
         Row(Modifier.fillMaxWidth().background(Color(0xFFFAFAFA)).padding(vertical = 9.dp)) {
-            Box(Modifier.width(RailWidth))
+            Box(Modifier.width(railWidth))
             Weekday.entries.forEachIndexed { index, day ->
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(day.label, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = when (day) {
@@ -204,26 +277,26 @@ internal fun StudyTimeGrid(
                         else -> Color(0xFF777777)
                     })
                     if (monday != null) Text("${monday.plusDays(index.toLong()).dayOfMonth}", Modifier.padding(top = 4.dp),
-                        fontSize = 11.sp, color = Color(0xFF777777))
+                        fontSize = if (fullscreen) 17.sp else 11.sp, color = Color(0xFF777777))
                 }
             }
         }
         HorizontalDivider(color = Color(0xFFE9E9EC))
-        Box(Modifier.fillMaxWidth().height(300.dp)) {
+        Box(Modifier.fillMaxWidth().then(if (fullscreen) Modifier.weight(1f) else Modifier.height(300.dp))) {
             Row(Modifier.fillMaxWidth().verticalScroll(scroll, enabled = false)) {
                 // Dragging the hour rail scrolls; the cells keep every touch for painting.
-                Box(Modifier.width(RailWidth).height(CellHeight * CELLS)
+                Box(Modifier.width(railWidth).height(cellHeight * CELLS)
                     .draggable(rememberDraggableState { delta -> scroll.dispatchRawDelta(-delta) }, Orientation.Vertical)
                     .semantics { contentDescription = "시간표 위아래로 움직이기" }) {
                     for (hour in 0 until 24) {
-                        Text("%02d:00".format(hour), Modifier.padding(top = CellHeight * 2 * hour).padding(start = 3.dp)
-                            .width(RailWidth - 3.dp), fontSize = 9.sp, color = Color(0xFF999999))
+                        Text(if (fullscreen) calendarHourLabel(hour) else "%02d:00".format(hour), Modifier.padding(top = cellHeight * 2 * hour).padding(start = 3.dp)
+                            .width(railWidth - 3.dp), fontSize = 9.sp, color = Color(0xFF999999))
                     }
                 }
-                Canvas(Modifier.weight(1f).height(CellHeight * CELLS)
-                    .semantics { contentDescription = gridDescription(shown) }
-                    .pointerInput(enabled, source, monday, weekSource, target) {
-                        if (!enabled) return@pointerInput
+                Canvas(Modifier.weight(1f).height(cellHeight * CELLS)
+                    .semantics { contentDescription = gridDescription(shown) + existingBusy.joinToString(prefix = "; 읽기 전용: ") { "${it.title} ${it.start}–${it.end}" } }
+                    .pointerInput(enabled, current, brush, monday) {
+                        if (!enabled || monday == null) return@pointerInput
                         awaitEachGesture {
                             val down = awaitFirstDown()
                             val column = size.width / 7f
@@ -233,14 +306,19 @@ internal fun StudyTimeGrid(
                                 return if (day in 0..6 && cell in 0 until CELLS) Weekday.entries[day] to cell else null
                             }
                             val first = cellAt(down.position) ?: return@awaitEachGesture
-                            val working = source.mapValues { it.value.copyOf() }
-                            val paint = !working.getValue(first.first)[first.second]
+                            val selected = when (brush) {
+                                TimeBrush.Weekly -> base.getValue(first.first)[first.second] && !rests.getValue(first.first)[first.second]
+                                TimeBrush.Add -> !base.getValue(first.first)[first.second] && shown.getValue(first.first)[first.second]
+                                TimeBrush.Exclude -> rests.getValue(first.first)[first.second]
+                            }
+                            val paint = !selected
+                            val touched = mutableMapOf<Weekday, MutableSet<Int>>()
                             fun mark(target: Pair<Weekday, Int>) {
-                                working.getValue(target.first)[target.second] = paint
+                                touched.getOrPut(target.first) { mutableSetOf() }.add(target.second)
                             }
                             var last = first
                             mark(first)
-                            stroke = working.mapValues { it.value.copyOf() }
+                            preview = paintAvailability(form, monday, brush, touched, paint)
                             down.consume()
                             while (true) {
                                 val event = awaitPointerEvent()
@@ -255,22 +333,27 @@ internal fun StudyTimeGrid(
                                     for (cell in range) mark(target.first to cell)
                                 } else mark(target)
                                 last = target
-                                stroke = working.mapValues { it.value.copyOf() }
+                                preview = paintAvailability(form, monday, brush, touched, paint)
                             }
-                            val committed = strokeCommit(days, source, working)
-                            if (committed.isNotEmpty()) {
-                                undo = strokeUndo(monday, weekSource, target, days, committed)
-                                onCommit(committed)
+                            val after = paintAvailability(form, monday, brush, touched, paint).paintState()
+                            if (after != current) {
+                                undo = PaintUndo(monday, current, after)
+                                onPaint(brush, touched.mapValues { it.value.toSet() }, paint)
                             }
-                            stroke = null
+                            preview = null
                         }
                     }) {
                     val column = size.width / 7f
                     for (day in Weekday.entries) {
-                        val cells = shown.getValue(day)
+                        val cells = animatedCells.getValue(day)
                         val x = column * day.ordinal
                         for (cell in 0 until CELLS) {
-                            if (cells[cell]) drawRect(Painted, Offset(x, cell * cellPx), Size(column, cellPx))
+                            drawRect(cells[cell].fill.value, Offset(x, cell * cellPx), Size(column, cellPx))
+                            val restOpacity = cells[cell].restOpacity.value
+                            if (restOpacity > 0f) {
+                                for (line in 0..3) drawLine(Color(0x6685858F).copy(alpha = .4f * restOpacity), Offset(x, cell * cellPx + line * cellPx / 4),
+                                    Offset(x + column, cell * cellPx + line * cellPx / 4), 1f)
+                            }
                         }
                         drawLine(Color(0xFFEEEEEF), Offset(x, 0f), Offset(x, size.height), 1f)
                     }
@@ -278,21 +361,51 @@ internal fun StudyTimeGrid(
                         drawLine(if (cell % 2 == 0) Color(0xFFE7E7EA) else Color(0xFFF3F3F4), Offset(0f, cell * cellPx),
                             Offset(size.width, cell * cellPx), 1f)
                     }
+                    if (monday != null) existingBusy.forEach { event ->
+                        for (index in 0..6) {
+                            val date = monday.plusDays(index.toLong())
+                            val from = maxOf(event.start, date.atStartOfDay())
+                            val until = minOf(event.end, date.plusDays(1).atStartOfDay())
+                            if (until.isAfter(from)) {
+                                val top = java.time.Duration.between(date.atStartOfDay(), from).toMinutes() * cellPx / 30f
+                                val height = java.time.Duration.between(from, until).toMinutes() * cellPx / 30f
+                                drawRoundRect(Color(0xB8556069), Offset(index * column + 4.dp.toPx(), top + 1.dp.toPx()),
+                                    Size((column - 8.dp.toPx()).coerceAtLeast(1f), (height - 2.dp.toPx()).coerceAtLeast(1f)), androidx.compose.ui.geometry.CornerRadius(4.dp.toPx()))
+                                drawContext.canvas.nativeCanvas.apply {
+                                    save()
+                                    clipRect(index * column + 6.dp.toPx(), top, (index + 1) * column - 5.dp.toPx(), top + height)
+                                    drawText(event.title, index * column + 7.dp.toPx(), top + 14.dp.toPx(), android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                                        color = android.graphics.Color.WHITE; textSize = 10.sp.toPx()
+                                    })
+                                    restore()
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
         HorizontalDivider(color = Color(0xFFE9E9EC))
-        val pending = undo?.takeIf { undoApplies(it, monday, weekSource, target, days) }
-        if (pending != null) Row(Modifier.fillMaxWidth().background(Color(0xFF333A35)).padding(horizontal = 9.dp, vertical = 6.dp),
+        val pending = undo?.takeIf { validUndo(it) }
+        androidx.compose.animation.AnimatedVisibility(visible = pending != null) {
+        Row(Modifier.fillMaxWidth().background(Color(0xFF333A35)).padding(horizontal = 16.dp, vertical = 6.dp)
+            .testTag("study-time-undo"),
             verticalAlignment = Alignment.CenterVertically) {
             Text("공부 시간을 변경했어요", Modifier.weight(1f), fontSize = 11.sp, color = Color.White)
             Text("실행 취소", Modifier.clip(RoundedCornerShape(6.dp)).clickable {
                 undo = null
-                onCommit(pending.before)
+                pending?.let { onRestore(it.before) }
             }.padding(horizontal = 8.dp, vertical = 6.dp), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFB9E4C7))
-        } else Text("빈칸에서 시작하면 칠하기, 칠해진 칸에서 시작하면 지우기예요. 30분 단위로 칠하거나 지워요. 왼쪽 시간 눈금을 끌면 위아래로 움직여요.",
-            Modifier.padding(horizontal = 9.dp, vertical = 9.dp), fontSize = 10.sp, lineHeight = 16.sp, color = Color(0xFF999999),
+        }
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).testTag("study-time-hint"),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(16.dp)) {
+        Text(if (fullscreen) "빈칸은 칠하기 · 칠한 칸은 지우기\n시간 눈금을 끌어 위아래로 이동" else
+            "빈칸에서 시작하면 칠하기, 칠해진 칸에서 시작하면 지우기예요. 30분 단위로 칠하거나 지워요. 왼쪽 시간 눈금을 끌면 위아래로 움직여요.",
+            Modifier.weight(1f), fontSize = 10.sp, lineHeight = 16.sp, color = Color(0xFF999999),
             textAlign = TextAlign.Start)
+        footerAction?.invoke()
+        }
     }
 }
 

@@ -12,6 +12,16 @@ import java.time.LocalDate
 import java.time.LocalTime
 
 class StudyTimeGridTest {
+    @Test fun brushesOnlyEditTheirOwnLayer() {
+        assertFalse(brushSelected(TimeBrush.Add, true, true))
+        assertTrue(brushSelected(TimeBrush.Exclude, true, false))
+        assertTrue(brushValue(TimeBrush.Add, true, true, false))
+        assertFalse(brushValue(TimeBrush.Exclude, false, false, true))
+        assertTrue(brushValue(TimeBrush.Add, false, false, true))
+        assertFalse(brushValue(TimeBrush.Add, false, true, false))
+        assertFalse(brushValue(TimeBrush.Exclude, true, true, true))
+        assertTrue(brushValue(TimeBrush.Exclude, true, false, false))
+    }
     private fun window(hour: Int, minute: Int, duration: Int) = WindowSpec(LocalTime.of(hour, minute), duration)
 
     /** The cell index of the half hour starting at [hour]:[minute]. */
