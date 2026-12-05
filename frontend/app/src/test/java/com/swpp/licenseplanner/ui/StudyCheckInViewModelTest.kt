@@ -60,6 +60,25 @@ import java.time.LocalDate
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class StudyCheckInViewModelTest {
+    @Test fun calendarSuccessWaitsForAnActualSaveAndIsNotRepeatedForAnUnchangedReport() = runTest(dispatcher) {
+        val vm = open(planA).vm
+        assertNull(vm.calendarHome.completion)
+        disk.failWrites = true
+        assertTrue(vm.quickCheckIn(1, "study-1", 50))
+        advanceUntilIdle()
+        assertEquals(PlanStorage.SaveFailure, vm.storage.value)
+        assertNull(vm.calendarHome.completion)
+        disk.failWrites = false
+        vm.retrySave()
+        advanceUntilIdle()
+        val event = requireNotNull(vm.calendarHome.completion)
+        assertEquals(com.swpp.licenseplanner.ui.screens.CalendarSuccess.ProgressSaved, event.success)
+        vm.calendarHome.consumeCompletion(event.id)
+        assertTrue(vm.quickCheckIn(1, "study-1", 50))
+        advanceUntilIdle()
+        assertNull(vm.calendarHome.completion)
+    }
+
     private val dispatcher = StandardTestDispatcher()
     private val scope = PlanStorageScope.of(demo = false, apiBaseUrl = "http://test/api/v1")
     private val disk = MemoryPlanBytes()

@@ -17,9 +17,16 @@ data class ConflictBatchState(
     val applying: Boolean = false,
     val needsPermission: Boolean = false,
     val error: String? = null,
+    val apiError: com.swpp.licenseplanner.data.ApiError? = null,
     val confirmationMessage: String? = null,
     val related: Int = 0,
     val needsRebuild: Boolean = false,
     val applied: Int = 0,
     val completed: Boolean = false,
-)
+    val recoveryNotice: String? = null,
+    /** All proposed moves were verified on the server; the user still finishes with Apply. */
+    val awaitingCompletion: Boolean = false,
+) {
+    val canConfirm: Boolean get() = ready && !loading && !applying && !needsRebuild && !completed &&
+        (edits.isNotEmpty() || (awaitingCompletion && applied > 0))
+}

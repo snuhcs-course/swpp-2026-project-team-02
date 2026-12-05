@@ -11,6 +11,15 @@ import java.time.LocalDate
 
 /** The activity ViewModel keeps this across rotation and back-stack navigation. */
 internal class CalendarHomeState(today: LocalDate, private val visibility: CalendarVisibilityStore? = null) {
+    private var completionId = 0L
+    var completion by mutableStateOf<CalendarCompletion?>(null)
+        private set
+
+    /** Keep the most recent completed operation until the calendar can actually display it. */
+    fun complete(success: CalendarSuccess) { completion = CalendarCompletion(++completionId, success) }
+
+    fun consumeCompletion(id: Long) { if (completion?.id == id) completion = null }
+
     var view by mutableStateOf(CalendarView.Month)
         private set
     var anchor by mutableStateOf(today)

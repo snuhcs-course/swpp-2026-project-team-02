@@ -1,5 +1,7 @@
 package com.swpp.licenseplanner.ui.screens
 
+import com.swpp.licenseplanner.ui.reloadMessage
+
 import com.swpp.licenseplanner.ui.theme.UiColors
 import com.swpp.licenseplanner.ui.components.DialogDismissButton
 import com.swpp.licenseplanner.ui.theme.ButtonIntent
@@ -120,8 +122,9 @@ internal fun ConflictBatchDialog(state: com.swpp.licenseplanner.ui.ConflictBatch
                     "${(fraction * 100).toInt()}% · 배치 검토 ${state.processed} / ${state.total}", fontSize = 13.sp)
                 Text("${state.targets.size}개 일정을 여러 순서로 비교해 가능한 배치를 찾아요.", fontSize = 11.sp, color = Color(0xFF777777))
             }
-            Text(state.error ?: if (state.applying) "확인한 변경 내용을 저장하고 있어요." else "모든 계획의 선호 시간과 시험일을 확인해요. 실제 일정은 아직 바뀌지 않아요.",
+            Text(state.error?.replace(" 세부 메시지를 확인해 주세요.", "") ?: if (state.applying) "확인한 변경 내용을 저장하고 있어요." else "모든 계획의 선호 시간과 시험일을 확인해요. 실제 일정은 아직 바뀌지 않아요.",
                 fontSize = 13.sp, lineHeight = 21.sp)
+            state.apiError?.let { ErrorDetailsLink(it) }
             if (!state.loading && !state.applying && state.needsPermission) TextButton(onClick = onPermission, colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = UiColors.Error)) { Text("캘린더 권한 확인") }
         }
     }, confirmButton = {
@@ -133,7 +136,8 @@ internal fun ConflictBatchDialog(state: com.swpp.licenseplanner.ui.ConflictBatch
 @Composable
 internal fun ConflictBatchSheet(state: com.swpp.licenseplanner.ui.ConflictBatchState, expanded: Boolean,
     onExpandedChange: (Boolean) -> Unit, onConfirm: () -> Unit,
-    onCancel: () -> Unit, onRetry: () -> Unit, onLocate: (com.swpp.licenseplanner.domain.CalendarTimeEdit) -> Unit) {
+    onCancel: () -> Unit, onRetry: () -> Unit, onLocate: (com.swpp.licenseplanner.domain.CalendarTimeEdit) -> Unit,
+    reload: PlanReload? = null, onReload: () -> Unit = {}) {
     var detailsExpanded by androidx.compose.runtime.saveable.rememberSaveable(state.targets) { androidx.compose.runtime.mutableStateOf(state.unresolved.isNotEmpty()) }
     val detailsScroll = rememberScrollState()
     val threshold = with(LocalDensity.current) { 28.dp.toPx() }
@@ -152,17 +156,19 @@ internal fun ConflictBatchSheet(state: com.swpp.licenseplanner.ui.ConflictBatchS
                 Text("충돌 일정 자동 수정 미리보기", Modifier.weight(1f), fontSize = UiMetrics.PreviewTitle, lineHeight = UiMetrics.PreviewTitleLine, letterSpacing = (-0.5).sp, fontWeight = FontWeight.SemiBold)
                 Text(if (expanded) "접기" else "펼치기", fontSize = UiMetrics.PreviewBody, lineHeight = UiMetrics.PreviewBodyLine, color = Color(0xFF52705D))
             }
-            Text("${state.edits.size}개 일정 · ${state.edits.map { it.ordinal }.distinct().size}개 계획 수정 예정",
+            Text(if (state.awaitingCompletion && state.edits.isEmpty()) "${state.applied}개 일정 반영 확인 완료"
+                else "${state.edits.size}개 일정 · ${state.edits.map { it.ordinal }.distinct().size}개 계획 수정 예정",
                 fontSize = UiMetrics.PreviewBody, lineHeight = UiMetrics.PreviewBodyLine, color = Color(0xFF52705D))
             if (!expanded && state.unresolved.isNotEmpty()) Text("남은 충돌 ${state.unresolved.size}개 · 펼쳐서 직접 조정할 일정을 확인하세요.", fontSize = UiMetrics.PreviewBody, lineHeight = UiMetrics.PreviewBodyLine, color = ConflictRed)
-            if (!expanded && state.error != null) Text(state.error, fontSize = UiMetrics.PreviewBody, lineHeight = UiMetrics.PreviewBodyLine, color = ConflictRed)
+            val errorMessage = state.error?.replace(" 세부 메시지를 확인해 주세요.", "") ?: state.recoveryNotice
+            if (!expanded && errorMessage != null) Text(errorMessage, fontSize = UiMetrics.PreviewBody, lineHeight = UiMetrics.PreviewBodyLine, color = if (state.error == null) Color(0xFF777777) else ConflictRed)
             AnimatedVisibility(expanded, enter = expandVertically(if (LocalCalendarBottomContainer.current) androidx.compose.animation.core.snap() else tween(280)) + fadeIn(tween(180)),
                 exit = shrinkVertically(if (LocalCalendarBottomContainer.current) androidx.compose.animation.core.snap() else tween(280)) + fadeOut(tween(140))) {
             Column(Modifier.fillMaxWidth().then(if (LocalCalendarBottomContainer.current) Modifier else Modifier.animateContentSize(tween(280))), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (state.related > 0) Text("학습 시간 유지를 위해 관련 일정 ${state.related}개도 함께 조정해요.", fontSize = UiMetrics.PreviewBody, lineHeight = UiMetrics.PreviewBodyLine, color = Color(0xFF777777))
             if (state.unresolved.isNotEmpty()) Text("미리보기에 충돌 일정 ${state.unresolved.size}개가 남아 있어요. 아래 일정을 눌러 확인하고, 달력에서 길게 눌러 직접 조정해 주세요. 이미 시작한 미기록 일정은 학습 기록을 먼저 확인해 주세요.",
                 fontSize = UiMetrics.PreviewBody, lineHeight = UiMetrics.PreviewBodyLine, color = ConflictRed)
-            Text(state.error ?: "일정을 길게 눌러 직접 조정할 수 있어요. 이동 확인도 미리보기에만 반영되고, 아래 마지막 ‘적용하기’ 전까지 실제 일정과 기록은 바뀌지 않아요.",
+            Text(errorMessage ?: "일정을 길게 눌러 직접 조정할 수 있어요. 이동 확인도 미리보기에만 반영되고, 아래 마지막 ‘적용하기’ 전까지 실제 일정과 기록은 바뀌지 않아요.",
                 fontSize = UiMetrics.PreviewBody, lineHeight = UiMetrics.PreviewBodyLine, color = if (state.error == null) Color(0xFF888888) else Color(0xFFB44A54))
             Text("변경 내용 ${if (detailsExpanded) "접기" else "보기"}", Modifier.clip(RoundedCornerShape(6.dp)).clickable { detailsExpanded = !detailsExpanded }
                 .padding(vertical = 5.dp), fontSize = UiMetrics.PreviewBody, lineHeight = UiMetrics.PreviewBodyLine, color = Color(0xFF2B8A57))
@@ -189,12 +195,21 @@ internal fun ConflictBatchSheet(state: com.swpp.licenseplanner.ui.ConflictBatchS
             if (state.unresolved.isNotEmpty() && state.edits.isNotEmpty()) Text("적용하면 변경 예정 ${state.edits.size}개만 적용해요. 남은 충돌 일정은 원래 위치를 유지해요.", fontSize = UiMetrics.PreviewBody, lineHeight = UiMetrics.PreviewBodyLine, color = Color(0xFF777777))
             }
             }
-            if (state.needsRebuild) TextButton(onClick = onRetry) { Text("다시 계산", fontSize = UiMetrics.PreviewActionLabel) }
+            state.apiError?.let { ErrorDetailsLink(it) }
+            if (state.needsRebuild && reload != null) {
+                (reload as? PlanReload.Failed)?.let { Text(it.error.reloadMessage(), color = ConflictRed, fontSize = UiMetrics.PreviewBody) }
+            } else if (state.needsRebuild) TextButton(onClick = onRetry) { Text("다시 계산", fontSize = UiMetrics.PreviewActionLabel) }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 FlatButton(if (state.applied > 0) "닫기" else "취소", Modifier.weight(1f), Color(0xFFEEEEF1), Color(0xFF202124),
                     enabled = !state.applying, minimumHeight = UiMetrics.PreviewActionHeight, labelSize = UiMetrics.PreviewActionLabel, onClick = onCancel)
-                FlatButton(if (state.applying) "저장하는 중…" else "적용하기", Modifier.weight(1f), Color(0xFF2B8A57), Color.White,
-                    enabled = !state.applying && !state.needsRebuild && state.edits.isNotEmpty(), busy = state.applying, minimumHeight = UiMetrics.PreviewActionHeight, labelSize = UiMetrics.PreviewActionLabel, onClick = onConfirm)
+                if (state.needsRebuild && reload != null) FlatButton(
+                    if (reload == PlanReload.Reloading) "불러오는 중…" else "최신 계획 불러오기",
+                    Modifier.weight(1f), Color(0xFF2B8A57), Color.White,
+                    enabled = reload != PlanReload.Reloading, busy = reload == PlanReload.Reloading,
+                    intent = ButtonIntent.Preview, minimumHeight = UiMetrics.PreviewActionHeight,
+                    labelSize = UiMetrics.PreviewActionLabel, onClick = onReload)
+                else FlatButton(if (state.applying) "저장하는 중…" else "적용하기", Modifier.weight(1f), Color(0xFF2B8A57), Color.White,
+                    enabled = state.canConfirm, busy = state.applying, minimumHeight = UiMetrics.PreviewActionHeight, labelSize = UiMetrics.PreviewActionLabel, onClick = onConfirm)
             }
         }
     }

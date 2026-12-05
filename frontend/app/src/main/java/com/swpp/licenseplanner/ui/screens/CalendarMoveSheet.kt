@@ -103,6 +103,8 @@ internal fun CalendarMoveSheet(
     onRetry: () -> Unit,
     onChooseAgain: () -> Unit,
     includeNavigationPadding: Boolean = true,
+    reload: PlanReload? = null,
+    onReload: () -> Unit = {},
 ) {
     val dragging = state.dragging
     val minimal = state.sheetMinimal || (timeline && !state.sheetExpanded)
@@ -179,7 +181,7 @@ internal fun CalendarMoveSheet(
             // Keep the same action row mounted across all panel sizes.
             if (!dragging) Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = UiMetrics.PreviewActionTopInset, bottom = UiMetrics.PreviewActionBottomInset)) {
                 MoveActions(draft, problem, progress, onConfirm, onCancel, onConfirmOutside,
-                    onRecheck, onRetry, onChooseAgain)
+                    onRecheck, onRetry, onChooseAgain, reload, onReload)
             }
         }
     }
@@ -328,6 +330,8 @@ private fun MoveActions(
     onRecheck: () -> Unit,
     onRetry: () -> Unit,
     onChooseAgain: () -> Unit,
+    reload: PlanReload?,
+    onReload: () -> Unit,
 ) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         val buttonHeight = UiMetrics.PreviewActionHeight
@@ -355,7 +359,9 @@ private fun MoveActions(
             }
             is CalendarMoveProgress.Failed -> {
                 secondary(CalendarMoveText.CANCEL, onCancel)
-                primary(CalendarMoveText.RETRY, true, onRetry)
+                if (reload != null) primary(if (reload == PlanReload.Reloading) "불러오는 중…" else "최신 계획 불러오기",
+                    reload != PlanReload.Reloading, onReload)
+                else primary(CalendarMoveText.RETRY, true, onRetry)
             }
             else -> {
                 secondary(CalendarMoveText.CANCEL, onCancel)

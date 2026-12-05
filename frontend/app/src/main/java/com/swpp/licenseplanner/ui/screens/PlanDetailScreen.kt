@@ -233,7 +233,8 @@ private fun PlanReloadCard(reload: PlanReload, onReload: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         AlertCard("최신 계획을 확인해 주세요",
             (reload as? PlanReload.Failed)?.error?.reloadMessage()
-                ?: "마지막 조정 결과를 확인하지 못해 화면의 일정이 이전 계획일 수 있어요. 최신 계획을 불러오면 다시 조정할 수 있어요.")
+                ?: "마지막 조정 결과를 확인하지 못해 화면의 일정이 이전 계획일 수 있어요. 최신 계획을 불러오면 다시 조정할 수 있어요.", filled = true)
+        (reload as? PlanReload.Failed)?.let { ErrorDetailsLink(it.error) }
         PrimaryButton(if (reload == PlanReload.Reloading) "불러오는 중…" else "다시 불러오기", onReload,
             enabled = reload != PlanReload.Reloading)
     }

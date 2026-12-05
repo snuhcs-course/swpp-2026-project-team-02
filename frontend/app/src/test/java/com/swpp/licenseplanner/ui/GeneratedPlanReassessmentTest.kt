@@ -1,6 +1,5 @@
 package com.swpp.licenseplanner.ui
 
-import androidx.core.util.AtomicFile
 import androidx.lifecycle.viewModelScope
 import com.swpp.licenseplanner.data.*
 import com.swpp.licenseplanner.data.model.*
@@ -71,7 +70,7 @@ class GeneratedPlanReassessmentTest {
                 val scope = PlanStorageScope.of(false, base)
                 val source = SessionPlan.register(1, request, original, false).copy(checkIns = reports)
                 val file = File(temporary.root, "profile-$label.json")
-                fun store() = BytesPlanStore(AtomicFilePlanStore.AtomicFileBytes(AtomicFile(file)), scope, dispatcher)
+                fun store() = BytesPlanStore(AtomicFilePlanStore.AtomicFileBytes(hostAtomicFile(file)), scope, dispatcher)
                 val disk = store()
                 assertTrue(disk.load() is PlanStoreLoad.Loaded)
                 assertTrue(disk.save(PlanSnapshot(listOf(source))))

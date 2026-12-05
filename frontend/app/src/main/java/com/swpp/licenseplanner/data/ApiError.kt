@@ -29,13 +29,23 @@ sealed interface ApiError {
     /** Connection refused, DNS failure, or timeout. */
     data object Connection : ApiError
     /** DNS lookup failed or the device has no usable route to the host. */
-    data class NetworkUnavailable(val rawDiagnostic: String?) : ApiError
+    data class NetworkUnavailable(val rawDiagnostic: String?, val requestSent: Boolean = false) : ApiError
     /** A connect, read, or whole-request timeout. */
-    data class RequestTimeout(val rawDiagnostic: String?) : ApiError
+    data class RequestTimeout(val rawDiagnostic: String?, val requestSent: Boolean = true) : ApiError
     /** The host actively refused the connection or could not be reached. */
-    data class ServerUnreachable(val rawDiagnostic: String?) : ApiError
+    data class ServerUnreachable(val rawDiagnostic: String?, val requestSent: Boolean = false) : ApiError
     /** An HTTP status or exception that is outside the recognized error categories. */
-    data class UnknownFailure(val status: Int? = null, val rawDiagnostic: String?) : ApiError
+    data class UnknownFailure(val status: Int? = null, val rawDiagnostic: String?, val requestSent: Boolean = true) : ApiError
     /** 200 with a body that cannot be parsed or validated. */
     data class InvalidResponse(val detail: String? = null) : ApiError
+}
+
+/** True only when the transport proved no HTTP request headers started (or no credential could be obtained). */
+internal fun ApiError.definitelyNotSent(): Boolean = when (this) {
+    is ApiError.NetworkUnavailable -> !requestSent
+    is ApiError.ServerUnreachable -> !requestSent
+    is ApiError.RequestTimeout -> !requestSent
+    is ApiError.UnknownFailure -> status == null && !requestSent
+    ApiError.DeviceTokenUnavailable -> true
+    else -> false
 }

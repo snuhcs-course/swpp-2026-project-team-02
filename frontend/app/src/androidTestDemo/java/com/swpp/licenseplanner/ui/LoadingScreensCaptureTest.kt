@@ -137,6 +137,7 @@ class LoadingScreensCaptureTest {
                 "Expected disabled: $text; ancestors=" + path.joinToString { "${it.className}:${it.isEnabled}:${it.isClickable}" }
             } }
             fun assertIsEnabled() { check(enabledPath().all { it.isEnabled }) { "Expected enabled: $text" } }
+            fun stateDescription(): String? = enabledPath().mapNotNull { it.stateDescription?.toString() }.firstOrNull()
             fun bounds(preferClickable: Boolean = false) = android.graphics.Rect().also { find(preferClickable = preferClickable).getBoundsInScreen(it) }
             fun buttonBounds() = android.graphics.Rect().also { rect ->
                 (enabledPath().firstOrNull { it.isClickable } ?: find()).getBoundsInScreen(rect)
@@ -167,6 +168,127 @@ class LoadingScreensCaptureTest {
     private fun conflictPlans(): List<SessionPlan> {
         val one = plan.copy(current = plan.current.copy(schedules = plan.current.schedules.filter { it.scheduleId == "study-2" }))
         return listOf(one, one.copy(ordinal = 2))
+    }
+
+    @Test fun moveFailureOffersReloadInsteadOfRetryAndDoesNotResubmit() {
+        val original = plan.copy(isDemo = false, scheduleCsvFile = "capture-direct-reload.csv")
+        var shown by mutableStateOf(original)
+        var adjustment by mutableStateOf(AdjustmentSelection())
+        var submissions = 0
+        var reloads = 0
+        val date = today.plusDays(1)
+        val state = state().apply { pendingMove = CalendarMoveRequest(1, "study-1", date.atTime(19, 0)) }
+        compose.setContent { LicensePlannerTheme {
+            Calendar(state, shownPlans = listOf(shown), adjustment = adjustment,
+                moveSubmit = { ordinal, id, _ ->
+                    submissions++
+                    shown = original.copy(recovery = PlanRecovery.ReloadRequired)
+                    adjustment = AdjustmentSelection(planOrdinal = ordinal, failedScheduleId = id,
+                        state = AdjustmentState.Failure(com.swpp.licenseplanner.data.ApiError.UnknownFailure(rawDiagnostic = "Connection reset")))
+                    true
+                }, onReload = {
+                    reloads++
+                    adjustment = adjustment.copy(state = AdjustmentState.Reloading)
+                })
+        } }
+        compose.onNodeWithText("적용하기").performClick()
+        compose.onNodeWithText("최신 계획 불러오기").assertIsEnabled()
+        check(!compose.hasVisibleText("다시 시도"))
+        capture("190-move-error-direct-reload")
+        compose.onNodeWithText("최신 계획 불러오기").performClick()
+        compose.onNodeWithText("불러오는 중…").assertIsNotEnabled()
+        check(submissions == 1 && reloads == 1)
+        capture("191-move-error-reloading")
+        compose.runOnIdle {
+            shown = plansAfterTimeEdits(listOf(original), listOf(CalendarTimeEdit(1, "study-1", date.atTime(19, 0)))).single()
+            adjustment = adjustment.copy(failedScheduleId = null, state = AdjustmentState.Idle)
+        }
+        SystemClock.sleep(500)
+        check(!compose.hasVisibleText("최신 계획 불러오기"))
+        check(submissions == 1 && reloads == 1)
+        capture("192-move-error-reloaded-calendar")
+    }
+
+    @Test fun captureNetworkFailureBeforeAndAfterMoveRequest() {
+        val originals = conflictPlans().map { it.copy(isDemo = false, scheduleCsvFile = "capture-${it.ordinal}.csv") }
+        val state = state().apply { show(CalendarView.Week, today) }
+        val keys = originals.map { it.ordinal to "study-2" }.toSet()
+        val edits = listOf(CalendarTimeEdit(1, "study-2", today.atTime(19, 0)),
+            CalendarTimeEdit(2, "study-2", today.atTime(20, 0)))
+        var shown by mutableStateOf(originals)
+        var batch by mutableStateOf<ConflictBatchState?>(ConflictBatchState(originals, emptySet(), keys, edits = edits, ready = true))
+        var postSent by mutableStateOf(false)
+        val error = com.swpp.licenseplanner.data.ApiError.UnknownFailure(rawDiagnostic = "java.net.SocketException: Connection reset")
+        compose.setContent { LicensePlannerTheme {
+            Calendar(state, shownPlans = shown, batch = batch, onBatchConfirm = {
+                if (!postSent) batch = batch!!.copy(apiError = error.copy(requestSent = false), error = error.copy(requestSent = false).previewMessage() + "\n이 계획의 일정 이동 요청은 보내지 않았어요.")
+                else {
+                    shown = originals.map { if (it.ordinal == 1) it.copy(recovery = PlanRecovery.ReloadRequired) else it }
+                    batch = batch!!.copy(sources = shown, needsRebuild = true, apiError = error,
+                        error = error.adjustmentMessage() + "\n확인된 변경은 없어요. 최신 계획을 확인해 주세요.")
+                }
+            })
+        } }
+        val density = InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.density
+        compose.runOnIdle { state.weekScroll.dispatchRawDelta(17 * 60 * density - state.weekScroll.value) }
+        compose.onNodeWithText("적용하기").performClick()
+        SystemClock.sleep(450)
+        compose.onNodeWithText("적용하기").assertIsEnabled()
+        check(shown.all { it.recovery == PlanRecovery.Ready })
+        capture("179-network-before-mutation-preview")
+        compose.onNodeWithText("세부 메시지 보기").performClick()
+        compose.onNodeWithText(error.developerMessage()).assertIsDisplayed()
+        capture("185-network-error-details")
+        compose.onNodeWithText("닫기").performClick()
+        compose.runOnIdle { postSent = true; batch = batch!!.copy(error = null, apiError = null) }
+        compose.onNodeWithText("적용하기").performClick()
+        SystemClock.sleep(450)
+        check(!compose.hasVisibleText("적용하기"))
+        compose.onNodeWithText("최신 계획 불러오기").assertIsEnabled()
+        capture("180-network-after-mutation-preview")
+    }
+
+    @Test fun recoveryWarningAppearsBesideDelayClockAndClearsAfterReload() {
+        val source = plan.copy(isDemo = false, scheduleCsvFile = "capture-recovery.csv",
+            current = plan.current.copy(schedules = plan.current.schedules.map {
+                if (it.scheduleId == "study-1") it.copy(startDate = "2026/12/03/18/00", endDate = "2026/12/03/19/00") else it
+            }))
+        var shown by mutableStateOf(source.copy(recovery = PlanRecovery.ReloadRequired))
+        val state = state()
+        compose.setContent { LicensePlannerTheme { Calendar(state, shownPlans = listOf(shown)) } }
+        check(compose.onNodeWithText("계획 목록").stateDescription().orEmpty().contains("최신 계획 확인 필요"))
+        capture("188-network-menu-recovery-dot")
+        compose.onNodeWithText("계획 목록").performClick()
+        compose.scrollToText("다시 불러오기")
+        compose.onNodeWithText("최신 계획 확인 필요").assertIsDisplayed()
+        compose.onNodeWithText("학습 진도 지연, 예상 학습 진행률보다 뒤처져 있어요").assertIsDisplayed()
+        capture("186-network-sidebar-recovery-warning")
+        compose.runOnIdle { shown = source }
+        check(!compose.hasVisibleLabel("최신 계획 확인 필요"))
+        check(!compose.hasVisibleText("다시 불러오기"))
+        compose.onNodeWithText("계획 목록 닫기").performClick()
+        check(compose.onNodeWithText("계획 목록").stateDescription() == null)
+        capture("187-network-menu-recovery-cleared")
+    }
+
+    @Test fun captureNetworkUncertainPlanReloadAndRecoveredDetail() {
+        val original = plan.copy(isDemo = false, scheduleCsvFile = "capture-network.csv")
+        var shown by mutableStateOf(original.copy(recovery = PlanRecovery.ReloadRequired))
+        var reload by mutableStateOf<PlanReload?>(PlanReload.Idle)
+        compose.setContent { LicensePlannerTheme {
+            PlanDetailScreen(shown, PlanStats.of(shown, today), today,
+                PlanDetailActions({}, {}, {}, if (reload == null) null else "최신 계획을 먼저 불러와 주세요.",
+                    {}, null, {}, reload == null, {}, {}, {}, {}, {}, reload = reload,
+                    onReload = { reload = PlanReload.Reloading }))
+        } }
+        compose.onNodeWithText("다시 불러오기").assertIsDisplayed()
+        capture("181-network-plan-reload-required")
+        compose.onNodeWithText("다시 불러오기").performClick()
+        compose.onNodeWithText("불러오는 중…").assertIsNotEnabled()
+        capture("182-network-plan-reloading")
+        compose.runOnIdle { shown = original; reload = null }
+        check(!compose.hasVisibleText("다시 불러오기"))
+        capture("183-network-plan-recovered")
     }
 
     @Test fun conflictBatchPreviewCancelAndConfirmOnCalendar() {
@@ -1187,6 +1309,9 @@ class LoadingScreensCaptureTest {
                          exam: CalendarExamPreview? = null, newPlan: CalendarNewPlanPreview? = null,
                          adjustment: AdjustmentSelection = AdjustmentSelection(), reload: Boolean = false, onSettings: () -> Unit = {},
                          shownPlans: List<SessionPlan>? = null, batch: ConflictBatchState? = null,
+                         moveSubmit: ((Int, String, java.time.LocalDateTime) -> Boolean)? = null,
+                         completionAllowed: Boolean = true,
+                         onReload: (Int) -> Unit = {},
                          onBatchStart: (List<Pair<Int, String>>) -> Boolean = { false },
                          onBatchConfirm: () -> Unit = {}, onBatchClose: () -> Unit = {},
                          onBatchStage: (Int, String, java.time.LocalDateTime) -> Boolean = { _, _, _ -> false }, notices: Map<Int, PlanConflictNotice> = emptyMap()) {
@@ -1194,11 +1319,11 @@ class LoadingScreensCaptureTest {
         HomeScreen(state, { today }, shownPlans ?: listOf(shown), shownPlans ?: listOf(shown), storage, false, {}, {}, {}, {},
             onRetryLoad = {}, onRetrySave = {}, onSettings = onSettings, notices = notices, currentMinute = { today.atTime(12, 0) },
             phoneDisplay = CalendarDisplay.Ready(com.swpp.licenseplanner.data.CalendarReadWindow(today.minusMonths(1), today.plusMonths(2)), emptyList()),
-            onReloadPlan = {}, adjustment = adjustment, onMoveSubmit = { _, _, _ -> true },
+            onReloadPlan = onReload, adjustment = adjustment, onMoveSubmit = moveSubmit ?: { _, _, _ -> true },
             onTimeEditsApply = { _, _, _ -> CompletableDeferred<CalendarTimeApplyResult>().await() },
             examPreview = exam, newPlan = newPlan, conflictBatch = batch,
             onBatchStart = onBatchStart, onBatchConfirm = onBatchConfirm, onBatchClose = onBatchClose, onBatchStage = onBatchStage,
-            onQuickReport = { true }, canReport = { _, _ -> true })
+            onQuickReport = { true }, canReport = { _, _ -> true }, completionAllowed = completionAllowed)
     }
 
     private fun capture(name: String, settle: Boolean = true) {
@@ -1253,6 +1378,49 @@ class LoadingScreensCaptureTest {
     }
 
     @Test fun planLoadFeedbackLifecycle() = verifyPlanLoadFeedback(CalendarView.Month)
+
+    @Test fun successIsHeldUntilReturningToCalendarAndIsNotRepeatedOnAnotherReturn() {
+        val state = state()
+        var allowed by mutableStateOf(false)
+        compose.setContent { LicensePlannerTheme { Calendar(state, completionAllowed = allowed) } }
+        val message = CalendarSuccess.SessionAdded.message
+        check(!compose.hasVisibleLabel(message))
+        compose.runOnIdle { state.complete(CalendarSuccess.SessionAdded) }
+        SystemClock.sleep(2_100)
+        check(!compose.hasVisibleLabel(message))
+        check(state.completion != null)
+        compose.runNow { allowed = true }
+        compose.onNodeWithText(message).assertIsDisplayed()
+        capture("207-calendar-return-success", settle = false)
+        SystemClock.sleep(2_100)
+        check(!compose.hasVisibleLabel(message) && state.completion == null)
+        compose.runOnIdle { allowed = false }
+        compose.runOnIdle { allowed = true }
+        check(!compose.hasVisibleLabel(message))
+    }
+
+    @Test fun verifiedBatchStillOffersApplyAndShowsCompletionInTheLoadFeedbackPosition() {
+        val state = state().apply { show(CalendarView.Week, today) }
+        var batch by mutableStateOf<com.swpp.licenseplanner.ui.ConflictBatchState?>(
+            com.swpp.licenseplanner.ui.ConflictBatchState(listOf(plan), emptySet(), setOf(1 to "study-1"),
+                ready = true, applied = 1, awaitingCompletion = true,
+                recoveryNotice = "모든 변경이 서버에 반영됐어요. 적용하기를 눌러 완료해 주세요."))
+        var confirmations = 0
+        compose.setContent { LicensePlannerTheme {
+            Calendar(state, batch = batch, onBatchConfirm = { confirmations++; batch = batch!!.copy(completed = true) },
+                onBatchClose = { batch = null })
+        } }
+        compose.onNodeWithText("적용하기").assertIsEnabled()
+        check(!compose.hasVisibleLabel(CONFLICT_ADJUSTMENT_COMPLETE))
+        capture("203-verified-batch-awaiting-apply")
+        compose.onNodeWithText("적용하기").performClick()
+        compose.onNodeWithText(CONFLICT_ADJUSTMENT_COMPLETE).assertIsDisplayed()
+        check(confirmations == 1 && batch == null)
+        capture("204-conflict-adjustment-complete", settle = false)
+        SystemClock.sleep(2_100)
+        check(!compose.hasVisibleLabel(CONFLICT_ADJUSTMENT_COMPLETE))
+        check(!compose.hasVisibleText("적용하기"))
+    }
 
     @Test fun weekFloatingActionsAndFeedback() = verifyPlanLoadFeedback(CalendarView.Week)
 
