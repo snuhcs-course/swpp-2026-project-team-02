@@ -1,5 +1,7 @@
 package com.swpp.licenseplanner.ui.screens
 
+import com.swpp.licenseplanner.ui.theme.ButtonIntent
+import com.swpp.licenseplanner.ui.theme.UiButtonColors
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -232,7 +234,7 @@ fun StudyCheckInScreen(
                 PrimaryButton("다시 저장하기", onRetrySave)
                 SecondaryButton(returnLabel, onClose)
             }
-            CheckInSave.Saved -> PrimaryButton(returnLabel, onClose)
+            CheckInSave.Saved -> PrimaryButton(returnLabel, onClose, intent = ButtonIntent.Dismiss)
         }
     }
     AppScreen(

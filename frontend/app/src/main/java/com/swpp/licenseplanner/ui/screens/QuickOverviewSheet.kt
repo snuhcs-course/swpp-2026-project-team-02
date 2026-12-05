@@ -58,22 +58,29 @@ internal fun statusCounts(progress: StudyProgress): List<Pair<StudyState, Int>> 
 /** The round button on the month view that opens and closes the quick overview sheet. */
 @Composable
 internal fun QuickOverviewButton(open: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Surface(onClick = onClick, shape = CircleShape, color = if (open) Color(0xFFDDEBE1) else Color(0xFFF1F2F4),
-        modifier = modifier.size(48.dp).testTag("quick-overview-button").semantics {
+    Surface(onClick = onClick, shape = CircleShape, color = if (open) CalendarActionStyle.selectedBackground else CalendarActionStyle.background,
+        shadowElevation = CalendarActionStyle.elevation,
+        modifier = modifier.size(CalendarActionStyle.size).testTag("quick-overview-button").semantics {
             contentDescription = QUICK_OVERVIEW_LABEL
             stateDescription = if (open) "펼쳐짐" else "접힘"
         }) {
         Box(contentAlignment = Alignment.Center) {
-            Canvas(Modifier.size(22.dp)) {
-                val unit = size.width / 24f
-                val stroke = Stroke(width = 1.7f * unit, cap = StrokeCap.Round)
-                drawRoundRect(Color(0xFF202124), Offset(3 * unit, 3 * unit), Size(18 * unit, 18 * unit), CornerRadius(4 * unit),
-                    style = stroke)
-                listOf(Triple(7f, 12f, 16f), Triple(12f, 7f, 16f), Triple(17f, 10f, 16f)).forEach { (x, top, bottom) ->
-                    drawLine(Color(0xFF202124), Offset(x * unit, top * unit), Offset(x * unit, bottom * unit), 1.7f * unit,
-                        StrokeCap.Round)
-                }
-            }
+            CalendarOverviewGlyph(color = if (open) CalendarActionStyle.selectedForeground else CalendarActionStyle.foreground)
+        }
+    }
+}
+
+/** One glyph for the calendar shortcut and sidebar entry. */
+@Composable
+internal fun CalendarOverviewGlyph(modifier: Modifier = Modifier, color: Color = CalendarActionStyle.foreground) {
+    Canvas(modifier.size(22.dp)) {
+        val unit = size.width / 24f
+        val stroke = Stroke(width = 1.7f * unit, cap = StrokeCap.Round)
+        drawRoundRect(color, Offset(3 * unit, 3 * unit), Size(18 * unit, 18 * unit), CornerRadius(4 * unit),
+            style = stroke)
+        listOf(Triple(7f, 12f, 16f), Triple(12f, 7f, 16f), Triple(17f, 10f, 16f)).forEach { (x, top, bottom) ->
+            drawLine(color, Offset(x * unit, top * unit), Offset(x * unit, bottom * unit), 1.7f * unit,
+                StrokeCap.Round)
         }
     }
 }
@@ -86,23 +93,11 @@ internal fun QuickOverviewSheet(
     onClose: () -> Unit,
 ) {
     val maxHeight = (LocalConfiguration.current.screenHeightDp.dp * 0.6f)
-    Surface(Modifier.fillMaxWidth().testTag("quick-overview-sheet"), shape = RoundedCornerShape(topStart = 25.dp, topEnd = 25.dp), color = Color.White, shadowElevation = 14.dp) {
+    CalendarPanelSurface(Modifier.fillMaxWidth().testTag("quick-overview-sheet")
+        .dragDownToDismiss(onProgress = {}, onDismiss = onClose, dismissLabel = "전체 학습 현황 닫기"),
+        color = Color.White, shadowElevation = 0.dp) {
         Column(Modifier.heightIn(max = maxHeight).verticalScroll(rememberScrollState())
-            .padding(start = 23.dp, end = 23.dp, top = 2.dp, bottom = 18.dp)) {
-            Box(Modifier.fillMaxWidth().height(32.dp).testTag("quick-overview-handle").pointerInput(Unit) {
-                var drag = 0f
-                detectVerticalDragGestures(
-                    onDragStart = { drag = 0f },
-                    onDragEnd = { if (drag > 48.dp.toPx()) onClose() },
-                    onVerticalDrag = { change, amount ->
-                        change.consume()
-                        drag += amount
-                    },
-                )
-            }.semantics { contentDescription = "전체 학습 현황 닫기" }.clickable(onClick = onClose),
-                contentAlignment = Alignment.Center) {
-                Box(Modifier.size(36.dp, 4.dp).background(Color(0xFFDFDFDF), RoundedCornerShape(3.dp)))
-            }
+            .padding(start = 23.dp, end = 23.dp, top = 18.dp, bottom = 18.dp)) {
             Text("전체 학습 현황", Modifier.semantics { heading() }, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             if (progress == null) {
                 Text(NO_SHOWN_PLANS, Modifier.padding(top = 12.dp).testTag("quick-overview-empty"), fontSize = 13.sp,
@@ -120,11 +115,10 @@ internal fun QuickOverviewSheet(
                     }
                 }
             }
-            // The round buttons float over this corner of the sheet.
-            Row(Modifier.fillMaxWidth().padding(top = 10.dp, end = 130.dp)) {
-                Text("전체 학습 현황 열기", Modifier.clip(RoundedCornerShape(10.dp)).background(Color(0xFFEDF6F0))
+            Row(Modifier.fillMaxWidth().padding(top = 10.dp)) {
+                Text("전체 학습 현황 열기", Modifier.clip(RoundedCornerShape(10.dp)).background(Color.White)
                     .clickable(role = Role.Button, onClick = onOpenPage).padding(horizontal = 14.dp, vertical = 12.dp)
-                    .testTag("quick-overview-open"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF2F6B45))
+                    .testTag("quick-overview-open"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = CalendarActionStyle.foreground)
             }
         }
     }

@@ -7,6 +7,50 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class CalendarLayoutTest {
+    @Test fun examDateReservesSpaceBeforeChoosingTheVisibleScheduleCount() {
+        assertEquals(1, monthCellEventCapacity(90f, 10, false, 0f, 1f))
+        assertEquals(0, monthCellEventCapacity(90f, 10, true, 0f, 1f))
+        assertEquals(4, monthCellEventCapacity(70f, 10, false, 1f, 1f))
+        assertEquals(1, monthCellEventCapacity(70f, 10, true, 1f, 1f))
+    }
+
+    @Test fun overflowTextIsReservedOnlyWhenSchedulesAreActuallyHidden() {
+        assertEquals(2, monthCellEventCapacity(94f, 2, false, 0f, 1f))
+        assertEquals(1, monthCellEventCapacity(94f, 3, false, 0f, 1f))
+        assertEquals(3, monthCellEventCapacity(300f, 10, true, 0f, 1f))
+        assertEquals(5, monthCellEventCapacity(300f, 10, true, 1f, 1f))
+        assertEquals(0, monthCellEventCapacity(300f, 0, true, 1f, 1f))
+    }
+
+    @Test fun compactExamCellFitsItsDateSchedulesAndOverflowAtEveryAnimationFrame() {
+        for (frame in 0..32) for (scale in listOf(1f, 1.5f, 2f)) {
+            val fraction = frame / 32f
+            val height = maxOf(90f, monthCellMinimumHeight(12, true, fraction, scale))
+            val visible = monthCellEventCapacity(height, 12, true, fraction, scale)
+            val events = minOf(visible, 3) * (23f - 17f * fraction) +
+                (visible - minOf(visible, 3)) * fraction * (23f - 17f * fraction)
+            org.junit.Assert.assertTrue(monthCellMinimumHeight(12, true, fraction, scale) + events <= height + .01f)
+        }
+    }
+
+    @Test fun changingTheCalendarViewClearsALocatedSessionsHighlightAndReturnButton() {
+        val date = LocalDate.of(2026, 11, 25)
+        val calendar = CalendarHomeState(date)
+        calendar.locateFromPlan(1, "study-1", date, listOf("plan-detail/1"))
+        assertEquals(1 to "study-1", calendar.spotlight)
+        assertEquals(CalendarView.Week, calendar.view)
+
+        calendar.show(CalendarView.Day, date)
+        assertNull(calendar.spotlight)
+        assertNull(calendar.planReturn)
+
+        calendar.locateFromPlan(2, "study-2", date, listOf("plan-detail/2"))
+        assertEquals(2 to "study-2", calendar.spotlight)
+        calendar.page(1)
+        assertNull(calendar.spotlight)
+        assertNull(calendar.planReturn)
+    }
+
     @Test fun leapFebruaryHas29DatesInItsMiniMonth() {
         val (february, cells) = miniMonths(2028)[1]
 
@@ -71,6 +115,6 @@ class CalendarLayoutTest {
         date = date.plusDays(1)
         assertEquals("D-2", openDrawer())
         assertEquals("D-DAY", examCountdown(exam, exam))
-        assertNull(examCountdown(exam, exam.plusDays(1)))
+        assertEquals("시험 종료", examCountdown(exam, exam.plusDays(1)))
     }
 }

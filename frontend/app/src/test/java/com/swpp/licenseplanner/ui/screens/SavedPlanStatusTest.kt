@@ -26,8 +26,8 @@ class SavedPlanStatusTest {
     @Test fun nothingIsClaimedBeforeTheSavedPlansAreRead() {
         assertNull(planCountNote(PlanStorage.Loading, 0, 0))
         assertNull(planCountNote(PlanStorage.LoadFailure, 0, 0))
-        assertEquals("아직 만든 계획이 없어요.", planCountNote(PlanStorage.Ready, 0, 0))
-        assertEquals("저장된 계획 2개가 있어요.", planCountNote(PlanStorage.Ready, 2, 2))
+        assertNull(planCountNote(PlanStorage.Ready, 0, 0))
+        assertNull(planCountNote(PlanStorage.Ready, 2, 2))
     }
 
     @Test fun unsavedChangesAreNotCalledSaved() {

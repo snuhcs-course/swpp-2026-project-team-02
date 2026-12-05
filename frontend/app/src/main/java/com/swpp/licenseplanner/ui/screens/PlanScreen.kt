@@ -107,7 +107,7 @@ import java.util.Locale
 internal enum class PlanViewAlert(val title: String, val body: String) {
     ReloadRequired(
         "최신 계획을 확인해 주세요",
-        "마지막 조정 결과를 확인하지 못해 화면의 일정이 이전 계획일 수 있어요. '일정 조정하기'에서 최신 계획을 불러와 주세요.",
+        "마지막 조정 결과를 확인하지 못해 화면의 일정이 이전 계획일 수 있어요. 최신 계획을 불러온 뒤 다시 조정해 주세요.",
     ),
     Missing("이 계획은 더 이상 조정할 수 없어요", "서버에서 이 계획을 찾을 수 없어요. 일정은 볼 수 있어요."),
     NoIdentity(

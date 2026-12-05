@@ -1,6 +1,7 @@
 package com.swpp.licenseplanner.ui.theme
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 
 // Grayscale tokens from the Figma frames.
 val Ink = Color(0xFF1A1A1A)
@@ -16,11 +17,15 @@ val Paper = Color(0xFFFFFFFF)
 val CorrectGreen = Color(0xFF1B7A3A)
 val WrongRed = Color(0xFFC62828)
 
-internal val CalendarStudyDone = Color(0xFF48A66C)
-internal val CalendarStudyPartly = Color(0xFFF2CE55)
-internal val CalendarStudyMissed = Color(0xFFD85A61)
-internal val CalendarStudyUnreported = Color(0xFF55585F)
-internal val CalendarPhoneStripe = Color(0xFFACADB1)
-internal val CalendarPhoneFill = Color(0xFFE2E2E5)
+internal val CalendarStudyDone get() = ScheduleColors.color(ScheduleColor.Done)
+internal val CalendarStudyPartly get() = ScheduleColors.color(ScheduleColor.Partly)
+internal val CalendarStudyMissed get() = ScheduleColors.color(ScheduleColor.Missed)
+internal val CalendarStudyUnreported get() = ScheduleColors.color(ScheduleColor.Unknown)
+internal val CalendarPhoneStripe get() = if (ScheduleColor.Phone !in ScheduleColors.overrides) Color(0xFFACADB1)
+    else androidx.compose.ui.graphics.lerp(CalendarPhoneFill, if (CalendarPhoneFill.luminance() < .4f) Color.White else Color.Black, .28f)
+internal val CalendarPhoneFill get() = ScheduleColors.color(ScheduleColor.Phone)
+internal val CalendarExamInk get() = ScheduleColors.color(ScheduleColor.Exam)
+internal val CalendarExamFill get() = if (ScheduleColor.Exam !in ScheduleColors.overrides) Color(0xFFFFE7E9)
+    else androidx.compose.ui.graphics.lerp(CalendarExamInk, Color.White, .86f)
 internal val CalendarPastShade = Color(0x1F000000)
-internal val CalendarWarning = Color(0xFFD7373F)
+internal val CalendarWarning get() = ScheduleColors.color(ScheduleColor.Conflict)

@@ -1,5 +1,6 @@
 package com.swpp.licenseplanner.ui.screens
 
+import com.swpp.licenseplanner.ui.components.DialogDismissButton
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.DatePicker
@@ -102,7 +103,7 @@ fun DatesScreen(
             val period = Validation.periodText(form.preparationStart, form.examDate, today)
             Spacer(Modifier.height(14.dp))
             when {
-                period != null -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFFF0F6F2))
+                period != null -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color.White)
                     .padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(period.period, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF344E3E))
                     Text(period.range, fontSize = 12.sp, color = Color(0xFF5F6F63))
@@ -181,7 +182,7 @@ internal fun DatePickerSheet(initial: LocalDate, onDismiss: () -> Unit, onPick: 
                 state.selectedDateMillis?.let { onPick(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()) }
             }) { Text("확인", color = Ink) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("취소", color = Ink) } },
+        dismissButton = { DialogDismissButton(onClick = onDismiss) { Text("취소", color = Ink) } },
     ) {
         DatePicker(state = state)
     }

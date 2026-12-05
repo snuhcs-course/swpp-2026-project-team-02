@@ -20,9 +20,9 @@ private fun ApiError.userMessage(advice: InputAdvice): String = when (this) {
     is ApiError.ServerFailure -> "서버에서 요청을 처리하지 못했어요. 잠시 후 다시 시도해 주세요."
     ApiError.Connection -> "네트워크에 연결되지 않았거나 서버가 응답하지 않아요. 연결 상태를 확인한 뒤 다시 시도해 주세요."
     is ApiError.NetworkUnavailable -> "네트워크 연결이나 서버 주소를 확인한 뒤 다시 시도해 주세요."
-    is ApiError.RequestTimeout -> "서버 응답이 늦어지고 있어요. 잠시 후 다시 시도해 주세요."
+    is ApiError.RequestTimeout -> if (requestSent) "서버 응답이 늦어지고 있어요. 잠시 후 다시 시도해 주세요." else "서버에 연결하지 못했어요. 다시 시도해 주세요."
     is ApiError.ServerUnreachable -> "서버에 연결할 수 없어요. 잠시 후 다시 시도해 주세요."
-    is ApiError.UnknownFailure -> UNKNOWN_CAUSE_MESSAGE
+    is ApiError.UnknownFailure -> if (status == null && !requestSent) "서버에 연결하지 못했어요. 다시 시도해 주세요." else UNKNOWN_CAUSE_MESSAGE
     is ApiError.InvalidResponse -> "서버 응답을 읽을 수 없어요. 다시 시도해 주세요."
 }
 
@@ -56,10 +56,11 @@ fun ApiError.developerMessage(): String = when (this) {
  * or a 200 that could not be read or did not match the request.
  */
 fun ApiError.requiresReload(): Boolean = when (this) {
-    ApiError.PlanConflict, ApiError.Connection, is ApiError.NetworkUnavailable,
-    is ApiError.RequestTimeout, is ApiError.ServerUnreachable,
-    is ApiError.InvalidResponse -> true
-    is ApiError.UnknownFailure -> status == null || status == 409
+    ApiError.PlanConflict, ApiError.Connection, is ApiError.InvalidResponse -> true
+    is ApiError.NetworkUnavailable -> requestSent
+    is ApiError.RequestTimeout -> requestSent
+    is ApiError.ServerUnreachable -> requestSent
+    is ApiError.UnknownFailure -> status == 409 || (status == null && requestSent)
     is ApiError.ServerFailure -> status == 409
     else -> false
 }

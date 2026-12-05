@@ -49,10 +49,14 @@ class _ReviewedQuestion:
     correct_answer: str
     possible_score: Any
     topic: str
+    source: str | None = None
 
     def public(self) -> dict[str, Any]:
-        return {"id": self.id, "prompt": self.prompt, "choices": dict(self.choices),
-                "correct_answer": self.correct_answer, "possible_score": self.possible_score}
+        fields = {"id": self.id, "prompt": self.prompt, "choices": dict(self.choices),
+                  "correct_answer": self.correct_answer, "possible_score": self.possible_score}
+        if self.source is not None:
+            fields["source"] = self.source
+        return fields
 
     def matches(self, item: AssessmentItem) -> bool:
         """Whether a submitted result carries exactly this record's content, allowing UNKNOWN."""
@@ -130,10 +134,19 @@ def _validated_snapshot(document: Any, certification_id: str, topics: tuple[str,
     except QuestionContentError as error:
         raise AssessmentConfigurationError(certification_id, f"question bank: {error}") from error
     frozen = {question_id: _ReviewedQuestion(question_id, record["prompt"], tuple(record["choices"].items()),
-                                             record["correct_answer"], record["possible_score"], record["topic"])
+                                             record["correct_answer"], record["possible_score"], record["topic"],
+                                             _external_source(record))
               for question_id, record in reviewed.items()}
     return _BankSnapshot(name, tuple(frozen[record["id"]] for record in selected), MappingProxyType(frozen),
                          json.dumps(document, ensure_ascii=False))
+
+
+def _external_source(question: dict[str, Any]) -> str | None:
+    """Attribution an external record must carry when served, e.g. its KOGL Type 1 credit."""
+    provenance = question["provenance"]
+    if provenance["kind"] == "external":
+        return f"{provenance['reference']} ({provenance['reuse_basis']})"
+    return None
 
 
 def _build_snapshot(certification_id: str, selector_path: Path, topics: tuple[str, ...] | None,
@@ -314,7 +327,10 @@ def _reassessment_questions(certification_id: str, snapshot: _BankSnapshot) -> d
                 raise QuestionContentError(f"reassessment question {key} repeats an onboarding prompt")
             if question["topic"] not in CERTIFICATIONS[certification_id].topics:
                 raise QuestionContentError("reassessment question has an unsupported topic")
-            selected.append({field: question[field] for field in (*PUBLIC_QUESTION_FIELDS, "topic", "explanation")})
+            public_question = {field: question[field] for field in (*PUBLIC_QUESTION_FIELDS, "topic", "explanation")}
+            if (source := _external_source(question)) is not None:
+                public_question["source"] = source
+            selected.append(public_question)
         check_total([float(question["possible_score"]) for question in selected], "reassessment questions")
         if {question["topic"] for question in selected} != {question.topic for question in snapshot.selected}:
             raise QuestionContentError("reassessment and onboarding topic coverage must match")

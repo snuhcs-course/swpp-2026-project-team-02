@@ -24,6 +24,12 @@ import java.time.ZonedDateTime
 class AndroidCalendarReadRepositoryTest {
     private class FakeAccess : CalendarReadAccess {
         var permitted = true
+        var calendars: List<ProviderCalendar>? = listOf(ProviderCalendar(1, "개인", "account"), ProviderCalendar(2, "업무", "account"))
+        var selected: Set<Long>? = null
+        var selections = 0
+        override fun readableCalendars(): List<ProviderCalendar>? = calendars
+        override fun selectedCalendarIds(): Set<Long>? = selected
+        override fun selectCalendars(ids: Set<Long>): Boolean { selections++; selected = ids; return true }
         var result: List<ProviderCalendarInstance>? = emptyList()
         var error: RuntimeException? = null
         var queried: Pair<LocalDate, LocalDate>? = null
@@ -44,6 +50,26 @@ class AndroidCalendarReadRepositoryTest {
             error?.let { throw it }
             return displayRows
         }
+    }
+
+    @Test fun synchronizationRechecksPermissionAndCalendarExistenceBeforeSavingSelection() = runTest {
+        val access = FakeAccess()
+        val repo = AndroidCalendarReadRepository(access, StandardTestDispatcher(testScheduler))
+        assertTrue(repo.calendars() is CalendarListOutcome.Loaded)
+        assertEquals(null, repo.selectedCalendarIds())
+        assertFalse(repo.selectCalendars(emptySet()))
+        assertFalse(repo.selectCalendars(setOf(99)))
+        assertEquals(0, access.selections)
+        assertTrue(repo.selectCalendars(setOf(2)))
+        assertEquals(setOf(2L), repo.selectedCalendarIds())
+        access.permitted = false
+        assertEquals(CalendarListOutcome.PermissionMissing, repo.calendars())
+        assertFalse(repo.selectCalendars(setOf(1)))
+        assertEquals(1, access.selections)
+        access.permitted = true
+        access.calendars = emptyList()
+        assertFalse(repo.selectCalendars(setOf(2)))
+        assertEquals(setOf(2L), repo.selectedCalendarIds())
     }
 
     private fun timed(

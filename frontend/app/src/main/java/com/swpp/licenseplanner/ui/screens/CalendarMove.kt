@@ -1,6 +1,7 @@
 package com.swpp.licenseplanner.ui.screens
 
 import com.swpp.licenseplanner.data.ApiError
+import com.swpp.licenseplanner.data.AvailabilityWire
 import com.swpp.licenseplanner.data.ShortenedSession
 import com.swpp.licenseplanner.domain.ManualMoveRejection
 import com.swpp.licenseplanner.domain.SessionPlan
@@ -76,6 +77,11 @@ internal fun canStartCalendarMove(entry: CalendarEntry, plan: SessionPlan?, now:
 /** A month-view drop keeps the session's time and changes only its date. */
 internal fun monthMoveStart(entry: CalendarEntry, date: LocalDate): LocalDateTime = LocalDateTime.of(date, entry.start.toLocalTime())
 
+internal fun dateOnlyCalendarMove(draft: CalendarMoveDraft): CalendarMoveDraft = draft.copy(
+    start = monthMoveStart(draft.entry, draft.start.toLocalDate()), timed = false,
+    origin = CalendarMoveOrigin.Calendar, auto = false,
+)
+
 /**
  * The start a timetable drop proposes on [date]: the pointer's minute of day less the minute
  * offset at which the session was grabbed. It moves from [original]'s time of day in whole steps,
@@ -140,13 +146,36 @@ internal fun calendarMoveOverlaps(draft: CalendarMoveDraft, entries: List<Calend
             other.start < draft.end && other.end > draft.start
     }
 
+internal data class CalendarMoveTimeReview(val overlap: Boolean, val outside: Boolean) {
+    val message: String get() = listOfNotNull(
+        "같은 시간에 다른 일정이 있어요.".takeIf { overlap },
+        "설정한 공부 선호 시간 밖이에요.".takeIf { outside },
+        "선택한 날짜의 일 보기에서 학습 시간을 조정할 수 있어요. 아직 일정은 이동하지 않았어요.",
+    ).joinToString("\n")
+}
+
+/** Includes same-plan rows even when they aren't currently displayed on the calendar. */
+internal fun calendarMoveTimeReview(draft: CalendarMoveDraft, plan: SessionPlan,
+                                    entries: List<CalendarEntry>): CalendarMoveTimeReview {
+    val samePlanOverlap = plan.current.schedules.any { row ->
+        row.scheduleId != draft.entry.id && plan.isStudy(row.scheduleId) && run {
+            val start = WireDateTime.parseOrNull(row.startDate) ?: return@run false
+            val end = WireDateTime.parseOrNull(row.endDate) ?: return@run false
+            start < draft.end && end > draft.start
+        }
+    }
+    val overlap = samePlanOverlap || calendarMoveOverlaps(draft, entries).isNotEmpty()
+    val outside = AvailabilityWire.context(plan.original)?.let { !it.fitsOneWindow(draft.start, draft.end) } ?: false
+    return CalendarMoveTimeReview(overlap, outside)
+}
+
 /**
  * What the calendar shows while [draft] is previewed: the session only at its proposed time,
  * marked as a preview, and every overlapping entry marked as well. The original place is hidden.
  */
-internal fun calendarMovePreviewEntries(entries: List<CalendarEntry>, draft: CalendarMoveDraft): List<CalendarEntry> {
+internal fun calendarMovePreviewEntries(entries: List<CalendarEntry>, draft: CalendarMoveDraft, actualConflicts: Boolean = false, now: LocalDateTime = LocalDateTime.MIN): List<CalendarEntry> {
     val overlapping = calendarMoveOverlaps(draft, entries).map { it.planOrdinal to it.id }.toSet()
-    return entries.map { entry ->
+    val moved = entries.map { entry ->
         when {
             entry.id == draft.entry.id && entry.planOrdinal == draft.entry.planOrdinal ->
                 entry.copy(start = draft.start, end = draft.end, preview = true, moveOverlap = overlapping.isNotEmpty())
@@ -154,6 +183,9 @@ internal fun calendarMovePreviewEntries(entries: List<CalendarEntry>, draft: Cal
             else -> entry
         }
     }.sortedWith(compareBy({ it.start }, { it.planOrdinal }, { it.id }))
+    if (!actualConflicts) return moved
+    val clean = moved.map { it.copy(conflict = false) }
+    return withConflictMarks(clean, calendarConflicts(clean, now))
 }
 
 /** `11월 27일 금요일`, the preview sheet's heading. */
@@ -185,19 +217,21 @@ internal fun calendarMoveSummary(draft: CalendarMoveDraft, problem: CalendarMove
 }
 
 /** The guidance above the buttons, following calendar-prototype's wording. */
+internal const val MONTH_MOVE_DRAG_GUIDANCE = "원하는 날짜로 드래그해주세요. 손을 놓으면 변경 내용을 확인할 수 있어요."
+internal const val MONTH_MOVE_DROP_GUIDANCE = "변경 내용을 확인해주세요. 확인 전에는 일정이 바뀌지 않아요."
+
 internal fun calendarMoveGuidance(draft: CalendarMoveDraft, problem: CalendarMoveProblem?, overlap: Boolean, dragging: Boolean): String = when {
     draft.origin == CalendarMoveOrigin.Detail && draft.unchanged && !dragging ->
         "날짜를 누르거나 깜빡이는 일정을 드래그해주세요. 확인 전에는 일정이 바뀌지 않아요."
     problem != null -> "${problem.message} 다른 날짜나 시간으로 다시 옮겨주세요."
+    !draft.timed -> (if (overlap) "같은 시간에 다른 일정이 있어요. " else "") +
+        if (dragging) MONTH_MOVE_DRAG_GUIDANCE else MONTH_MOVE_DROP_GUIDANCE
     overlap -> "같은 시간에 다른 일정이 있어요. " + when {
         dragging -> "손을 놓으면 이동 여부를 선택할 수 있어요."
-        draft.timed -> "확인하면 이 날짜와 시간으로 이동합니다."
-        else -> "확인하면 이 날짜로 이동합니다."
+        else -> "확인하면 이 날짜와 시간으로 이동합니다."
     }
-    dragging -> if (draft.timed) "15분 단위로 시간을 조절해요. 손을 놓으면 변경 내용을 확인해요."
-    else "다른 날짜 위로 움직여보세요. 손을 놓으면 취소·확인을 선택해요."
-    draft.timed -> "학습 길이와 결과는 유지됩니다. 확인할 때 이동해요."
-    else -> "시간과 학습 결과는 유지됩니다. 확인할 때 이동해요."
+    dragging -> "15분 단위로 시간을 조절해요. 손을 놓으면 변경 내용을 확인해요."
+    else -> "학습 길이와 결과는 유지됩니다. 확인할 때 이동해요."
 }
 
 /** A confirmed calendar move of one session, while its outcome is followed on the calendar. */
@@ -278,9 +312,9 @@ internal data class CalendarConflict(val entry: CalendarEntry, val overlaps: Lis
  * shown on the calendar. Within one plan the server never lets study sessions overlap.
  */
 internal fun calendarConflicts(entries: List<CalendarEntry>, now: LocalDateTime): List<CalendarConflict> =
-    entries.filter { !it.phone && !it.allDay }.mapNotNull { entry ->
+    entries.filter { !it.phone && !it.allDay && it.end > now }.mapNotNull { entry ->
         val overlaps = entries.filter { other ->
-            !other.allDay && other.planOrdinal != entry.planOrdinal && other.start < entry.end && other.end > entry.start
+            other.end > now && (!other.allDay || other.phone) && (other.planOrdinal to other.id) != (entry.planOrdinal to entry.id) && other.start < entry.end && other.end > entry.start
         }
         when {
             entry.conflict -> CalendarConflict(entry, overlaps)

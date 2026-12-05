@@ -1,3 +1,5 @@
 {
-  "computer_specialist_level_2": "questions.json"
+  "computer_specialist_level_2": "questions.json",
+  "real_estate_agent_first_exam": "real_estate_agent_first_exam.json",
+  "housing_manager_assistant_first_exam": "housing_manager_assistant_first_exam.json"
 }

@@ -22,16 +22,19 @@ data class PlanFormState(
     val availabilityOverrides: Map<LocalDate, Map<Weekday, DayAvailability>> = emptyMap(),
     /** Expanded device-calendar occurrences for the current preparation range. */
     val busySchedules: List<ScheduleRow> = emptyList(),
+    /** Independently painted rest periods, keyed by the selected week's Monday. */
+    val availabilityRest: Map<LocalDate, Map<Weekday, DayAvailability>> = emptyMap(),
 ) {
     val datesError: String? get() = Validation.datesError(preparationStart, examDate)
     val preparationDays: Long?
         get() = examDate?.takeIf { datesError == null }?.let { Validation.preparationDays(preparationStart, it) }
     val allAnswered: Boolean get() = Scoring.allAnswered(questions, answers)
     val availabilityError: String? get() = Validation.availabilityError(availability, availabilityOverrides)
+        ?: Validation.availabilityError(availability, effectivePreferenceOverrides())
 
     /** The full selected context as resolver windows. */
     val studyAvailability: StudyAvailability
-        get() = StudyAvailability(availability.toWeekWindows(), availabilityOverrides.mapValues { it.value.toWeekWindows() })
+        get() = StudyAvailability(availability.toWeekWindows(), effectivePreferenceOverrides().mapValues { it.value.toWeekWindows() })
 
     /**
      * Mondays of the weeks in which study windows may start: from the preparation start up to the

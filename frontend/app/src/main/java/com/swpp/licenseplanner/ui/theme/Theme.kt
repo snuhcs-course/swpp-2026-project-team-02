@@ -5,9 +5,9 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 
 private val LightColors = lightColorScheme(
-    primary = Ink,
+    primary = UiColors.Action,
     onPrimary = Paper,
-    secondary = InkSecondary,
+    secondary = UiColors.Action,
     onSecondary = Paper,
     background = Paper,
     onBackground = Ink,
@@ -20,7 +20,7 @@ private val LightColors = lightColorScheme(
     surfaceContainerHighest = MutedSurface,
     outline = Outline,
     outlineVariant = Divider,
-    error = Ink,
+    error = UiColors.Error,
     onError = Paper,
 )
 

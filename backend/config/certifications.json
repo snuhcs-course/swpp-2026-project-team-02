@@ -14,6 +14,25 @@
         "인터넷 자료 활용",
         "컴퓨터 시스템 보호"
       ]
+    },
+    {
+      "id": "real_estate_agent_first_exam",
+      "display_name": "공인중개사 1차",
+      "passing_score": 60,
+      "topics": [
+        "부동산학개론",
+        "민법 및 민사특별법 중 부동산중개에 관련되는 규정"
+      ]
+    },
+    {
+      "id": "housing_manager_assistant_first_exam",
+      "display_name": "주택관리사보 1차",
+      "passing_score": 60,
+      "topics": [
+        "회계원리",
+        "공동주택시설개론",
+        "민법"
+      ]
     }
   ]
 }

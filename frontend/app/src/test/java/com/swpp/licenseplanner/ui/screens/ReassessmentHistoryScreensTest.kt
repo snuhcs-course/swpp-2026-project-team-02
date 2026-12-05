@@ -23,6 +23,15 @@ class ReassessmentHistoryScreensTest {
         chosen = chosen, correctAnswer = "C", result = result, topic = "함수", possibleScore = 5.0, explanation = "SUM은 합계를 구해요.",
     )
 
+    @Test fun chartUsesSevenRecentValidScoresInChronologicalOrderWithOriginalIndices() {
+        val points = reassessmentChartPoints(records(9))
+        assertEquals((2..8).toList(), points.map { it.historyIndex })
+        assertEquals((3..9).toList(), points.map { it.attempt })
+        assertEquals(records(9).takeLast(7).map { it.scorePercent }, points.map { it.percent })
+        assertTrue(reassessmentChartPoints(emptyList()).isEmpty())
+        assertEquals(1, reassessmentChartPoints(records(1)).size)
+    }
+
     @Test fun sevenRecordsShowTheFiveNewestFirstNumberedFromTheOldest() {
         val rows = reassessmentRows(records(7), isDemo = false, limit = REASSESSMENT_SECTION_LIMIT)
         assertEquals(listOf("7차 재진단", "6차 재진단", "5차 재진단", "4차 재진단", "3차 재진단"), rows.map { it.title })

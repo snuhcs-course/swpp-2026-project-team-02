@@ -457,6 +457,31 @@ class PlanGenerationHttpTests(unittest.TestCase):
         self.assertEqual(self.replies, [])
         self.assertEqual(len(self.saved_files()), 2)
 
+    def test_professional_exam_selection_plans_its_subject_topics_over_http(self):
+        certification_id = "real_estate_agent_first_exam"
+        status, bank = self.get(f"/certifications/{certification_id}/questions")
+        self.assertEqual(status, 200, bank)
+        reviewed = {question["id"]: question["topic"] for question in _onboarding_selection(certification_id)[1]}
+        weak = "부동산학개론"
+        payload = copy.deepcopy(RECORDED["topic_errors_then_build_on_last_request"]["request"])
+        payload["certification_id"] = certification_id
+        payload["assessment_results"]["certification_id"] = certification_id
+        payload["assessment_results"]["results"] = self.bank_results(
+            bank["questions"], correct=lambda question: reviewed[question["id"]] != weak)
+        days = ("2026/10/19", "2026/10/21", "2026/10/23")
+        self.replies = [model_reply("analyze_exam_results", {}),
+                        model_reply("build_study_schedule", {"daily_minutes": [
+                            {"date": day, "minutes": minutes}
+                            for day, minutes in zip(days, (90, 90, 60))]})]
+
+        status, body = self.post(payload)
+
+        self.assertEqual(status, 200, body)
+        self.assertEqual({row["topic"] for row in body["schedules"]},
+                         {"부동산학개론", "민법 및 민사특별법 중 부동산중개에 관련되는 규정"})
+        self.assertEqual([call["tool"] for call in body["tool_calls"]],
+                         ["analyze_exam_results", "build_study_schedule"])
+        self.assertEqual(self.replies, [])
 
     def bank_results(self, questions, *, correct=lambda question: True):
         return [{"problem_id": question["id"], "question": question["prompt"],

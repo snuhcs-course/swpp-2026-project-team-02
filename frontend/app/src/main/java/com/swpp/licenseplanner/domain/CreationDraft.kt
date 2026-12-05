@@ -40,7 +40,9 @@ data class CreationDraft(
             if (!indexOk) return false
             if (availabilityWeek != null && availabilityWeek.dayOfWeek != DayOfWeek.MONDAY) return false
             if (!form.availability.isEditorWeek()) return false
-            return form.availabilityOverrides.all { (monday, days) -> monday.dayOfWeek == DayOfWeek.MONDAY && days.isEditorWeek() }
+            return (form.availabilityOverrides.entries + form.availabilityRest.entries).all { (monday, days) ->
+                monday.dayOfWeek == DayOfWeek.MONDAY && days.isEditorWeek()
+            }
         }
 
     /** The week to show after resuming: the saved one while it is still a study week, else the first. */

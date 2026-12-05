@@ -413,6 +413,7 @@ class ProgressCarryViewModelTest {
         advanceUntilIdle()
         questionItems.forEach { o.vm.answerReassessment(it.question.id, if (it.topic == "함수") "B" else "A") }
         assertTrue(o.vm.finishReassessmentQuiz())
+        advanceUntilIdle()
         assertTrue(o.vm.previewReassessment())
         advanceUntilIdle()
         assertTrue((o.vm.reassessment.value as ReassessmentState.Preview).preview.hasChanges)

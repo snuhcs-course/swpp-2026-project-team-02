@@ -69,19 +69,27 @@ class QuickOverviewTest {
         assertFalse(calendar.overviewOpen)
     }
 
-    @Test fun leavingTheMonthViewClosesTheSheetAndOtherViewsCannotOpenIt() {
+    @Test fun changingViewsClosesTheSheetAndOnlyYearViewCannotOpenIt() {
         val calendar = CalendarHomeState(today)
         calendar.toggleOverview()
         calendar.show(CalendarView.Week, today)
         assertFalse(calendar.overviewOpen)
         calendar.toggleOverview()
+        assertTrue(calendar.overviewOpen)
+        calendar.page(1)
+        assertTrue(calendar.overviewOpen)
+        calendar.show(CalendarView.Day, today)
         assertFalse(calendar.overviewOpen)
+        calendar.toggleOverview()
+        assertTrue(calendar.overviewOpen)
         calendar.show(CalendarView.Month, today)
         calendar.toggleOverview()
         assertTrue(calendar.overviewOpen)
         calendar.page(1)
         assertTrue(calendar.overviewOpen)
         calendar.show(CalendarView.Year, today)
+        assertFalse(calendar.overviewOpen)
+        calendar.toggleOverview()
         assertFalse(calendar.overviewOpen)
     }
 
@@ -95,8 +103,10 @@ class QuickOverviewTest {
     @Test fun previewSheetsReplaceTheOverviewAndItsButton() {
         assertTrue(overviewOffered(CalendarView.Month, previewing = false))
         assertFalse(overviewOffered(CalendarView.Month, previewing = true))
-        assertFalse(overviewOffered(CalendarView.Week, previewing = false))
-        assertFalse(overviewOffered(CalendarView.Day, previewing = false))
+        assertTrue(overviewOffered(CalendarView.Week, previewing = false))
+        assertTrue(overviewOffered(CalendarView.Day, previewing = false))
+        assertFalse(overviewOffered(CalendarView.Week, previewing = true))
+        assertFalse(overviewOffered(CalendarView.Day, previewing = true))
         assertFalse(overviewOffered(CalendarView.Year, previewing = false))
     }
 }

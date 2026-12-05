@@ -5,7 +5,6 @@ import com.swpp.licenseplanner.data.model.ScheduleAdjustmentResponse
 import com.swpp.licenseplanner.data.model.StudyPlanListResponse
 import com.swpp.licenseplanner.data.model.StudyPlanResponse
 import com.swpp.licenseplanner.diagnostics.ApiOperation
-import com.swpp.licenseplanner.diagnostics.RequestOutcome
 import com.swpp.licenseplanner.diagnostics.RequestTimer
 import com.swpp.licenseplanner.domain.WireDateTime
 import kotlinx.coroutines.CoroutineDispatcher
@@ -15,13 +14,12 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import java.io.IOException
 import java.time.Duration
 
 /**
  * `POST <base>/schedules/adjust` with the stored creation windows and exam time, and
  * `GET <base>/study-plans?schedule_csv_file=<identity>` to read one plan back. Responses are validated before the caller touches its plan; failures are
- * returned as-is, with no retry and no demo fallback. Success does not prove the server saved the file.
+ * returned as-is, with one pre-transmission transport retry and no demo fallback. Success does not prove the server saved the file.
  * [requests] times each dispatched call, including deletion.
  */
 class LiveAdjustmentRepository(
@@ -41,27 +39,18 @@ class LiveAdjustmentRepository(
         }
         val request = Request.Builder().url(apiUrl(baseUrl, "/study-plans/$filename"))
             .header("Connection", "close").delete(OneShotBody("".toRequestBody())).build()
-        val timed = requests.begin(ApiOperation.PlanDelete)
-        try {
-            deletionClient.newCall(request).execute().use { response ->
+        deletionClient.executeWithSafeRetry(request, io, ApiOperation.PlanDelete, requests,
+            onResponse = { response ->
                 when (response.code) {
-                    204 -> DeleteOutcome.Gone.also { timed.end(RequestOutcome.Success) }
+                    204 -> DeleteOutcome.Gone
                     in 400..499 -> {
-                        val body = response.body.string()
-                        timed.end(requestOutcomeFor(response.code))
-                        val error = errorForStatus(response.code, body, planErrors = true)
+                        val error = errorForStatus(response.code, response.body.string(), planErrors = true)
                         if (error == ApiError.PlanNotFound) DeleteOutcome.Gone else DeleteOutcome.Rejected(error)
                     }
-                    else -> DeleteOutcome.Uncertain.also { timed.end(requestOutcomeFor(response.code)) }
+                    else -> DeleteOutcome.Uncertain
                 }
-            }
-        } catch (error: DeviceTokenUnavailableException) {
-            timed.end(requestOutcomeFor(error))
-            DeleteOutcome.Rejected(ApiError.DeviceTokenUnavailable)
-        } catch (error: IOException) {
-            timed.end(requestOutcomeFor(error))
-            DeleteOutcome.Uncertain
-        }
+            },
+            onFailure = { error -> if (error.definitelyNotSent()) DeleteOutcome.Rejected(error) else DeleteOutcome.Uncertain })
     }
 
     override suspend fun adjust(input: AdjustmentInput): AdjustmentOutcome {

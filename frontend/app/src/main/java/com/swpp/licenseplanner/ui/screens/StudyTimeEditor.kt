@@ -36,10 +36,11 @@ import com.swpp.licenseplanner.domain.AvailabilityWindowTarget
 import com.swpp.licenseplanner.domain.DayAvailability
 import com.swpp.licenseplanner.domain.PlanGrouping
 import com.swpp.licenseplanner.domain.StudyAvailability
-import com.swpp.licenseplanner.domain.WeekSource
+import com.swpp.licenseplanner.domain.PlanFormState
 import com.swpp.licenseplanner.domain.WeekWindows
 import com.swpp.licenseplanner.domain.Weekday
 import com.swpp.licenseplanner.domain.WindowSpec
+import com.swpp.licenseplanner.domain.paintAvailability
 import com.swpp.licenseplanner.domain.toEditorDays
 import com.swpp.licenseplanner.domain.toWeekWindows
 import com.swpp.licenseplanner.ui.StudyTimeImpact
@@ -77,6 +78,8 @@ internal fun StudyTimeEditor(
     var days by remember { mutableStateOf(initial.toEditorDays()) }
     var exactOpen by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<AvailabilityWindowTarget?>(null) }
+    val monday = StudyAvailability.mondayOf(today)
+    val gridForm = PlanFormState(preparationStart = today, availability = days)
     val week = days.toWeekWindows()
     val verdict = impact(week)
     val totals = weekTotals(week)
@@ -99,9 +102,11 @@ internal fun StudyTimeEditor(
                             .background(Color(0xFFFFF6E5)).padding(horizontal = 12.dp, vertical = 10.dp),
                             fontSize = 12.sp, lineHeight = 19.sp, color = Color(0xFF8A6100))
                     }
-                    StudyTimeGrid(days, null, WeekSource.BASE, null, enabled = !busy, onCommit = { committed ->
-                        days = days + committed.mapValues { DayAvailability.of(it.value) }
-                    })
+                    StudyTimeGrid(gridForm, monday, enabled = !busy,
+                        onPaint = { brush, cells, paint ->
+                            days = paintAvailability(gridForm, monday, brush, cells, paint).availability
+                        },
+                        onRestore = { days = it.base }, showDates = false)
                     if (totals.days > 0) Text("주 ${totals.days}일 · ${PlanGrouping.formatDuration(totals.minutes.toLong())}",
                         Modifier.padding(top = 10.dp).testTag("study-time-total"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                         color = Color(0xFF4F775A))

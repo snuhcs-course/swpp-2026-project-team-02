@@ -43,6 +43,49 @@ class CalendarMoveTest {
 
     private fun draft(start: LocalDateTime, timed: Boolean = true) = CalendarMoveDraft(study1, start, timed)
 
+    @Test fun dateOnlyMoveKeepsTheOriginalTimeAndDurationOnTheChosenDate() {
+        val original = draft(LocalDateTime.of(2026, 12, 1, 21, 30)).copy(origin = CalendarMoveOrigin.Detail, auto = true)
+        val dateOnly = dateOnlyCalendarMove(original)
+        assertEquals(LocalDateTime.of(2026, 12, 1, 18, 0), dateOnly.start)
+        assertEquals(LocalDateTime.of(2026, 12, 1, 19, 0), dateOnly.end)
+        assertEquals(original.duration, dateOnly.duration)
+        assertEquals(CalendarMoveOrigin.Calendar, dateOnly.origin)
+        assertFalse(dateOnly.timed)
+        assertFalse(dateOnly.auto)
+        assertTrue(dateOnlyCalendarMove(draft(study1.start.plusHours(2))).unchanged)
+    }
+
+    @Test fun monthTimeReviewIncludesSamePlanConflictsEvenWithoutVisibleEntries() {
+        val owner = plan.copy(original = request.copy(weeklyAvailability = mapOf(
+            "saturday" to listOf(com.swpp.licenseplanner.data.model.TimeWindow("18:00", "21:00")))))
+        val proposal = draft(LocalDateTime.of(2026, 11, 28, 18, 0), timed = false)
+        assertEquals(CalendarMoveTimeReview(overlap = true, outside = false), calendarMoveTimeReview(proposal, owner, emptyList()))
+    }
+
+    @Test fun monthTimeReviewDistinguishesOutsideWindowsAndCombinedProblems() {
+        val owner = plan.copy(original = request.copy(weeklyAvailability = mapOf(
+            "saturday" to listOf(com.swpp.licenseplanner.data.model.TimeWindow("09:00", "10:00")))))
+        assertEquals(CalendarMoveTimeReview(overlap = true, outside = true),
+            calendarMoveTimeReview(draft(LocalDateTime.of(2026, 11, 28, 18, 0), false), owner, emptyList()))
+        assertEquals(CalendarMoveTimeReview(overlap = false, outside = true),
+            calendarMoveTimeReview(draft(LocalDateTime.of(2026, 11, 29, 16, 0), false), owner, emptyList()))
+    }
+
+    @Test fun monthTimeReviewAlwaysOffersDayEditingIncludingClearMoves() {
+        val owner = plan.copy(original = request.copy(weeklyAvailability = mapOf(
+            "sunday" to listOf(com.swpp.licenseplanner.data.model.TimeWindow("18:00", "21:00")))))
+        val proposal = draft(LocalDateTime.of(2026, 11, 29, 18, 0), false)
+        val other = study1.copy(planOrdinal = 2, start = proposal.start, end = proposal.end)
+        assertEquals(CalendarMoveTimeReview(true, false), calendarMoveTimeReview(proposal, owner, listOf(other)))
+        assertEquals(CalendarMoveTimeReview(true, false), calendarMoveTimeReview(proposal, owner, listOf(other.copy(planOrdinal = null))))
+        assertEquals(CalendarMoveTimeReview(false, false), calendarMoveTimeReview(proposal, owner,
+            listOf(other.copy(start = proposal.end, end = proposal.end.plusHours(1)))))
+        val clear = calendarMoveTimeReview(proposal, owner, emptyList())
+        assertEquals(CalendarMoveTimeReview(false, false), clear)
+        assertTrue(clear.message.contains("일 보기"))
+        assertFalse(clear.message.startsWith("\n"))
+    }
+
     @Test fun onlyUpcomingStudyOfAnAdjustablePlanCanBePickedUp() {
         assertTrue(canStartCalendarMove(study1, plan, now))
         assertFalse(canStartCalendarMove(study1, plan, study1.start)) // already started
@@ -210,9 +253,9 @@ class CalendarMoveTest {
         assertEquals("함수 · 변경 내용을 확인해주세요", calendarMoveSummary(draft(target), null, dragging = false))
         assertEquals("함수 · 옮길 수 없는 시간 미리보기", calendarMoveSummary(month, CalendarMoveProblem.AfterExam, false))
 
-        assertEquals("시간과 학습 결과는 유지됩니다. 확인할 때 이동해요.", calendarMoveGuidance(month, null, false, false))
+        assertEquals(MONTH_MOVE_DROP_GUIDANCE, calendarMoveGuidance(month, null, false, false))
         assertEquals("15분 단위로 시간을 조절해요. 손을 놓으면 변경 내용을 확인해요.", calendarMoveGuidance(draft(target), null, false, true))
-        assertEquals("같은 시간에 다른 일정이 있어요. 확인하면 이 날짜로 이동합니다.", calendarMoveGuidance(month, null, true, false))
+        assertEquals("같은 시간에 다른 일정이 있어요. " + MONTH_MOVE_DROP_GUIDANCE, calendarMoveGuidance(month, null, true, false))
         assertTrue(calendarMoveGuidance(month, CalendarMoveProblem.Past, true, false).startsWith(CalendarMoveProblem.Past.message))
     }
 
@@ -392,4 +435,23 @@ class CalendarMoveTest {
         assertEquals(CalendarMoveProgress.Ready, calendarMoveProgress(submission,
             ask.copy(manual = ask.manual?.copy(shortened = emptyList())), reviewing = false))
     }
+    @Test fun batchDraggingRecomputesBothSidesOfTheOldConflictAtProposedTimes() {
+        val start = LocalDateTime.of(2031, 3, 3, 18, 0)
+        val one = CalendarEntry(1, "one", "하나", start, start.plusHours(1), conflict = true)
+        val two = CalendarEntry(2, "two", "둘", start, start.plusHours(1), conflict = true)
+        val draft = CalendarMoveDraft(one, start.plusHours(1), true)
+        val free = calendarMovePreviewEntries(listOf(one, two), draft, actualConflicts = true)
+        assertTrue(free.none { it.conflict })
+        val overlap = calendarMovePreviewEntries(listOf(one, two), draft.copy(start = start.plusMinutes(30)), actualConflicts = true)
+        assertTrue(overlap.all { it.conflict })
+    }
+
+    @Test fun endedConflictsAndEndedOverlapPartnersAreIgnored() {
+        val now = LocalDateTime.of(2031, 3, 3, 19, 0)
+        val past = CalendarEntry(1, "past", "지난 학습", now.minusHours(1), now, conflict = true)
+        val active = CalendarEntry(2, "active", "진행 중", now.minusMinutes(30), now.plusMinutes(30))
+        assertTrue(calendarConflicts(listOf(past, active), now).isEmpty())
+        assertEquals(listOf("active"), calendarConflicts(listOf(past, active.copy(conflict = true)), now).map { it.entry.id })
+    }
+
 }

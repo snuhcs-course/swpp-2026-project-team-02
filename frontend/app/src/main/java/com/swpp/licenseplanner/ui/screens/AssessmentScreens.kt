@@ -1,5 +1,6 @@
 package com.swpp.licenseplanner.ui.screens
 
+import com.swpp.licenseplanner.ui.components.DialogDismissButton
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
@@ -103,7 +104,7 @@ fun QuestionsScreen(
             title = { Text("예시 문항을 닫을까요?") },
             text = { Text("고른 답은 그대로 남아요. 다시 풀면 1번 문항부터 고른 답이 보여요.") },
             confirmButton = {
-                TextButton(onClick = { confirmClose = false; onExit() }) { Text("닫기") }
+                DialogDismissButton(onClick = { confirmClose = false; onExit() }) { Text("닫기") }
             },
             dismissButton = {
                 TextButton(onClick = { confirmClose = false }) { Text("계속 풀기") }
@@ -172,7 +173,7 @@ internal fun CreationQuestion(
         (question.answerChoices.toList() + (UNKNOWN_KEY to UNKNOWN_CHOICE_TEXT)).forEach { (key, choice) ->
             val chosen = selected == key
             val shape = RoundedCornerShape(9.dp)
-            Row(Modifier.padding(bottom = 7.dp).fillMaxWidth().clip(shape).background(if (chosen) Color(0xFFF0F7F2) else Color.White)
+            Row(Modifier.padding(bottom = 7.dp).fillMaxWidth().clip(shape).background(Color.White)
                 .border(1.dp, if (chosen) Color(0xFF78AA88) else Color(0xFFE6E6E9), shape)
                 .selectable(chosen, role = Role.RadioButton) { onAnswer(question.id, key) }
                 .padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {

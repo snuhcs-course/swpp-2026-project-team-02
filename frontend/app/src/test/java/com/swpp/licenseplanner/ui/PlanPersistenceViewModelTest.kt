@@ -809,12 +809,16 @@ class PlanPersistenceViewModelTest {
         advanceUntilIdle()
         assertEquals(PlanStorage.Ready, vm.storage.value)
         assertEquals(2, planning.requests.size)
-        assertEquals(planning.requests[0], planning.requests[1])
+        // The same learner inputs create a distinct plan, while the first plan now occupies time.
+        assertEquals(planning.requests[0], planning.requests[1].copy(busySchedules = planning.requests[0].busySchedules))
+        assertEquals(planA.schedules.filterNot { it.scheduleId.startsWith("external-") }.map { it.startDate to it.endDate },
+            planning.requests[1].busySchedules.map { it.startDate to it.endDate })
 
         val saved = restoredNow()
         assertEquals(listOf(1, 2), saved.map { it.ordinal })
         assertEquals(listOf(fileA, fileB), saved.map { it.scheduleCsvFile })
-        assertEquals(saved[0].original, saved[1].original)
+        assertEquals(saved[0].original, saved[1].original.copy(busySchedules = saved[0].original.busySchedules))
+        assertEquals(planning.requests[1], saved[1].original)
         assertEquals(saved[0].current.schedules, saved[1].current.schedules)
         val (relaunched, _) = open()
         assertEquals(saved, relaunched.plans.value)

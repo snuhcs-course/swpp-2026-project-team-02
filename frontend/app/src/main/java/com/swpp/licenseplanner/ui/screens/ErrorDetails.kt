@@ -1,5 +1,6 @@
 package com.swpp.licenseplanner.ui.screens
 
+import com.swpp.licenseplanner.ui.components.DialogDismissButton
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -9,6 +10,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.unit.dp
 import com.swpp.licenseplanner.data.ApiError
 import com.swpp.licenseplanner.ui.developerMessage
@@ -43,7 +47,7 @@ internal fun ErrorDetailsDialog(error: ApiError, onDismiss: () -> Unit) {
         onDismissRequest = onDismiss,
         title = { Text("세부 메시지") },
         text = {
-            androidx.compose.foundation.layout.Column {
+            androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
                 Text("개발자용 원본 오류 메시지예요. 길게 눌러 복사할 수 있어요.", style = MaterialTheme.typography.bodySmall, color = InkBody)
                 SelectionContainer {
                     Text(error.developerMessage(), style = MonoStyles.tag, color = Ink,
@@ -51,6 +55,17 @@ internal fun ErrorDetailsDialog(error: ApiError, onDismiss: () -> Unit) {
                 }
             }
         },
-        confirmButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("닫기") } },
+        confirmButton = { DialogDismissButton(onClick = onDismiss) { Text("닫기") } },
     )
+}
+
+/** The same opt-in error dialog used by compact calendar and generation surfaces. */
+@Composable
+internal fun ErrorDetailsLink(error: ApiError) {
+    var showing by rememberSaveable(error) { mutableStateOf(false) }
+    androidx.compose.material3.TextButton(onClick = { showing = true },
+        colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = com.swpp.licenseplanner.ui.theme.UiColors.Ink)) {
+        Text("세부 메시지 보기")
+    }
+    if (showing) ErrorDetailsDialog(error) { showing = false }
 }

@@ -11,6 +11,15 @@ import java.time.LocalDate
 
 /** The activity ViewModel keeps this across rotation and back-stack navigation. */
 internal class CalendarHomeState(today: LocalDate, private val visibility: CalendarVisibilityStore? = null) {
+    private var completionId = 0L
+    var completion by mutableStateOf<CalendarCompletion?>(null)
+        private set
+
+    /** Keep the most recent completed operation until the calendar can actually display it. */
+    fun complete(success: CalendarSuccess) { completion = CalendarCompletion(++completionId, success) }
+
+    fun consumeCompletion(id: Long) { if (completion?.id == id) completion = null }
+
     var view by mutableStateOf(CalendarView.Month)
         private set
     var anchor by mutableStateOf(today)
@@ -25,9 +34,14 @@ internal class CalendarHomeState(today: LocalDate, private val visibility: Calen
     var overviewOpen by mutableStateOf(false)
         private set
 
+    /** Opens once per app session after plans load; survives rotation and calendar navigation. */
+    var todayOpen by mutableStateOf(true)
+
     val yearScroll = ScrollState(0)
     val weekScroll = ScrollState(0)
     val dayScroll = ScrollState(0)
+    /** Shared vertical magnification for week/day timelines; kept across view switches. */
+    var timeScale by mutableStateOf(1f)
     var agendaScroll by mutableStateOf(ScrollState(0))
         private set
     val searchScroll = LazyListState()
@@ -40,9 +54,21 @@ internal class CalendarHomeState(today: LocalDate, private val visibility: Calen
     var conflictListOpen by mutableStateOf(false)
     /** Shows the button back to the conflict list after locating a session from it. */
     var conflictReturn by mutableStateOf(false)
+    var locationRevision by mutableStateOf(0)
+        private set
+    val conflictScroll = ScrollState(0)
+
+    fun dismissLocation() {
+        if (spotlight != null || planReturn != null || conflictReturn) locationRevision++
+        spotlight = null
+        planReturn = null
+        conflictReturn = false
+    }
 
     /** A just generated plan shown on the calendar until it is confirmed or deleted. */
     var newPlan by mutableStateOf<Int?>(null)
+    /** Reopens the drawer after returning from the app's settings screen. */
+    var settingsDrawerReturn by mutableStateOf(false)
 
     /** The plan detail routes, outermost first, to return to after locating one of its sessions. */
     var planReturn by mutableStateOf<List<String>?>(null)
@@ -54,6 +80,7 @@ internal class CalendarHomeState(today: LocalDate, private val visibility: Calen
         show(CalendarView.Week, date)
         spotlight = ordinal to scheduleId
         planReturn = returnRoutes
+        locationRevision++
     }
 
     /** Shows [entry] from the conflict list: its week, scrolled to its time, outlined. */
@@ -63,10 +90,12 @@ internal class CalendarHomeState(today: LocalDate, private val visibility: Calen
         spotlight = entry.planOrdinal to entry.id
         planReturn = null
         conflictReturn = true
+        locationRevision++
     }
 
     fun toggleOverview() {
         overviewOpen = !overviewOpen && overviewOffered(view, previewing = false)
+        if (overviewOpen) agendaExpanded = false
     }
 
     fun closeOverview() {
@@ -74,8 +103,9 @@ internal class CalendarHomeState(today: LocalDate, private val visibility: Calen
     }
 
     fun show(view: CalendarView, date: LocalDate) {
+        dismissLocation()
+        if (this.view != view || view == CalendarView.Year) overviewOpen = false
         this.view = view
-        if (view != CalendarView.Month) overviewOpen = false
         anchor = date
         if (selectedDate != date) agendaScroll = ScrollState(0)
         selectedDate = date
@@ -84,6 +114,7 @@ internal class CalendarHomeState(today: LocalDate, private val visibility: Calen
     fun page(periods: Long) = show(view, view.page(anchor, periods))
 
     fun expandAgenda(expanded: Boolean) {
+        if (expanded) overviewOpen = false
         agendaExpanded = expanded
     }
 
@@ -104,8 +135,8 @@ internal class CalendarHomeState(today: LocalDate, private val visibility: Calen
     }
 }
 
-/** The quick overview is offered on the month view, and not while a move or preview sheet is showing. */
-internal fun overviewOffered(view: CalendarView, previewing: Boolean): Boolean = view == CalendarView.Month && !previewing
+/** Month, week and day share the overview; moves, previews and year view do not offer it. */
+internal fun overviewOffered(view: CalendarView, previewing: Boolean): Boolean = view != CalendarView.Year && !previewing
 
 internal data class CalendarFollowUpReturn(
     val ordinal: Int,

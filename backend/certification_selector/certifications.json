@@ -6,6 +6,20 @@
       "enabled": true,
       "exam_authority": "대한상공회의소",
       "schedule_url": "https://license.korcham.net/ex/dailyExamPlaceConf.do"
+    },
+    {
+      "id": "real_estate_agent_first_exam",
+      "name": "공인중개사 1차",
+      "enabled": true,
+      "exam_authority": "한국산업인력공단",
+      "schedule_url": "https://www.q-net.or.kr/site/junggae"
+    },
+    {
+      "id": "housing_manager_assistant_first_exam",
+      "name": "주택관리사보 1차",
+      "enabled": true,
+      "exam_authority": "한국산업인력공단",
+      "schedule_url": "https://www.q-net.or.kr/site/housing"
     }
   ]
 }

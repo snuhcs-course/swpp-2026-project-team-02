@@ -1,5 +1,7 @@
 package com.swpp.licenseplanner.ui
 
+import com.swpp.licenseplanner.ui.screens.CalendarSuccess
+
 import android.content.ActivityNotFoundException
 import android.content.ContentResolver
 import android.content.Context
@@ -17,6 +19,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -70,6 +73,8 @@ import com.swpp.licenseplanner.ui.components.CalendarExportDialog
 import com.swpp.licenseplanner.domain.PlanStats
 import com.swpp.licenseplanner.domain.PlanStudy
 import com.swpp.licenseplanner.ui.screens.ActivePlansOverviewScreen
+import com.swpp.licenseplanner.ui.screens.AllocationComparisonScreen
+import com.swpp.licenseplanner.ui.screens.allocationChanges
 import com.swpp.licenseplanner.ui.screens.StudyState
 import com.swpp.licenseplanner.ui.screens.locateOverviewEntry
 import com.swpp.licenseplanner.ui.screens.shownPlans
@@ -100,6 +105,7 @@ import com.swpp.licenseplanner.ui.screens.CalendarView
 import com.swpp.licenseplanner.ui.screens.PlanDetailScreen
 import com.swpp.licenseplanner.ui.screens.PlanTopicScreen
 import com.swpp.licenseplanner.ui.screens.PlanTopicsScreen
+import com.swpp.licenseplanner.ui.screens.PlanStatusesScreen
 import com.swpp.licenseplanner.ui.components.CreationExitDialog
 import com.swpp.licenseplanner.ui.screens.AvailabilityActions
 import com.swpp.licenseplanner.ui.screens.CheckInRows
@@ -118,6 +124,8 @@ import com.swpp.licenseplanner.ui.screens.CertificationScreen
 import com.swpp.licenseplanner.ui.screens.DatesScreen
 import com.swpp.licenseplanner.ui.screens.ExamDateEditScreen
 import com.swpp.licenseplanner.ui.screens.GenerateScreen
+import com.swpp.licenseplanner.ui.screens.GeneratedPlanSummaryScreen
+import com.swpp.licenseplanner.ui.screens.CalendarSettingsScreen
 import com.swpp.licenseplanner.ui.screens.HomeScreen
 import com.swpp.licenseplanner.ui.screens.PhoneEventDetailScreen
 import com.swpp.licenseplanner.ui.components.EvaluatorDialog
@@ -142,6 +150,7 @@ import kotlinx.coroutines.flow.first
 
 private object Routes {
     const val HOME = "home"
+    const val SETTINGS = "settings"
     const val PLAN_LIST = "plan_list"
     const val ADJUST = "adjust"
     const val CERTIFICATION = "certification"
@@ -152,6 +161,9 @@ private object Routes {
     const val AVAILABILITY = "availability"
     const val GENERATE = "generate"
     const val PLAN_ORDINAL = "ordinal"
+    const val GENERATED_PREVIEW = "generated-plan-preview"
+    const val GENERATED_SUMMARY = "generated-summary/{$PLAN_ORDINAL}"
+    fun generatedSummary(ordinal: Int) = "generated-summary/$ordinal"
     const val PLAN = "plan/{$PLAN_ORDINAL}"
     fun plan(ordinal: Int) = "plan/$ordinal"
     const val TOPIC = "topic"
@@ -159,6 +171,9 @@ private object Routes {
     const val PLAN_DETAIL = "plan-detail/{$PLAN_ORDINAL}"
     fun planDetail(ordinal: Int) = "plan-detail/$ordinal"
     const val PLAN_TOPICS = "plan-topics/{$PLAN_ORDINAL}"
+    const val STATUS = "status"
+    const val PLAN_STATUSES = "plan-status/{$PLAN_ORDINAL}/{$STATUS}"
+    fun planStatuses(ordinal: Int, state: StudyState? = null) = "plan-status/$ordinal/${state?.name ?: "all"}"
     fun planTopics(ordinal: Int) = "plan-topics/$ordinal"
     const val PLAN_TOPIC = "plan-topic/{$PLAN_ORDINAL}/{$TOPIC}"
     fun planTopic(ordinal: Int, topic: String) = "plan-topic/$ordinal/${Uri.encode(topic)}"
@@ -307,7 +322,7 @@ fun AppNavigation(
         val done = deletion?.takeIf { it.status == PlanDeletionStatus.Deleted } ?: return@LaunchedEffect
         val route = nav.currentBackStackEntry?.destination?.route
         val ordinalArg = nav.currentBackStackEntry?.arguments?.getInt(Routes.PLAN_ORDINAL, -1)
-        if (route in setOf(Routes.PLAN, Routes.PLAN_DETAIL, Routes.PLAN_TOPICS, Routes.PLAN_TOPIC, Routes.SESSION,
+        if (route in setOf(Routes.PLAN, Routes.PLAN_DETAIL, Routes.PLAN_TOPICS, Routes.PLAN_STATUSES, Routes.PLAN_TOPIC, Routes.SESSION,
                 Routes.REASSESSMENT_HISTORY, Routes.REASSESSMENT_RECORD) &&
             ordinalArg == done.ordinal) nav.popBackStack(Routes.HOME, false)
         // The new-plan preview reads this deletion itself and dismisses it once it has reopened the inputs.
@@ -570,9 +585,11 @@ fun AppNavigation(
     var reassessReturn by rememberSaveable { mutableStateOf<Int?>(null) }
     fun finishReassessPreview() {
         val ordinal = reassessReturn
+        val saved = (reassessment as? ReassessmentState.Done)?.save == MoveSave.Saved
         if (viewModel.closeReassessment() || reassessment == null) {
             reassessReturn = null
             if (ordinal != null && viewModel.plans.value.any { it.ordinal == ordinal }) nav.go(Routes.planDetail(ordinal))
+            if (saved) viewModel.calendarHome.complete(CalendarSuccess.StudyReassigned)
         }
     }
     if (reassessReturn != null) when (val state = reassessment) {
@@ -620,6 +637,7 @@ fun AppNavigation(
         viewModel.closeSessionAdd()
         viewModel.calendarHome.show(CalendarView.Week, done.start.toLocalDate())
         viewModel.calendarHome.spotlight = done.ordinal to done.scheduleId
+        viewModel.calendarHome.complete(CalendarSuccess.SessionAdded)
     }
     addSessionDay?.let { day ->
         val editable = viewModel.sessionEditablePlans()
@@ -630,14 +648,15 @@ fun AppNavigation(
             initial = addSessionPrefill,
             title = if (addSessionPrefill != null) "남은 공부 이어서 하기" else "학습 일정 추가")
     }
-    // A new plan deleted from its calendar preview leaves the preview and its deletion notice.
+    // Returning from the generated summary deletes the candidate and reopens the held preferences.
     LaunchedEffect(deletion) {
         val done = deletion?.takeIf { it.status == PlanDeletionStatus.Deleted } ?: return@LaunchedEffect
         if (previewedNewPlan == done.ordinal) {
             previewedNewPlan = null
             viewModel.calendarHome.newPlan = null
             viewModel.dismissDeletionNotice()
-            if (viewModel.reopenInputsAfterNewPlanDeleted()) nav.resumeCreation(CreationStep.AVAILABILITY)
+            if (viewModel.reopenInputsAfterNewPlanDeleted() && !nav.popBackStack(Routes.AVAILABILITY, false))
+                nav.resumeCreation(CreationStep.AVAILABILITY)
         }
     }
     // The plan detail to return to once an exam preview shown on the calendar ends.
@@ -648,17 +667,20 @@ fun AppNavigation(
         val shown = examPreviewState ?: return@LaunchedEffect
         if (examReturn == shown.ordinal) return@LaunchedEffect
         examReturn = shown.ordinal
-        val first = shown.preview.placements.minOfOrNull { it.start }?.toLocalDate() ?: shown.examDate
-        viewModel.calendarHome.planReturn = null
-        viewModel.calendarHome.conflictReturn = false
-        viewModel.calendarHome.show(CalendarView.Month, first)
-        nav.popBackStack(Routes.HOME, false)
+        nav.go("allocation-comparison/exam")
     }
     fun finishExamChange() {
         val ordinal = examReturn
+        val done = examChange as? ExamChangeState.Done
         viewModel.closeExamChange()
         examReturn = null
         if (ordinal != null && viewModel.plans.value.any { it.ordinal == ordinal }) nav.go(Routes.planDetail(ordinal))
+        if (done != null) viewModel.calendarHome.complete(
+            when (done.kind) {
+                PlanEditKind.Remaining -> CalendarSuccess.StudyReassigned
+                PlanEditKind.ExamDate -> CalendarSuccess.ExamChanged
+                PlanEditKind.StudyTimes -> CalendarSuccess.PlanUpdated
+            })
     }
     when (val state = examChange) {
         is ExamChangeState.Done -> AlertDialog(
@@ -716,9 +738,10 @@ fun AppNavigation(
     LaunchedEffect(viewModel.calendarHome.view, viewModel.calendarHome.anchor) {
         viewModel.updateCalendarDisplay(CalendarAccess.READ.isGranted(context))
     }
-    Box(Modifier.fillMaxSize()) {
-    NavHost(navController = nav, startDestination = Routes.HOME) {
-        composable(Routes.HOME) {
+    // Both destinations share the calendar UI; the preview keeps the summary on its back stack.
+    @Composable
+    fun CalendarPage(onNewPlanBack: (() -> Unit)? = null, onNewPlanConfirmed: (() -> Unit)? = null) {
+            val conflictBatch by viewModel.conflictBatch.collectAsStateWithLifecycle()
             val plans by viewModel.plans.collectAsStateWithLifecycle()
             val savedPlans by viewModel.savedPlans.collectAsStateWithLifecycle()
             val phoneDisplay by viewModel.calendarDisplay.display.collectAsStateWithLifecycle()
@@ -727,6 +750,9 @@ fun AppNavigation(
             val homeAdjustment by viewModel.adjustment.collectAsStateWithLifecycle()
             HomeScreen(
                 calendar = viewModel.calendarHome,
+                completionAllowed = currentEntry?.destination?.route == Routes.HOME && addSessionDay == null &&
+                    examChange !is ExamChangeState.Done && examChange !is ExamChangeState.Failed &&
+                    !(reassessReturn != null && (reassessment is ReassessmentState.Done || reassessment is ReassessmentState.Stopped || reassessment is ReassessmentState.Invalid)),
                 currentDate = viewModel::currentLocalDate,
                 // A plan waiting out its undo, or being deleted after it, is hidden everywhere on the calendar.
                 plans = plans.filter { it.ordinal != pendingPlanDeletion &&
@@ -756,6 +782,7 @@ fun AppNavigation(
                 onEvaluator = evaluatorPanel?.let { { evaluatorOpen = true } },
                 onOpenEntry = ::openCalendarEntry,
                 onSearch = { nav.go(Routes.CALENDAR_SEARCH) },
+                onSettings = { nav.go(Routes.SETTINGS) },
                 onOverview = {
                     overviewFilter = null
                     overviewExpanded = false
@@ -765,6 +792,14 @@ fun AppNavigation(
                 adjustment = homeAdjustment,
                 reviewingMove = manualReview != null,
                 onMoveSubmit = viewModel::moveFromCalendar,
+                onTimeEditsApply = { sources, edits, accept -> viewModel.applyCalendarTimeEdits(sources, edits, accept) },
+                conflictBatch = conflictBatch, onBatchStart = viewModel::startConflictBatch,
+                onBatchConfirm = { viewModel.confirmConflictBatch() }, onBatchClose = viewModel::closeConflictBatch,
+                onBatchRetry = { viewModel.conflictBatch.value?.targets?.toList()?.let(viewModel::startConflictBatch) },
+                onBatchPermission = { viewModel.requestNoticeCheck() },
+                onBatchStage = viewModel::stageConflictBatch,
+                onBatchConsent = { viewModel.confirmConflictBatch(true) },
+                onBatchDismissConsent = viewModel::dismissConflictBatchConsent,
                 onMoveConfirmOutside = { viewModel.confirmOutsideAvailability() },
                 onMoveRecheck = { viewModel.submitManualMove() },
                 onMoveRetry = viewModel::retryAdjustment,
@@ -777,23 +812,22 @@ fun AppNavigation(
                 onUndoDelete = viewModel::undoSessionDeletion,
                 editNotice = sessionEditNotice,
                 onDismissEditNotice = viewModel::dismissSessionEditNotice,
-                onQuickReport = { ordinal, id, percent -> viewModel.quickCheckIn(ordinal, id, percent) },
+                onQuickReport = { changes -> viewModel.confirmTodayCheckIns(changes) },
                 canReport = viewModel::canReport,
                 onAddSession = if (viewModel.sessionEditablePlans().isNotEmpty()) ({ date -> addSessionDay = date.toEpochDay() }) else null,
                 newPlan = viewModel.calendarHome.newPlan?.let { ordinal ->
                     plans.firstOrNull { it.ordinal == ordinal }?.let { plan ->
                         val sessions = com.swpp.licenseplanner.domain.PlanGrouping.sessions(plan.current.schedules).filterNot { it.isExternal }
-                        val deletingThis = deletion?.takeIf { it.ordinal == ordinal }?.status
                         CalendarNewPlanPreview(ordinal, sessions.size, sessions.sumOf { it.durationMinutes },
                             sessions.firstOrNull()?.start?.toLocalDate(),
                             WireDateTime.parseOrNull(plan.original.examDate)?.toLocalDate(),
-                            deleting = deletingThis == PlanDeletionStatus.Deleting,
-                            error = (deletingThis as? PlanDeletionStatus.Failed)?.let { "${it.title} ${it.body}" }
-                                ?: viewModel.planDeletionBlockReason(ordinal)?.takeIf { deletingThis != PlanDeletionStatus.Deleting },
-                            onConfirm = { viewModel.calendarHome.newPlan = null; previewedNewPlan = null },
-                            onDelete = { viewModel.deletePlan(ordinal) },
+                            deleting = false,
+                            error = null,
+                            onConfirm = { viewModel.calendarHome.newPlan = null; previewedNewPlan = null;
+                                viewModel.calendarHome.complete(CalendarSuccess.PlanCreated); onNewPlanConfirmed?.invoke() },
                             name = plan.displayName,
-                            certificationName = Certifications.nameFor(plan.original.certificationId))
+                            certificationName = Certifications.nameFor(plan.original.certificationId),
+                            onBack = onNewPlanBack, agentSummary = plan.current.agentSummary)
                     }
                 },
                 examPreview = reassessReturn?.let { ordinal ->
@@ -808,8 +842,8 @@ fun AppNavigation(
                             onApply = { viewModel.confirmReassessment() }, onCancel = ::finishReassessPreview, remaining = true,
                             eyebrow = "자가 진단 반영 미리보기",
                             summary = (if (it.timeAdjustment == null) "새 진단 점수에 맞춰 남은 공부 일정 ${changed.size}개의 주제를 바꿔요."
-                                else "새 진단 점수에 맞춰 남은 공부를 ${it.totalMinutes}분으로 줄이고 주제를 바꿔요.") +
-                                (it.rationale?.takeIf { r -> r.isNotBlank() }?.let { r -> " $r" } ?: ""),
+                                else "새 진단 점수에 맞춰 남은 공부를 ${it.totalMinutes}분으로 줄이고 주제를 바꿔요."),
+                            agentSummary = it.rationale,
                             applyLabel = "이대로 바꾸기", cancelLabel = "바꾸지 않기")
                     }
                 } ?: examPreviewState?.let { shown ->
@@ -822,7 +856,8 @@ fun AppNavigation(
                         remaining = shown.kind != PlanEditKind.ExamDate, kept = shown.split.keep.size,
                         eyebrow = StudyTimePreviewEyebrow.takeIf { shown.kind == PlanEditKind.StudyTimes },
                         summary = studyTimePreviewSummary(shown.moved.size, shown.preview.placements.size)
-                            .takeIf { shown.kind == PlanEditKind.StudyTimes })
+                            .takeIf { shown.kind == PlanEditKind.StudyTimes },
+                        agentSummary = shown.preview.summary)
                 },
             )
             val reportPrompt = evaluator?.reportPrompt?.collectAsStateWithLifecycle()?.value == true
@@ -855,6 +890,40 @@ fun AppNavigation(
                     onClose = evaluator::closeReportPrompt,
                 )
             }
+    }
+    Box(Modifier.fillMaxSize()) {
+    NavHost(navController = nav, startDestination = Routes.HOME) {
+        composable(Routes.HOME) { CalendarPage() }
+        screen(nav, Routes.GENERATED_PREVIEW, calendarMotion = context.contentResolver) { entry ->
+            val previewOrdinal = viewModel.calendarHome.newPlan
+            LaunchedEffect(previewOrdinal) {
+                if (previewOrdinal == null && nav.currentBackStackEntry === entry) nav.goBackAfterResume(entry)
+            }
+            CalendarPage(onNewPlanBack = {
+                if (nav.canGoBack(entry)) {
+                    viewModel.calendarHome.newPlan = null
+                    previewedNewPlan = null
+                    nav.goBack(entry)
+                }
+            }, onNewPlanConfirmed = { nav.popBackStack(Routes.HOME, false) })
+        }
+        screen(nav, Routes.SETTINGS, calendarMotion = context.contentResolver) { entry ->
+            val display by viewModel.calendarDisplay.display.collectAsStateWithLifecycle()
+            val sync by viewModel.calendarSync.collectAsStateWithLifecycle()
+            var colorsChanged by rememberSaveable { mutableStateOf(false) }
+            val syncPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { viewModel.openCalendarSync() }
+            CalendarSettingsScreen(display, onBack = {
+                if (nav.canGoBack(entry)) {
+                    viewModel.calendarHome.settingsDrawerReturn = true
+                    nav.goBack(entry)
+                    if (colorsChanged) viewModel.calendarHome.complete(CalendarSuccess.SettingsSaved)
+                }
+            }, onRefresh = viewModel::openCalendarSync, onPermissions = { openAppSettings(context) }, sync = sync,
+                onToggleCalendar = viewModel::toggleSyncCalendar, onCancelSync = viewModel::closeCalendarSync,
+                onConfirmSync = viewModel::confirmCalendarSync, onRetrySync = viewModel::openCalendarSync,
+                onSyncPermission = { syncPermission.launch(CalendarAccess.READ.permissions.single()) },
+                onColorChange = { key, argb -> com.swpp.licenseplanner.ui.theme.ScheduleColors.save(context, key, argb); colorsChanged = true },
+                onResetColors = { com.swpp.licenseplanner.ui.theme.ScheduleColors.reset(context); colorsChanged = true })
         }
         screen(nav, Routes.CALENDAR_SEARCH, calendarMotion = context.contentResolver) { entry ->
             val plans by viewModel.plans.collectAsStateWithLifecycle()
@@ -915,8 +984,10 @@ fun AppNavigation(
                 val shown = remember(plans, hidden) { plans.filter { it.ordinal !in hidden } }
                 val phone = (display as? CalendarDisplay.Ready)?.events.orEmpty()
                 val listed = remember(shown, notices, phone) { calendarEntries(shown, notices, phone) }
-                val conflict = remember(listed, ordinal, scheduleId) {
-                    calendarConflicts(listed, viewModel.currentLocalDateTime())
+                val conflictDate = viewModel.currentLocalDate()
+                val conflict = remember(listed, ordinal, scheduleId, conflictDate) {
+                    // Keep today's ended overlaps visible when opening from today's summary.
+                    calendarConflicts(listed, conflictDate.atStartOfDay())
                         .firstOrNull { it.entry.planOrdinal == ordinal && it.entry.id == scheduleId }
                 }
                 var fixSearching by remember(ordinal, scheduleId) { mutableStateOf(false) }
@@ -928,7 +999,7 @@ fun AppNavigation(
                 }
                 val fix = ConflictFixUi(
                     canMove = conflict != null && canStartCalendarMove(conflict.entry, plan, viewModel.currentLocalDateTime()) &&
-                        storage == PlanStorage.Ready,
+                        (storage == PlanStorage.Ready || storage == PlanStorage.Saving),
                     searching = fixSearching,
                     message = fixMessage,
                     onManual = { if (nav.canGoBack(entry)) openOnCalendar(null) },
@@ -954,7 +1025,8 @@ fun AppNavigation(
                         ?.let { { viewModel.keepCurrentConflict(ordinal, scheduleId); Unit } },
                 )
                 val movable = listed.firstOrNull { it.planOrdinal == ordinal && it.id == scheduleId }
-                    ?.let { canStartCalendarMove(it, plan, viewModel.currentLocalDateTime()) && storage == PlanStorage.Ready } == true
+                    ?.let { canStartCalendarMove(it, plan, viewModel.currentLocalDateTime()) &&
+                        (storage == PlanStorage.Ready || storage == PlanStorage.Saving) } == true
                 // One exposure each time the enabled automatic action is shown for a newly opened detail.
                 val autoShown = movable || fix.canMove
                 LaunchedEffect(ordinal, scheduleId, autoShown) { if (autoShown) viewModel.autoMoveShown() }
@@ -990,7 +1062,7 @@ fun AppNavigation(
                             }
                         }
                     },
-                    onDelete = if (viewModel.canDeleteSession(ordinal, scheduleId)) ({
+                    onDelete = if (viewModel.canOfferSessionDeletion(ordinal, scheduleId)) ({
                         val title = sessions.firstOrNull { it.scheduleId == scheduleId }?.topic?.ifBlank { null } ?: "학습 일정"
                         if (viewModel.deleteSession(ordinal, scheduleId, title)) nav.goBack(entry)
                     }) else null,
@@ -1035,8 +1107,10 @@ fun AppNavigation(
                 // Going back leaves the flow; a check-in or the chosen-time editor opened from here does not.
                 fun leave() {
                     if (!nav.canGoBack(entry)) return
+                    val saved = (selection.state as? AdjustmentState.Success)?.save == MoveSave.Saved
                     viewModel.leaveAdjustment()
                     nav.goBack(entry)
+                    if (saved) viewModel.calendarHome.complete(CalendarSuccess.ScheduleAdjusted)
                 }
                 BackHandler(onBack = ::leave)
                 PlanAdjustmentScreen(
@@ -1050,8 +1124,10 @@ fun AppNavigation(
                     onReload = { viewModel.reloadPlan() },
                     onBack = ::leave,
                     onList = {
+                        val saved = (selection.state as? AdjustmentState.Success)?.save == MoveSave.Saved
                         viewModel.leaveAdjustment()
                         nav.popBackStack(Routes.HOME, false)
+                        if (saved) viewModel.calendarHome.complete(CalendarSuccess.ScheduleAdjusted)
                     },
                     onCreate = ::createPlan,
                     onRetrySave = viewModel::retrySave,
@@ -1124,11 +1200,14 @@ fun AppNavigation(
             })
         }
         screen(nav, Routes.AVAILABILITY) { entry ->
+            LaunchedEffect(form.preparationStart, form.examDate) { viewModel.refreshAvailabilityCalendar() }
+            val existingPlans by viewModel.plans.collectAsStateWithLifecycle()
             val generation by viewModel.generation.collectAsStateWithLifecycle()
             val availabilityWeek by viewModel.availabilityWeek.collectAsStateWithLifecycle()
             val inputEditSource by viewModel.inputEditSource.collectAsStateWithLifecycle()
             AvailabilityScreen(
                 form = form,
+                existingBusy = com.swpp.licenseplanner.domain.availabilityBusy(form.busySchedules, existingPlans, viewModel.calendarHome.hiddenPlans),
                 selectedWeek = availabilityWeek,
                 generating = generation == GenerationState.Loading,
                 plansSaved = storage == PlanStorage.Ready,
@@ -1142,6 +1221,8 @@ fun AppNavigation(
                     onClearWeek = { viewModel.clearWeek(it) },
                     onResetWeek = { viewModel.resetWeek(it) },
                     onSetDays = { week, windows -> viewModel.setDayWindows(week, windows) },
+                    onPaint = viewModel::paintAvailability,
+                    onRestorePainting = viewModel::restoreAvailabilityPainting,
                 ),
                 onBack = { nav.goBack(entry) },
                 onGenerate = { if (viewModel.generate()) nav.go(Routes.GENERATE) },
@@ -1153,25 +1234,17 @@ fun AppNavigation(
         }
         // Each result destination collects the flow itself, so its first frame sees the
         // current value (a host-level collector could still hold the previous result).
-        // A new plan is shown once it is saved; a failed save stays here with its own retry.
-        // The new plan's view replaces the creation steps, so back from it returns home.
+        // A successful generation first opens its read-only summary; calendar preview is explicit.
         screen(nav, Routes.GENERATE) { entry ->
             val generation by viewModel.generation.collectAsStateWithLifecycle()
-            // The new plan opens on the calendar first, blinking, to be kept or deleted.
-            fun showGeneratedPlan() {
+            fun showGeneratedSummary() {
+                if (nav.currentBackStackEntry !== entry) return
                 val ordinal = viewModel.generatedPlan.value ?: return
-                val plan = viewModel.plans.value.firstOrNull { it.ordinal == ordinal }
-                val first = plan?.let { com.swpp.licenseplanner.domain.PlanGrouping.sessions(it.current.schedules)
-                    .firstOrNull { session -> !session.isExternal }?.start?.toLocalDate() }
-                viewModel.calendarHome.planReturn = null
-                viewModel.calendarHome.conflictReturn = false
-                viewModel.calendarHome.newPlan = ordinal
-                viewModel.calendarHome.show(CalendarView.Month, first ?: viewModel.currentLocalDate())
-                nav.popBackStack(Routes.HOME, false)
+                nav.showResult(Routes.generatedSummary(ordinal))
             }
             LaunchedEffect(generation, storage) {
                 when (generation) {
-                    is GenerationState.Success -> if (storage == PlanStorage.Ready) showGeneratedPlan()
+                    is GenerationState.Success -> if (storage == PlanStorage.Ready) showGeneratedSummary()
                     is GenerationState.DemoShortfall -> nav.showResult(Routes.SHORTFALL)
                     else -> Unit
                 }
@@ -1182,7 +1255,7 @@ fun AppNavigation(
                 onRetry = viewModel::retryGeneration,
                 onEdit = { nav.goBack(entry, Routes.AVAILABILITY) },
                 onRetrySave = viewModel::retrySave,
-                onShowPlan = ::showGeneratedPlan,
+                onShowPlan = ::showGeneratedSummary,
                 onCancelGeneration = {
                     if (nav.canGoBack(entry)) {
                         viewModel.cancelGeneration()
@@ -1190,6 +1263,35 @@ fun AppNavigation(
                     }
                 },
             )
+        }
+        screen(nav, Routes.GENERATED_SUMMARY,
+            arguments = listOf(navArgument(Routes.PLAN_ORDINAL) { type = NavType.IntType }), calendarMotion = context.contentResolver) { entry ->
+            val summaryScroll = rememberScrollState()
+            val plans by viewModel.plans.collectAsStateWithLifecycle()
+            val ordinal = entry.arguments?.getInt(Routes.PLAN_ORDINAL)
+            val plan = plans.firstOrNull { it.ordinal == ordinal }
+            if (plan == null) {
+                LaunchedEffect(storage) { if (storage == PlanStorage.Ready) nav.goBackAfterResume(entry) }
+            } else GeneratedPlanSummaryScreen(plan, onBack = { nav.goBack(entry) },
+                onDeleteForEdit = {
+                    if (nav.currentBackStackEntry === entry && viewModel.deletePlan(plan.ordinal)) previewedNewPlan = plan.ordinal
+                },
+                deleting = deletion?.let { it.ordinal == plan.ordinal && it.status == PlanDeletionStatus.Deleting } == true,
+                returnError = (deletion?.takeIf { it.ordinal == plan.ordinal }?.status as? PlanDeletionStatus.Failed)?.let { "${it.title} ${it.body}" },
+                returnBlockReason = viewModel.planDeletionBlockReason(plan.ordinal),
+                scrollState = summaryScroll, today = viewModel.currentLocalDate(),
+                onTopic = { nav.go(Routes.planTopic(plan.ordinal, it)) },
+                onTopicDetails = { nav.go(Routes.planTopics(plan.ordinal)) }, onPreview = {
+                if (nav.currentBackStackEntry === entry) {
+                    val first = com.swpp.licenseplanner.domain.PlanGrouping.sessions(plan.current.schedules)
+                        .firstOrNull { !it.isExternal }?.start?.toLocalDate()
+                    viewModel.calendarHome.planReturn = null
+                    viewModel.calendarHome.conflictReturn = false
+                    viewModel.calendarHome.newPlan = plan.ordinal
+                    viewModel.calendarHome.show(CalendarView.Week, first ?: viewModel.currentLocalDate())
+                    nav.go(Routes.GENERATED_PREVIEW)
+                }
+            })
         }
         screen(nav, Routes.ACTIVE_OVERVIEW) { entry ->
             val plans by viewModel.plans.collectAsStateWithLifecycle()
@@ -1226,22 +1328,20 @@ fun AppNavigation(
                 PlanDetailScreen(plan, stats, today, PlanDetailActions(
                     onBack = { nav.goBack(entry) },
                     onManage = { nav.go(Routes.plan(plan.ordinal)) },
-                    onRemainingStudy = {
-                        if (!plan.isDemo) replanDialog = true
-                        else if (viewModel.startRemainingStudy(plan.ordinal)) nav.go(Routes.REMAINING_STUDY)
-                    },
+                    onRemainingStudy = { replanDialog = true },
                     remainingStudyReason = viewModel.remainingStudyBlockReason(plan.ordinal)
-                        ?: if (!plan.isDemo && replanSummary == null) "남은 공부가 없어요." else null,
+                        ?: if (replanSummary == null) "남은 공부가 없어요." else null,
                     onReassess = { if (viewModel.startReassessment(plan.ordinal)) nav.go(Routes.REASSESSMENT) },
                     reassessmentReason = viewModel.reassessmentBlockReason(plan.ordinal),
                     onExport = { viewModel.startCalendarExport(plan.ordinal) },
                     exportEnabled = exportBlocks.blockFor(plan.ordinal) == null && exportCount(plan) > 0,
                     onTopics = { nav.go(Routes.planTopics(plan.ordinal)) },
+                    onStatuses = { nav.go(Routes.planStatuses(plan.ordinal, it)) },
                     onTopic = { nav.go(Routes.planTopic(plan.ordinal, it)) },
                     onReassessmentRecord = { nav.go(Routes.reassessmentRecord(plan.ordinal, it)) },
                     onReassessmentHistory = { nav.go(Routes.reassessmentHistory(plan.ordinal)) },
                     onLocate = { locateFromPlan(plan.ordinal, it, listOf(route)) },
-                    onEditExam = if (plan.isDemo) null else ({ examDialog = true }),
+                    onEditExam = { examDialog = true },
                     onEditStudyTimes = if (plan.isDemo) null else ({ studyTimeDialog = true }),
                     studyTimeReason = viewModel.remainingStudyBlockReason(plan.ordinal),
                     onRegenerate = { viewModel.startRegeneration(plan.ordinal) },
@@ -1291,6 +1391,21 @@ fun AppNavigation(
                     busy = examChange.let { it is ExamChangeState.Loading || it is ExamChangeState.Saving },
                     onCancel = { examDialog = false },
                     onConfirm = { date -> viewModel.startExamChange(plan.ordinal, date) })
+            }
+        }
+        screen(nav, Routes.PLAN_STATUSES, arguments = listOf(navArgument(Routes.PLAN_ORDINAL) { type = NavType.IntType },
+            navArgument(Routes.STATUS) { type = NavType.StringType })) { entry ->
+            val plans by viewModel.plans.collectAsStateWithLifecycle()
+            val plan = plans.firstOrNull { it.ordinal == entry.arguments?.getInt(Routes.PLAN_ORDINAL) }
+            if (plan == null) {
+                LaunchedEffect(entry) { nav.goBackAfterResume(entry) }
+            } else {
+                val today = viewModel.currentLocalDate()
+                val stats = remember(plan, today) { PlanStats.of(plan, today) }
+                val initial = StudyState.entries.firstOrNull { it.name == entry.arguments?.getString(Routes.STATUS) }
+                PlanStatusesScreen(plan, stats.overall, initial, onBack = { nav.goBack(entry) }, onLocate = { study, filter ->
+                    locateFromPlan(plan.ordinal, study, listOf(Routes.planDetail(plan.ordinal), Routes.planStatuses(plan.ordinal, filter)))
+                })
             }
         }
         screen(nav, Routes.PLAN_TOPICS, arguments = listOf(navArgument(Routes.PLAN_ORDINAL) { type = NavType.IntType })) { entry ->
@@ -1400,6 +1515,7 @@ fun AppNavigation(
             fun close(showResult: Boolean = false) {
                 if (!nav.canGoBack(entry) || !viewModel.closeRemainingStudy()) return
                 val result = current as? RemainingStudyState.Success
+                if (result?.save == MoveSave.Saved) viewModel.calendarHome.complete(CalendarSuccess.StudyReassigned)
                 if (fromSession && result != null) {
                     val original = result.input.source
                     val source = PlanGrouping.sessions(original.current.schedules)
@@ -1435,22 +1551,50 @@ fun AppNavigation(
         // Reassessment also sits above the plan view it was started from; every step shares this
         // one entry, so each exit pops straight back and leaving discards the answers. A finished
         // update shows the week of its first changed session there.
+        screen(nav, "allocation-comparison/{kind}") { entry ->
+            val plans by viewModel.plans.collectAsStateWithLifecycle()
+            val isReassessment = entry.arguments?.getString("kind") == "reassessment"
+            val revised = reassessment as? ReassessmentState.Preview
+            val exam = examChange as? ExamChangeState.Preview
+            val source = if (isReassessment) revised?.source else plans.firstOrNull { it.ordinal == exam?.ordinal }
+            val rows = if (isReassessment) revised?.preview?.rows else exam?.preview?.rows
+            if (source == null || rows == null) {
+                LaunchedEffect(entry) { nav.goBackAfterResume(entry) }
+            } else {
+                val changes = remember(source.current.schedules, rows) { allocationChanges(source.current.schedules, rows) }
+                AllocationComparisonScreen(source.displayName, changes,
+                    agentSummary = if (isReassessment) revised?.preview?.rationale else exam?.preview?.summary,
+                    onBack = { if (isReassessment) finishReassessPreview() else finishExamChange() },
+                    onPreview = {
+                        if (nav.canGoBack(entry)) {
+                            val first = if (isReassessment) revised?.preview?.let { preview ->
+                                changedPieces(preview).mapNotNull { WireDateTime.parseOrNull(it.second.startDate) }.minOrNull()?.toLocalDate()
+                            } else exam?.preview?.placements?.minOfOrNull { it.start }?.toLocalDate()
+                            viewModel.calendarHome.planReturn = null
+                            viewModel.calendarHome.conflictReturn = false
+                            viewModel.calendarHome.show(CalendarView.Week, first ?: viewModel.currentLocalDate())
+                            nav.popBackStack(Routes.HOME, false)
+                        }
+                    })
+            }
+        }
         screen(nav, Routes.REASSESSMENT) { entry ->
             val current = reassessment
             fun close() {
-                if (nav.canGoBack(entry) && viewModel.closeReassessment()) nav.goBack(entry)
+                if (nav.canGoBack(entry) && viewModel.closeReassessment()) {
+                    nav.goBack(entry)
+                    if ((current as? ReassessmentState.Results)?.save == MoveSave.Saved)
+                        viewModel.calendarHome.complete(CalendarSuccess.AssessmentSaved)
+                    else if ((current as? ReassessmentState.Done)?.save == MoveSave.Saved)
+                        viewModel.calendarHome.complete(CalendarSuccess.StudyReassigned)
+                }
             }
             // A preview with changes is shown on the calendar, like the other plan previews.
             LaunchedEffect(current) {
                 val shown = current as? ReassessmentState.Preview ?: return@LaunchedEffect
                 if (!shown.preview.hasChanges || !nav.canGoBack(entry)) return@LaunchedEffect
                 reassessReturn = shown.source.ordinal
-                val changed = changedPieces(shown.preview).map { it.second }
-                val first = changed.mapNotNull { WireDateTime.parseOrNull(it.startDate) }.minOrNull()?.toLocalDate()
-                viewModel.calendarHome.planReturn = null
-                viewModel.calendarHome.conflictReturn = false
-                viewModel.calendarHome.show(CalendarView.Month, first ?: viewModel.currentLocalDate())
-                nav.popBackStack(Routes.HOME, false)
+                nav.go("allocation-comparison/reassessment")
             }
             if (current == null) {
                 LaunchedEffect(entry) { nav.goBackAfterResume(entry) }
@@ -1470,6 +1614,8 @@ fun AppNavigation(
                         if (nav.canGoBack(entry) && viewModel.closeReassessment()) {
                             remainingFocus = focus
                             nav.goBack(entry)
+                            if ((current as? ReassessmentState.Done)?.save == MoveSave.Saved)
+                                viewModel.calendarHome.complete(CalendarSuccess.StudyReassigned)
                         }
                     })
             }

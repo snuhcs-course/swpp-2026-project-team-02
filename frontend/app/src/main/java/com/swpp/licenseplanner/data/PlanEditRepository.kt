@@ -51,7 +51,11 @@ data class PlanEditPreview(
 
 sealed interface PlanEditOutcome<out T> {
     data class Success<T>(val value: T) : PlanEditOutcome<T>
-    data class Failure(val error: ApiError) : PlanEditOutcome<Nothing>
+    data class Failure(
+        val error: ApiError,
+        /** False when a read-only preflight failed before any edit request; defaults conservatively. */
+        val mutationAttempted: Boolean = true,
+    ) : PlanEditOutcome<Nothing>
 }
 
 /** A busy time the server must keep clear: the phone calendar and other shown plans. */
@@ -103,6 +107,10 @@ interface PlanEditRepository {
         plan: SessionPlan, scheduleId: String, start: LocalDateTime, confirmOutside: Boolean, confirmExternal: Boolean,
         confirmShortened: List<ShortenedSession> = emptyList(),
     ): PlanEditOutcome<StudyPlanResponse> = PlanEditOutcome.Failure(ApiError.InvalidInput("이 계획에서는 일정을 옮길 수 없어요."))
+
+    suspend fun moveSessions(plan: SessionPlan, moves: List<com.swpp.licenseplanner.domain.CalendarTimeEdit>,
+                             confirmOutside: Boolean, confirmExternal: Boolean, busy: List<BusyInterval> = emptyList()): PlanEditOutcome<StudyPlanResponse> =
+        PlanEditOutcome.Failure(ApiError.InvalidInput("여러 일정 이동을 지원하지 않는 저장소예요."))
 }
 
 /** Demo plans have no server copy to edit. */
@@ -360,6 +368,29 @@ class LivePlanEditRepository(
         }
         responseProblem(response, file, plan.original.examDate, "edited_schedule")?.let { return invalid(it) }
         moveProblem(plan, scheduleId, start, response.schedules)?.let { return invalid(it) }
+        return PlanEditOutcome.Success(StudyPlanResponse(response.schedules, response.scheduleCsv, response.agentSummary,
+            response.scheduleCsvFile, response.availabilitySnapshot))
+    }
+
+    override suspend fun moveSessions(plan: SessionPlan, moves: List<com.swpp.licenseplanner.domain.CalendarTimeEdit>,
+                                      confirmOutside: Boolean, confirmExternal: Boolean, busy: List<BusyInterval>): PlanEditOutcome<StudyPlanResponse> {
+        if (moves.isEmpty() || moves.any { it.ordinal != plan.ordinal || !plan.isStudy(it.scheduleId) } ||
+            moves.map { it.scheduleId }.distinct().size != moves.size) return invalid("invalid batch moves").copy(mutationAttempted = false)
+        val file = plan.scheduleCsvFile ?: return missingIdentity.copy(mutationAttempted = false)
+        val revision = when (val read = revision(plan, file)) {
+            is PlanEditOutcome.Failure -> return read.copy(mutationAttempted = false)
+            is PlanEditOutcome.Success -> read.value
+        }
+        val request = BatchRequest(scheduleCsvFile = file, baseRevision = revision,
+            moves = moves.map { MoveWire(it.scheduleId, WireDateTime.format(it.start), confirmOutside.takeIf { it },
+                confirmExternal.takeIf { it }) }, busyIntervals = busy.map(::wire))
+        val response = when (val sent = post(ApiJson.encodeToString(BatchRequest.serializer(), request), ApiOperation.PlanEditApply)) {
+            is PlanEditOutcome.Failure -> return sent
+            is PlanEditOutcome.Success -> sent.value
+        }
+        responseProblem(response, file, plan.original.examDate, "edited_schedule")?.let { return invalid(it) }
+        val expected = com.swpp.licenseplanner.domain.plansAfterTimeEdits(listOf(plan), moves).single().current.schedules
+        if (response.schedules.associateBy { it.scheduleId } != expected.associateBy { it.scheduleId }) return invalid("saved rows differ from batch moves")
         return PlanEditOutcome.Success(StudyPlanResponse(response.schedules, response.scheduleCsv, response.agentSummary,
             response.scheduleCsvFile, response.availabilitySnapshot))
     }

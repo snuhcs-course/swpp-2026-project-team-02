@@ -23,8 +23,8 @@ internal const val REASSESSMENT_NOTHING_LEFT = "바꿀 수 있는 남은 공부�
 internal const val REASSESSMENT_PLAN_CHANGED = "계획이 바뀌었거나 저장할 변경이 있어요. 계획으로 돌아가 다시 진단해 주세요."
 
 /**
- * One reassessment started from [source]'s plan view. Answers and results live only here, so
- * leaving the flow discards them; nothing is written while this state is shown.
+ * One reassessment started from [source]'s plan view. Unfinished answers are transient;
+ * completed results are saved locally before any optional schedule revision.
  */
 sealed interface ReassessmentState {
     val source: SessionPlan
@@ -50,6 +50,7 @@ sealed interface ReassessmentState {
         override val source: SessionPlan,
         val questions: List<ReassessmentQuestion>,
         val answers: Map<Int, String>,
+        val save: MoveSave = MoveSave.Saved,
     ) : ReassessmentState
 
     /** A preview request is out; it cannot change anything, and a late answer after leaving is dropped. */
@@ -91,7 +92,8 @@ enum class ReassessmentStop { NothingLeft, MissingPlanContext, NotEnoughTime, Ex
 
 /** Whether leaving now could abandon a request or a save in progress; those steps cannot be left. */
 internal val ReassessmentState?.holdsCommit: Boolean
-    get() = this is ReassessmentState.Committing || (this is ReassessmentState.Done && save == MoveSave.Saving)
+    get() = this is ReassessmentState.Committing || (this is ReassessmentState.Done && save == MoveSave.Saving) ||
+        (this is ReassessmentState.Results && save == MoveSave.Saving)
 
 /** Pieces whose topic changed, in time order, each with the topic it replaces. */
 internal fun changedPieces(preview: ReassessmentPreview): List<Pair<String, ScheduleRow>> =
@@ -125,7 +127,7 @@ internal fun topicComparisons(source: SessionPlan, questions: List<ReassessmentQ
     }
 }
 
-/** The record kept on the plan for a confirmed reassessment: every question as shown, the scores and the day. */
+/** The record kept on the plan for a completed reassessment: every question as shown, the scores and the day. */
 internal fun reassessmentRecord(input: ReassessmentInput, date: LocalDate): ReassessmentRecord {
     val answers = input.questions.map { item ->
         val question = item.question

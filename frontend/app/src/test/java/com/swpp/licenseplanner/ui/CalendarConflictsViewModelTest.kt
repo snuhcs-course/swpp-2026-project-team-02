@@ -4,10 +4,16 @@ import com.swpp.licenseplanner.TestFixtures
 import com.swpp.licenseplanner.data.*
 import com.swpp.licenseplanner.data.model.*
 import com.swpp.licenseplanner.domain.*
+import kotlinx.coroutines.async
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.*
+import kotlinx.serialization.builtins.ListSerializer
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -62,6 +68,20 @@ class CalendarConflictsViewModelTest {
         }
     }
     private class Reader : CalendarReadRepository {
+        var listOutcome: CalendarListOutcome = CalendarListOutcome.Loaded(listOf(CalendarDestination(1, "개인"), CalendarDestination(2, "업무")))
+        var selected: Set<Long>? = null
+        var selectionResult = true
+        var listGate: CompletableDeferred<Unit>? = null
+        var selectGate: CompletableDeferred<Unit>? = null
+        val selections = mutableListOf<Set<Long>>()
+        override suspend fun calendars(): CalendarListOutcome { listGate?.await(); return listOutcome }
+        override fun selectedCalendarIds(): Set<Long>? = selected
+        override suspend fun selectCalendars(ids: Set<Long>): Boolean {
+            selections += ids
+            selectGate?.await()
+            if (selectionResult) selected = ids
+            return selectionResult
+        }
         var calls = 0
         var gate: CompletableDeferred<Unit>? = null
         var outcome: CalendarReadOutcome = CalendarReadOutcome.Loaded(CalendarBusySnapshot(emptyList(), 0, 0))
@@ -103,15 +123,16 @@ class CalendarConflictsViewModelTest {
     }
     private var questionCalls = 0
     private fun model(store: LocalPlanStore, reader: CalendarReadRepository, planning: Planning = Planning(), writer: CalendarExportRepository = Writer(),
-                      now: java.time.LocalDateTime? = null) = PlanFormViewModel(
+                      now: java.time.LocalDateTime? = null, edits: PlanEditRepository = UnavailablePlanEdit,
+                      adjustments: AdjustmentRepository = adjustment) = PlanFormViewModel(
         object : QuestionRepository {
             override suspend fun load(certificationId: String): QuestionOutcome {
                 questionCalls++
                 return QuestionOutcome.Loaded(TestFixtures.publicQuestions())
             }
-        }, planning, adjustment, today = day, planStore = store, calendarReadRepository = reader,
+        }, planning, adjustments, today = day, planStore = store, calendarReadRepository = reader,
         calendarExportRepository = writer, currentDate = { day.plusYears(1) },
-        currentMinute = { now ?: java.time.LocalDateTime.now() },
+        currentMinute = { now ?: java.time.LocalDateTime.now() }, planEditRepository = edits,
     )
     private fun busy(key: String = "one", second: Int = 0): CalendarReadOutcome {
         val row = ScheduleRow("7", "2031/03/03/18/30", "2031/03/03/19/30", "외부 일정")
@@ -121,6 +142,523 @@ class CalendarConflictsViewModelTest {
     }
     @Before fun before() = Dispatchers.setMain(dispatcher)
     @After fun after() = Dispatchers.resetMain()
+
+    @Test fun calendarBatchStaleRevisionStillRequiresReloadWithoutSendingMutation() = runTest(dispatcher) {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val changed = rows.map { it.copy(topic = "다른 기기에서 변경") }
+            val json = ApiJson.encodeToString(ListSerializer(ScheduleRow.serializer()), changed)
+            server.enqueue(MockResponse().setBody("""{"plans":[{"schedule_csv_file":"old-1","revision":"r2","schedules":$json}]}"""))
+            val store = Store(source.copy(plans = source.plans.map { it.copy(checkIns = emptyMap()) }))
+            val vm = model(store, Reader(), now = day.atTime(17, 0),
+                edits = LivePlanEditRepository(server.url("/api/v1").toString(), io = dispatcher))
+            advanceUntilIdle()
+            val result = vm.applyCalendarTimeEdits(vm.plans.value.toList(),
+                listOf(CalendarTimeEdit(1, "study-1", day.plusDays(7).atTime(20, 0))), true)
+            assertTrue(result.applied)
+            assertEquals(1, server.requestCount)
+            assertEquals("GET", server.takeRequest().method)
+            assertEquals(listOf(PlanRecovery.ReloadRequired, PlanRecovery.Ready), vm.plans.value.map { it.recovery })
+            assertEquals(vm.plans.value, store.snapshot.plans)
+        } finally { server.shutdown() }
+    }
+
+    @Test fun calendarBatchConnectionDropDuringRevisionReadDoesNotLockAnyPlan() = runTest(dispatcher) {
+        assertCalendarConnectionDrop(afterMutationRequest = false)
+    }
+
+    @Test fun calendarBatchConnectionDropAfterMutationOnlyLocksTheSentPlan() = runTest(dispatcher) {
+        assertCalendarConnectionDrop(afterMutationRequest = true)
+    }
+
+    private suspend fun TestScope.assertCalendarConnectionDrop(afterMutationRequest: Boolean) {
+        val server = MockWebServer()
+        server.start()
+        try {
+            if (afterMutationRequest) {
+                val json = ApiJson.encodeToString(ListSerializer(ScheduleRow.serializer()), rows)
+                server.enqueue(MockResponse().setBody("""{"plans":[{"schedule_csv_file":"old-1","revision":"r1","schedules":$json}]}"""))
+            }
+            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+            val repository = LivePlanEditRepository(server.url("/api/v1").toString(), io = dispatcher)
+            val store = Store(source.copy(plans = source.plans.map { it.copy(checkIns = emptyMap()) }))
+            val vm = model(store, Reader(), now = day.atTime(17, 0), edits = repository)
+            advanceUntilIdle()
+            val result = vm.applyCalendarTimeEdits(vm.plans.value.toList(), listOf(
+                CalendarTimeEdit(1, "study-1", day.plusDays(7).atTime(20, 0)),
+                CalendarTimeEdit(2, "study-1", day.plusDays(7).atTime(21, 0))), true)
+            assertEquals(afterMutationRequest, result.applied)
+            assertNotNull(result.apiError)
+            assertTrue(result.apiError!!.requiresReload())
+            if (afterMutationRequest) assertTrue(result.message!!.contains("최신 계획을 불러와"))
+            else {
+                assertTrue(result.message!!.contains("이동 요청은 보내지 않았어요"))
+                assertFalse(result.message!!.contains("최신 계획을 불러와"))
+            }
+            assertEquals(if (afterMutationRequest) 2 else 1, server.requestCount)
+            assertEquals("GET", server.takeRequest().method)
+            if (afterMutationRequest) assertEquals("POST", server.takeRequest().method)
+            val expected = listOf(if (afterMutationRequest) PlanRecovery.ReloadRequired else PlanRecovery.Ready, PlanRecovery.Ready)
+            assertEquals(expected, vm.plans.value.map { it.recovery })
+            assertEquals(expected, store.snapshot.plans.map { it.recovery })
+            val restored = model(Store(store.snapshot), Reader(), now = day.atTime(17, 0))
+            runCurrent()
+            assertEquals(expected, restored.plans.value.map { it.recovery })
+        } finally { server.shutdown() }
+    }
+
+    @Test fun calendarBatchKnownRejectionsKeepRejectedAndUnsentPlansReady() = runTest(dispatcher) {
+        for (error in listOf(ApiError.RateLimited, ApiError.InvalidInput("rejected"), ApiError.DeviceTokenRejected,
+            ApiError.UnknownFailure(rawDiagnostic = "TLS reset", requestSent = false), ApiError.NetworkUnavailable("dns"),
+            ApiError.ServerUnreachable("connect"), ApiError.RequestTimeout("connect timeout", requestSent = false))) {
+            for (failureAt in 1..2) {
+                val store = Store(source.copy(plans = source.plans.map { it.copy(checkIns = emptyMap()) }))
+                val calls = mutableListOf<Int>()
+                val repository = object : PlanEditRepository by UnavailablePlanEdit {
+                    override suspend fun moveSessions(plan: SessionPlan, moves: List<CalendarTimeEdit>, confirmOutside: Boolean,
+                        confirmExternal: Boolean, busy: List<BusyInterval>): PlanEditOutcome<StudyPlanResponse> {
+                        calls += plan.ordinal
+                        return if (calls.size == failureAt) PlanEditOutcome.Failure(error)
+                            else PlanEditOutcome.Success(plansAfterTimeEdits(listOf(plan), moves).single().current)
+                    }
+                }
+                val vm = model(store, Reader(), now = day.atTime(17, 0), edits = repository)
+                advanceUntilIdle()
+                val before = vm.plans.value.toList()
+                val edits = listOf(CalendarTimeEdit(1, "study-1", day.plusDays(7).atTime(20, 0)),
+                    CalendarTimeEdit(2, "study-1", day.plusDays(7).atTime(21, 0)))
+                val result = vm.applyCalendarTimeEdits(before, edits, true)
+                assertEquals(failureAt, calls.size)
+                assertEquals(failureAt > 1, result.applied)
+                assertEquals(error, result.apiError)
+                assertTrue("$error: in-memory recovery", vm.plans.value.all { it.recovery == PlanRecovery.Ready })
+                assertTrue("$error: persisted recovery", store.snapshot.plans.all { it.recovery == PlanRecovery.Ready })
+                assertEquals(before[failureAt - 1], vm.plans.value[failureAt - 1])
+                if (failureAt == 1) assertEquals(before, vm.plans.value)
+                else assertEquals(edits[0].start, WireDateTime.parseOrNull(vm.plans.value[0].current.schedules.single().startDate))
+            }
+        }
+    }
+
+    @Test fun calendarBatchUncertainFailureOnlyLocksThePlanActuallySent() = runTest(dispatcher) {
+        val store = Store(source.copy(plans = source.plans.map { it.copy(checkIns = emptyMap()) }))
+        val calls = mutableListOf<Int>()
+        val repository = object : PlanEditRepository by UnavailablePlanEdit {
+            override suspend fun moveSessions(plan: SessionPlan, moves: List<CalendarTimeEdit>, confirmOutside: Boolean,
+                confirmExternal: Boolean, busy: List<BusyInterval>): PlanEditOutcome<StudyPlanResponse> {
+                calls += plan.ordinal
+                return PlanEditOutcome.Failure(ApiError.Connection)
+            }
+        }
+        val vm = model(store, Reader(), now = day.atTime(17, 0), edits = repository)
+        advanceUntilIdle()
+        val result = vm.applyCalendarTimeEdits(vm.plans.value.toList(), listOf(
+            CalendarTimeEdit(1, "study-1", day.plusDays(7).atTime(20, 0)),
+            CalendarTimeEdit(2, "study-1", day.plusDays(7).atTime(21, 0))), true)
+        assertTrue(result.applied)
+        assertEquals(listOf(1), calls)
+        val expected = listOf(PlanRecovery.ReloadRequired, PlanRecovery.Ready)
+        assertEquals(expected, vm.plans.value.map { it.recovery })
+        assertEquals(expected, store.snapshot.plans.map { it.recovery })
+    }
+
+    @Test fun calendarBatchFailedGuardWriteSendsNothingFurtherAndRetriesKnownRows() = runTest(dispatcher) {
+        for (failedGuard in 1..2) {
+            val store = Store(source.copy(plans = source.plans.map { it.copy(checkIns = emptyMap()) }))
+            store.failingAttempts += setOf(failedGuard, failedGuard + 1)
+            val calls = mutableListOf<Int>()
+            val repository = object : PlanEditRepository by UnavailablePlanEdit {
+                override suspend fun moveSessions(plan: SessionPlan, moves: List<CalendarTimeEdit>, confirmOutside: Boolean,
+                    confirmExternal: Boolean, busy: List<BusyInterval>): PlanEditOutcome<StudyPlanResponse> {
+                    calls += plan.ordinal
+                    return PlanEditOutcome.Success(plansAfterTimeEdits(listOf(plan), moves).single().current)
+                }
+            }
+            val vm = model(store, Reader(), now = day.atTime(17, 0), edits = repository)
+            advanceUntilIdle()
+            val before = vm.plans.value.toList()
+            val edits = listOf(CalendarTimeEdit(1, "study-1", day.plusDays(7).atTime(20, 0)),
+                CalendarTimeEdit(2, "study-1", day.plusDays(7).atTime(21, 0)))
+            val result = vm.applyCalendarTimeEdits(before, edits, true)
+            assertEquals((1 until failedGuard).toList(), calls)
+            assertEquals(failedGuard > 1, result.applied)
+            assertTrue(result.message!!.contains("먼저 다시 저장"))
+            assertEquals(PlanStorage.SaveFailure, vm.storage.value)
+            assertTrue(vm.plans.value.all { it.recovery == PlanRecovery.Ready })
+            assertEquals(before[1], vm.plans.value[1])
+            if (failedGuard == 2) assertEquals(edits[0].start, WireDateTime.parseOrNull(vm.plans.value[0].current.schedules.single().startDate))
+            vm.retrySave()
+            advanceUntilIdle()
+            assertEquals(PlanStorage.Ready, vm.storage.value)
+            assertEquals(vm.plans.value, store.snapshot.plans)
+            assertTrue(store.snapshot.plans.all { it.recovery == PlanRecovery.Ready })
+            assertEquals((1 until failedGuard).toList(), calls)
+        }
+    }
+
+    @Test fun calendarBatchPersistsOnlyCurrentRequestAsUncertainAcrossProcessDeath() = runTest(dispatcher) {
+        for (heldAt in 1..2) {
+            val store = Store(source.copy(plans = source.plans.map { it.copy(checkIns = emptyMap()) }))
+            val gate = CompletableDeferred<Unit>()
+            val calls = mutableListOf<Int>()
+            val repository = object : PlanEditRepository by UnavailablePlanEdit {
+                override suspend fun moveSessions(plan: SessionPlan, moves: List<CalendarTimeEdit>, confirmOutside: Boolean,
+                    confirmExternal: Boolean, busy: List<BusyInterval>): PlanEditOutcome<StudyPlanResponse> {
+                    calls += plan.ordinal
+                    if (calls.size == heldAt) gate.await()
+                    return PlanEditOutcome.Success(plansAfterTimeEdits(listOf(plan), moves).single().current)
+                }
+            }
+            val vm = model(store, Reader(), now = day.atTime(17, 0), edits = repository)
+            advanceUntilIdle()
+            val before = vm.plans.value.toList()
+            val edits = listOf(CalendarTimeEdit(1, "study-1", day.plusDays(7).atTime(20, 0)),
+                CalendarTimeEdit(2, "study-1", day.plusDays(7).atTime(21, 0)))
+            val sending = async { vm.applyCalendarTimeEdits(before, edits, true) }
+            runCurrent()
+            try {
+                assertEquals((1..heldAt).toList(), calls)
+                val expected = if (heldAt == 1) listOf(PlanRecovery.ReloadRequired, PlanRecovery.Ready)
+                    else listOf(PlanRecovery.Ready, PlanRecovery.ReloadRequired)
+                assertEquals("persisted guard during request $heldAt", expected, store.snapshot.plans.map { it.recovery })
+                val restored = model(Store(store.snapshot), Reader(), now = day.atTime(17, 0))
+                runCurrent()
+                assertEquals(expected, restored.plans.value.map { it.recovery })
+                if (heldAt == 2) assertEquals(edits[0].start, WireDateTime.parseOrNull(restored.plans.value[0].current.schedules.single().startDate))
+            } finally { gate.complete(Unit); sending.await() }
+        }
+    }
+
+    @Test fun batchPreviewCancelAndConfirmOnlyWriteAfterConfirmation() = runTest(dispatcher) {
+        val reader = Reader()
+        val initial = source.copy(plans = source.plans.map { it.copy(isDemo = true, checkIns = emptyMap()) })
+        val store = Store(initial)
+        val vm = model(store, reader, now = day.atTime(17, 0))
+        advanceUntilIdle()
+        val before = vm.plans.value.toList()
+        val writes = store.attempts.size
+        assertTrue(vm.startConflictBatch(listOf(1 to "study-1", 2 to "study-1")))
+        val preview = vm.conflictBatch.first { it != null && !it.loading }!!
+        assertNull(preview.error)
+        assertTrue(preview.edits.isNotEmpty())
+        assertEquals(before, vm.plans.value)
+        assertEquals(writes, store.attempts.size)
+        vm.closeConflictBatch()
+        assertNull(vm.conflictBatch.value)
+        assertEquals(before, vm.plans.value)
+        vm.startConflictBatch(listOf(1 to "study-1", 2 to "study-1"))
+        val second = vm.conflictBatch.first { it != null && !it.loading }!!
+        vm.confirmConflictBatch(); advanceUntilIdle()
+        assertTrue(vm.conflictBatch.value!!.completed)
+        second.edits.forEach { edit ->
+            assertEquals(edit.start, WireDateTime.parseOrNull(vm.plans.value.single { it.ordinal == edit.ordinal }.current.schedules.single { it.scheduleId == edit.scheduleId }.startDate))
+        }
+    }
+
+    @Test fun batchRechecksPhoneBeforeSavingAndPermissionFailureNeverWrites() = runTest(dispatcher) {
+        val reader = Reader()
+        val store = Store(source.copy(plans = source.plans.map { it.copy(isDemo = true, checkIns = emptyMap()) }))
+        val vm = model(store, reader, now = day.atTime(17, 0))
+        advanceUntilIdle()
+        val before = vm.plans.value.toList()
+        vm.startConflictBatch(listOf(1 to "study-1", 2 to "study-1"))
+        val proposal = vm.conflictBatch.first { it != null && !it.loading }!!
+        val slot = proposal.edits.first().start
+        reader.outcome = CalendarReadOutcome.Loaded(CalendarBusySnapshot(emptyList(), 0, 0, listOf(CalendarOccurrence("new", null, slot, slot.plusHours(1), false))))
+        vm.confirmConflictBatch(); advanceUntilIdle()
+        assertFalse(vm.conflictBatch.value!!.needsRebuild)
+        assertNotNull(vm.conflictBatch.value!!.error)
+        assertEquals(before, vm.plans.value)
+        reader.outcome = CalendarReadOutcome.PermissionMissing
+        vm.startConflictBatch(listOf(1 to "study-1", 2 to "study-1"))
+        val blocked = vm.conflictBatch.first { it != null && !it.loading }!!
+        assertTrue(blocked.needsPermission)
+        assertTrue(blocked.edits.isEmpty())
+        assertEquals(before, vm.plans.value)
+    }
+
+    @Test fun batchReloadReconcilesAcceptedMovesAndResumesOnlyUnsentChangesWithoutRecalculating() = runTest(dispatcher) {
+        for ((planCount, serverAccepted) in listOf(1 to false, 1 to true, 2 to false, 2 to true)) {
+            val originals = source.plans.take(planCount).map { it.copy(checkIns = emptyMap()) }
+            val remote = originals.associate { it.scheduleCsvFile to it.current.schedules }.toMutableMap()
+            val calls = mutableListOf<Int>()
+            var fail = true
+            val edits = object : PlanEditRepository by UnavailablePlanEdit {
+                override suspend fun moveSessions(plan: SessionPlan, moves: List<CalendarTimeEdit>, confirmOutside: Boolean,
+                    confirmExternal: Boolean, busy: List<BusyInterval>): PlanEditOutcome<StudyPlanResponse> {
+                    calls += plan.ordinal
+                    val candidate = plansAfterTimeEdits(listOf(plan), moves).single()
+                    if (!fail || serverAccepted) remote[plan.scheduleCsvFile] = candidate.current.schedules
+                    return if (fail) PlanEditOutcome.Failure(ApiError.Connection) else PlanEditOutcome.Success(candidate.current)
+                }
+            }
+            var reloadFails = true
+            val reloads = object : AdjustmentRepository by adjustment {
+                override suspend fun reload(scheduleCsvFile: String?): ReloadOutcome =
+                    if (reloadFails) ReloadOutcome.Failure(ApiError.Connection) else ReloadOutcome.Loaded(remote.getValue(scheduleCsvFile))
+            }
+            val vm = model(Store(source.copy(plans = originals)), Reader().apply { outcome = busy() },
+                now = day.atTime(17, 0), edits = edits, adjustments = reloads)
+            advanceUntilIdle()
+            vm.startConflictBatch(originals.map { it.ordinal to "study-1" })
+            val preview = vm.conflictBatch.first { it != null && !it.loading }!!
+            vm.confirmConflictBatch(); advanceUntilIdle()
+            assertEquals(1, calls.size)
+            assertTrue(vm.conflictBatch.value!!.needsRebuild)
+            vm.selectPlan(calls.single())
+            vm.reloadPlan(false); advanceUntilIdle()
+            assertTrue(vm.conflictBatch.value!!.needsRebuild)
+            assertEquals(PlanRecovery.ReloadRequired, vm.plans.value.single { it.ordinal == calls.single() }.recovery)
+
+            reloadFails = false
+            vm.reloadPlan(false); advanceUntilIdle()
+            val resumed = vm.conflictBatch.value!!
+            assertEquals("Reload must never send a mutation", 1, calls.size)
+            assertFalse(resumed.needsRebuild)
+            assertNull(resumed.error)
+            assertNull(resumed.apiError)
+            assertEquals(vm.plans.value, resumed.sources)
+            val expected = preview.edits.filterNot { serverAccepted && it.ordinal == calls.single() }
+            assertEquals(expected, resumed.edits)
+            assertFalse(resumed.completed)
+            assertEquals(expected.isEmpty(), resumed.awaitingCompletion)
+            assertTrue(resumed.canConfirm)
+            assertEquals(preview.edits.size - expected.size, resumed.applied)
+            fail = false
+            val alreadySent = calls.single()
+            vm.confirmConflictBatch(); advanceUntilIdle()
+            assertTrue(vm.conflictBatch.value!!.completed)
+            assertEquals(preview.edits.size, vm.conflictBatch.value!!.applied)
+            if (expected.isEmpty()) assertEquals("Finishing verified changes must not resend them", 1, calls.size)
+            if (serverAccepted) assertEquals(1, calls.count { it == alreadySent })
+            preview.edits.forEach { edit ->
+                assertEquals(edit.start, WireDateTime.parseOrNull(vm.plans.value.single { it.ordinal == edit.ordinal }
+                    .current.schedules.single { it.scheduleId == edit.scheduleId }.startDate))
+            }
+        }
+    }
+
+    @Test fun batchClosedWhileReloadingIsNotReopenedByRecovery() = runTest(dispatcher) {
+        val originals = source.plans.map { it.copy(checkIns = emptyMap()) }
+        val gate = CompletableDeferred<Unit>()
+        val reloads = object : AdjustmentRepository by adjustment {
+            override suspend fun reload(scheduleCsvFile: String?): ReloadOutcome {
+                gate.await()
+                return ReloadOutcome.Loaded(originals.single { it.scheduleCsvFile == scheduleCsvFile }.current.schedules)
+            }
+        }
+        var failedOrdinal = 0
+        val edits = object : PlanEditRepository by UnavailablePlanEdit {
+            override suspend fun moveSessions(plan: SessionPlan, moves: List<CalendarTimeEdit>, confirmOutside: Boolean,
+                confirmExternal: Boolean, busy: List<BusyInterval>): PlanEditOutcome<StudyPlanResponse> {
+                failedOrdinal = plan.ordinal
+                return PlanEditOutcome.Failure(ApiError.Connection)
+            }
+        }
+        val vm = model(Store(source.copy(plans = originals)), Reader(), now = day.atTime(17, 0), edits = edits, adjustments = reloads)
+        advanceUntilIdle()
+        vm.startConflictBatch(listOf(1 to "study-1", 2 to "study-1"))
+        vm.conflictBatch.first { it != null && !it.loading }
+        vm.confirmConflictBatch(); advanceUntilIdle()
+        vm.selectPlan(failedOrdinal)
+        vm.reloadPlan(false); advanceUntilIdle()
+        vm.closeConflictBatch()
+        gate.complete(Unit); advanceUntilIdle()
+        assertNull(vm.conflictBatch.value)
+    }
+
+    @Test fun batchLivePlansSendNoRequestsBeforeConfirmAndReportPartialFailure() = runTest(dispatcher) {
+        for (failSecond in listOf(false, true)) {
+            val reader = Reader().apply { outcome = busy() }
+            val calls = mutableListOf<Int>()
+            val edits = object : PlanEditRepository by UnavailablePlanEdit {
+                override suspend fun moveSessions(plan: SessionPlan, moves: List<CalendarTimeEdit>, confirmOutside: Boolean,
+                    confirmExternal: Boolean, busy: List<BusyInterval>): PlanEditOutcome<StudyPlanResponse> {
+                    calls += plan.ordinal
+                    if (failSecond && calls.size == 2) return PlanEditOutcome.Failure(ApiError.Connection)
+                    val candidate = plansAfterTimeEdits(listOf(plan), moves).single()
+                    assertTrue(PlanGrouping.sessions(candidate.current.schedules).all { row -> busy.none { it.start < row.end && it.end > row.start } })
+                    return PlanEditOutcome.Success(candidate.current)
+                }
+            }
+            val store = Store(source.copy(plans = source.plans.map { it.copy(checkIns = emptyMap()) }))
+            val vm = model(store, reader, now = day.atTime(17, 0), edits = edits)
+            advanceUntilIdle()
+            vm.startConflictBatch(listOf(1 to "study-1", 2 to "study-1"))
+            val preview = vm.conflictBatch.first { it != null && !it.loading }!!
+            assertNull(preview.error)
+            assertTrue(calls.isEmpty())
+            vm.confirmConflictBatch(); advanceUntilIdle()
+            assertEquals(2, calls.size)
+            val result = vm.conflictBatch.value!!
+            if (failSecond) {
+                assertFalse(result.completed)
+                assertTrue(result.needsRebuild)
+                assertEquals(1, result.applied)
+                assertEquals(1, result.edits.size)
+                assertTrue(result.error!!.contains("이미 반영"))
+            } else {
+                assertTrue(result.completed)
+                assertTrue(vm.plans.value.all { it.recovery == PlanRecovery.Ready })
+            }
+        }
+    }
+
+    @Test fun batchManualEditsStayStagedUntilFinalConfirmationAndCanBeCanceled() = runTest(dispatcher) {
+        val store = Store(source.copy(plans = source.plans.map { it.copy(isDemo = true, checkIns = emptyMap()) }))
+        val vm = model(store, Reader(), now = day.atTime(17, 0))
+        advanceUntilIdle()
+        val before = vm.plans.value.toList()
+        val writes = store.attempts.size
+        vm.startConflictBatch(listOf(1 to "study-1", 2 to "study-1"))
+        val proposal = vm.conflictBatch.first { it?.ready == true }!!
+        assertTrue(vm.stageConflictBatch(1, "study-1", day.plusDays(7).atTime(18, 0)))
+        assertEquals(before, vm.plans.value)
+        assertEquals(writes, store.attempts.size)
+        assertEquals(day.plusDays(7).atTime(18, 0), vm.conflictBatch.value!!.edits.single { it.ordinal == 1 }.start)
+        vm.closeConflictBatch()
+        assertEquals(before, vm.plans.value)
+        vm.startConflictBatch(proposal.targets.toList())
+        vm.conflictBatch.first { it?.ready == true }
+        vm.stageConflictBatch(1, "study-1", day.plusDays(7).atTime(18, 0))
+        vm.confirmConflictBatch(); advanceUntilIdle()
+        assertTrue(vm.conflictBatch.value!!.completed)
+        assertEquals("2031/03/10/18/00", vm.plans.value.single { it.ordinal == 1 }.current.schedules.single().startDate)
+    }
+
+    @Test fun batchManualOutsideHoursRequiresExplicitFinalConsent() = runTest(dispatcher) {
+        val store = Store(source.copy(plans = source.plans.map { it.copy(isDemo = true, checkIns = emptyMap()) }))
+        val vm = model(store, Reader(), now = day.atTime(17, 0))
+        advanceUntilIdle()
+        val before = vm.plans.value.toList()
+        vm.startConflictBatch(listOf(1 to "study-1", 2 to "study-1"))
+        vm.conflictBatch.first { it?.ready == true }
+        assertTrue(vm.stageConflictBatch(1, "study-1", day.plusDays(1).atTime(12, 0)))
+        vm.confirmConflictBatch(); advanceUntilIdle()
+        assertNotNull(vm.conflictBatch.value!!.confirmationMessage)
+        assertEquals(before, vm.plans.value)
+        vm.dismissConflictBatchConsent()
+        vm.confirmConflictBatch(true); advanceUntilIdle()
+        assertTrue(vm.conflictBatch.value!!.completed)
+    }
+
+    @Test fun batchKeepsUnplaceableRowsAndAppliesOnlyStagedPlacements() = runTest(dispatcher) {
+        val old = plan(1).copy(isDemo = true, checkIns = emptyMap(), current = StudyPlanResponse(listOf(
+            ScheduleRow("study-1", "2031/03/03/10/00", "2031/03/03/18/00", "지난 일정"))))
+        val initial = listOf(old, plan(2).copy(isDemo = true, checkIns = emptyMap()), plan(3).copy(isDemo = true, checkIns = emptyMap()))
+        val store = Store(source.copy(plans = initial))
+        val reader = Reader().apply { outcome = CalendarReadOutcome.Loaded(CalendarBusySnapshot(emptyList(), 0, 0,
+            listOf(CalendarOccurrence("old-phone", null, day.atTime(10, 0), day.atTime(18, 0), false)))) }
+        val vm = model(store, reader, now = day.atTime(17, 0))
+        advanceUntilIdle()
+        vm.startConflictBatch(initial.map { it.ordinal to "study-1" })
+        val staged = vm.conflictBatch.first { it?.ready == true }!!
+        assertEquals(setOf(1 to "study-1"), staged.unresolved)
+        assertEquals(1, staged.edits.size)
+        assertEquals(initial, vm.plans.value)
+        vm.confirmConflictBatch(); advanceUntilIdle()
+        assertTrue(vm.conflictBatch.value!!.completed)
+        assertEquals(old, vm.plans.value.first())
+    }
+
+    @Test fun batchReleasesOtherPlanSlotsBeforeSavingDependentMoves() = runTest(dispatcher) {
+        for (failDependent in listOf(false, true)) {
+            val one = plan(1).copy(checkIns = emptyMap(), original = request.copy(examDate = "2031/03/04/00/00",
+                weeklyAvailability = mapOf("monday" to listOf(TimeWindow("18:00", "21:00")))),
+                current = StudyPlanResponse(listOf(ScheduleRow("study-1", "2031/03/03/18/00", "2031/03/03/20/00", "긴 학습"))))
+            val two = plan(2).copy(checkIns = emptyMap(), original = request.copy(examDate = "2031/03/04/00/00",
+                weeklyAvailability = mapOf("monday" to listOf(TimeWindow("19:00", "20:00"), TimeWindow("21:00", "23:00")))),
+                current = StudyPlanResponse(listOf(ScheduleRow("study-1", "2031/03/03/19/00", "2031/03/03/20/00", "짧은 학습"))))
+            val initial = listOf(one, two)
+            var server = initial
+            val calls = mutableListOf<Int>()
+            val edits = object : PlanEditRepository by UnavailablePlanEdit {
+                override suspend fun moveSessions(plan: SessionPlan, moves: List<CalendarTimeEdit>, confirmOutside: Boolean,
+                    confirmExternal: Boolean, busy: List<BusyInterval>): PlanEditOutcome<StudyPlanResponse> {
+                    calls += plan.ordinal
+                    if (failDependent && plan.ordinal == 1) return PlanEditOutcome.Failure(ApiError.Connection)
+                    val candidate = plansAfterTimeEdits(server, moves)
+                    val rows = candidate.flatMap { PlanGrouping.sessions(it.current.schedules) }
+                    assertTrue(rows[0].end <= rows[1].start || rows[1].end <= rows[0].start)
+                    server = candidate
+                    return PlanEditOutcome.Success(candidate.single { it.ordinal == plan.ordinal }.current)
+                }
+            }
+            val reader = Reader().apply { outcome = CalendarReadOutcome.Loaded(CalendarBusySnapshot(emptyList(), 0, 0,
+                listOf(CalendarOccurrence("phone", null, day.atTime(18, 0), day.atTime(19, 0), false)))) }
+            val vm = model(Store(source.copy(plans = initial)), reader, now = day.atTime(17, 0), edits = edits)
+            advanceUntilIdle()
+            vm.startConflictBatch(listOf(1 to "study-1", 2 to "study-1"))
+            val preview = vm.conflictBatch.first { it?.ready == true }!!
+            assertTrue(preview.unresolved.isEmpty())
+            assertTrue(calls.isEmpty())
+            vm.confirmConflictBatch(); advanceUntilIdle()
+            assertEquals(listOf(2, 1), calls)
+            assertEquals(!failDependent, vm.conflictBatch.value!!.completed)
+            if (failDependent) assertEquals(1, vm.conflictBatch.value!!.applied)
+        }
+    }
+
+    @Test fun batchExcludesEndedSchedulesBeforeCountingTargets() = runTest(dispatcher) {
+        val original = source.copy(plans = source.plans.map { it.copy(isDemo = true) })
+        val store = Store(original)
+        val vm = model(store, Reader(), now = day.atTime(19, 0))
+        advanceUntilIdle()
+        val before = vm.plans.value.toList()
+        vm.startConflictBatch(listOf(1 to "study-1", 2 to "study-1"))
+        val result = vm.conflictBatch.first { it?.ready == true }!!
+        assertTrue(result.targets.isEmpty())
+        assertTrue(result.edits.isEmpty())
+        assertTrue(result.unresolved.isEmpty())
+        assertEquals(before, vm.plans.value)
+    }
+
+    @Test fun calendarSelectionOnlyAppliesOnConfirmAndReopensWithTheSavedSelection() = runTest(dispatcher) {
+        val reader = Reader()
+        val vm = model(Store(PlanSnapshot.EMPTY), reader)
+        advanceUntilIdle()
+        vm.openCalendarSync(); advanceUntilIdle()
+        assertEquals(setOf(1L, 2L), vm.calendarSync.value!!.selected)
+        vm.toggleSyncCalendar(1)
+        assertNull(reader.selected)
+        vm.closeCalendarSync()
+        assertTrue(reader.selections.isEmpty())
+        vm.openCalendarSync(); advanceUntilIdle()
+        vm.toggleSyncCalendar(2)
+        vm.confirmCalendarSync(); advanceUntilIdle()
+        assertEquals(setOf(1L), reader.selected)
+        assertNull(vm.calendarSync.value)
+        vm.openCalendarSync(); advanceUntilIdle()
+        assertEquals(setOf(1L), vm.calendarSync.value!!.selected)
+    }
+
+    @Test fun calendarSelectionHandlesDeniedPermissionCanceledListsAndFailedApply() = runTest(dispatcher) {
+        val reader = Reader().apply { listOutcome = CalendarListOutcome.PermissionMissing }
+        val vm = model(Store(PlanSnapshot.EMPTY), reader)
+        advanceUntilIdle()
+        vm.openCalendarSync(); advanceUntilIdle()
+        assertTrue(vm.calendarSync.value!!.needsPermission)
+        vm.confirmCalendarSync()
+        assertTrue(reader.selections.isEmpty())
+        reader.listOutcome = CalendarListOutcome.Loaded(listOf(CalendarDestination(1, "개인")))
+        reader.listGate = CompletableDeferred()
+        vm.openCalendarSync(); runCurrent()
+        vm.closeCalendarSync()
+        reader.listGate!!.complete(Unit); advanceUntilIdle()
+        assertNull(vm.calendarSync.value)
+        reader.selectGate = CompletableDeferred()
+        reader.selectionResult = false
+        vm.openCalendarSync(); advanceUntilIdle()
+        vm.confirmCalendarSync(); runCurrent()
+        assertTrue(vm.calendarSync.value!!.applying)
+        vm.closeCalendarSync(); vm.confirmCalendarSync(); vm.toggleSyncCalendar(1)
+        assertTrue(vm.calendarSync.value!!.applying)
+        assertEquals(1, reader.selections.size)
+        reader.selectGate!!.complete(Unit); advanceUntilIdle()
+        assertNotNull(vm.calendarSync.value!!.error)
+        assertNull(reader.selected)
+    }
 
     private fun TestScope.creation(vm: PlanFormViewModel) {
         advanceUntilIdle()
@@ -137,6 +675,31 @@ class CalendarConflictsViewModelTest {
         assertTrue(vm.confirmRegeneration())
         vm.onConflictPermission(true)
         advanceUntilIdle()
+    }
+
+    @Test fun generationAvoidsOtherVisiblePlansWithoutSendingTheirTitles() = runTest(dispatcher) {
+        val planning = Planning()
+        val vm = model(Store(source.copy(creationDraft = null)), Reader(), planning)
+        creation(vm)
+        assertTrue(vm.generateAfterCalendarCheck())
+        advanceUntilIdle()
+        val busy = planning.requests.single().busySchedules
+        assertEquals(1, busy.size) // Both active plans occupy the same interval.
+        assertEquals(rows.single().startDate, busy.single().startDate)
+        assertEquals(rows.single().endDate, busy.single().endDate)
+        assertTrue(busy.single().topic.isEmpty())
+        assertNotNull(busy.single().scheduleId.toLongOrNull())
+    }
+
+    @Test fun firstWeekBrushStrokeCreatesOverrideAtomically() = runTest(dispatcher) {
+        val vm = model(Store(PlanSnapshot.EMPTY), Reader())
+        creation(vm)
+        val base = vm.form.value.availability
+        val changes = mapOf(Weekday.TUESDAY to listOf(WindowSpec(java.time.LocalTime.of(20, 0), 30)))
+        assertTrue(vm.setDayWindows(day, changes))
+        assertEquals(base, vm.form.value.availability)
+        assertEquals(changes.getValue(Weekday.TUESDAY), vm.form.value.availabilityOverrides.getValue(day).getValue(Weekday.TUESDAY).windows())
+        assertEquals(base[Weekday.MONDAY], vm.form.value.availabilityOverrides.getValue(day)[Weekday.MONDAY])
     }
 
     @Test fun aPlanMadeLaterOnItsStartDateIsPlannedFromTheNextFiveMinuteMark() = runTest(dispatcher) {
@@ -193,7 +756,7 @@ class CalendarConflictsViewModelTest {
         assertEquals(ConflictPhase.Generating, vm.calendarConflict.value!!.phase)
         advanceUntilIdle()
         assertEquals(0, reader.calls)
-        assertEquals(retained, planning.requests.single().busySchedules)
+        assertEquals(listOf(ScheduleRow("1", "2031/03/03/18/00", "2031/03/03/19/30")), planning.requests.single().busySchedules)
     }
 
     @Test fun generationReadRetryWithoutPermissionStaysUncheckedWithoutDispatch() = runTest(dispatcher) {
@@ -425,7 +988,7 @@ class CalendarConflictsViewModelTest {
         assertEquals(source, store.snapshot)
         assertEquals(ConflictPhase.Unsaved, vm.calendarConflict.value!!.phase)
         assertEquals(1, planning.requests.size)
-        assertEquals(request.copy(busySchedules = emptyList()), planning.requests.single())
+        assertEquals(request.copy(busySchedules = listOf(ScheduleRow("1", rows.single().startDate, rows.single().endDate))), planning.requests.single())
         val candidate = store.attempts.single()
         assertEquals(source.plans[1], candidate.plans[1])
         assertEquals(draft, candidate.creationDraft)
