@@ -76,7 +76,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.swpp.licenseplanner.domain.SessionPlan
 import com.swpp.licenseplanner.domain.WireDateTime
-import com.swpp.licenseplanner.domain.CERTIFICATION_NAME
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.ui.AdjustmentSelection
 import com.swpp.licenseplanner.ui.PlanConflictNotice
 import com.swpp.licenseplanner.ui.PlanStorage
@@ -328,7 +328,7 @@ internal fun HomeScreen(
     if (todayOpen && onQuickReport != null) {
         val todayEntries = entries.filter { it.covers(today) && !it.preview }.sortedBy { it.start }
         val todayExams = activePlans.filter { WireDateTime.parseOrNull(it.original.examDate)?.toLocalDate() == today }
-            .map { "$CERTIFICATION_NAME ${it.displayName}" }
+            .map { "${Certifications.nameFor(it.original.certificationId)} ${it.displayName}" }
         TodaySessionsDialog(today, todayEntries, todayExams, canReport,
             planName = { plansByOrdinal[it]?.displayName ?: "계획 $it" },
             percentFor = { ordinal, id -> plansByOrdinal[ordinal]?.checkInFor(id)?.percent },

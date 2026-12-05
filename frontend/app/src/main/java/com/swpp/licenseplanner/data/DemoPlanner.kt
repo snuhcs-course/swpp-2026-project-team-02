@@ -37,7 +37,7 @@ object DemoPlanner {
 
     fun plan(request: StudyPlanRequest): DemoResult {
         val topics = topicTotals(request).sortedWith(compareBy<TopicTotal> { it.percent }
-            .thenBy { LocalTopics.catalogOrder.indexOf(it.topic) })
+            .thenBy { LocalTopics.catalogOrder(request.certificationId).indexOf(it.topic) })
         val busy = busyRows(request)
         val segments = freeSegments(request, busy.map { it.second })
         val available = segments.sumOf { (start, end) -> Duration.between(start, end).toMinutes() }.toInt()
@@ -74,7 +74,7 @@ object DemoPlanner {
     /** Points per local example label; UNKNOWN is already incorrect. */
     private fun topicTotals(request: StudyPlanRequest): List<TopicTotal> =
         request.assessmentResults.results
-            .groupBy { LocalTopics.labelFor(it.problemId) }
+            .groupBy { LocalTopics.labelFor(request.certificationId, it.problemId) }
             .map { (topic, results) ->
                 TopicTotal(
                     topic = topic,

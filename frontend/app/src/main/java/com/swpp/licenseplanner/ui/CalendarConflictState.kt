@@ -11,8 +11,8 @@ import com.swpp.licenseplanner.data.model.ScheduleRow
 import com.swpp.licenseplanner.data.model.QuestionBankResponse
 import com.swpp.licenseplanner.data.model.QuestionDto
 import com.swpp.licenseplanner.data.model.StudyPlanRequest
-import com.swpp.licenseplanner.domain.CERTIFICATION_ID
 import com.swpp.licenseplanner.domain.CalendarConflictResult
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.ConflictTarget
 import com.swpp.licenseplanner.domain.PlanFormState
 import com.swpp.licenseplanner.domain.SessionPlan
@@ -93,7 +93,7 @@ internal fun StudyPlanRequest.canRegenerate(): Boolean {
     val start = WireDateTime.parseOrNull(preparationStart) ?: return false
     val exam = WireDateTime.parseOrNull(examDate) ?: return false
     val context = AvailabilityWire.context(this) ?: return false
-    if (certificationId != CERTIFICATION_ID || assessmentResults.certificationId != certificationId ||
+    if (Certifications.byId(certificationId) == null || assessmentResults.certificationId != certificationId ||
         exam <= start || !context.hasWindows() || studyDaysPerWeek != context.weekdaysWithWindows().size) return false
     val results = assessmentResults.results
     return try {

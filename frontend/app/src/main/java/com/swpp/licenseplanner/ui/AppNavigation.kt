@@ -57,6 +57,7 @@ import androidx.navigation.navArgument
 import com.swpp.licenseplanner.data.CalendarAccess
 import com.swpp.licenseplanner.data.CalendarReadOutcome
 import com.swpp.licenseplanner.domain.CalendarExport
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.CreationStep
 import com.swpp.licenseplanner.domain.PlanGrouping
 import com.swpp.licenseplanner.domain.SessionPlan
@@ -776,7 +777,8 @@ fun AppNavigation(
                                 ?: viewModel.planDeletionBlockReason(ordinal)?.takeIf { deletingThis != PlanDeletionStatus.Deleting },
                             onConfirm = { viewModel.calendarHome.newPlan = null; previewedNewPlan = null },
                             onDelete = { viewModel.deletePlan(ordinal) },
-                            name = plan.displayName)
+                            name = plan.displayName,
+                            certificationName = Certifications.nameFor(plan.original.certificationId))
                     }
                 },
                 examPreview = reassessReturn?.let { ordinal ->
@@ -944,6 +946,7 @@ fun AppNavigation(
                     storage = storage,
                     onReport = { viewModel.startCheckIn(ordinal, scheduleId) },
                     onRetryLoad = viewModel::retryLoad,
+                    certificationId = plan?.original?.certificationId,
                     onRetrySave = viewModel::retrySave,
                     onBack = { nav.goBack(entry) },
                     onRecord = { percent -> viewModel.quickCheckIn(ordinal, scheduleId, percent) },

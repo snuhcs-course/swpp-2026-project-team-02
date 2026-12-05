@@ -1,12 +1,12 @@
 package com.swpp.licenseplanner.data
 
 import com.swpp.licenseplanner.data.model.StudyPlanResponse
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.SessionPlan
 import com.swpp.licenseplanner.data.model.AssessmentResults
 import com.swpp.licenseplanner.data.model.ScheduleRow
 import com.swpp.licenseplanner.data.model.StudyPlanRequest
 import com.swpp.licenseplanner.data.model.TimeWindow
-import com.swpp.licenseplanner.domain.CERTIFICATION_ID
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -18,8 +18,8 @@ class CarriedPlanBytesTest {
 
     @Test fun theHttpsScopeReadsTheSslipScopeUntilItSavesItsOwnSnapshot() = runTest {
         assertEquals(old, PlanStorageScope.predecessor(new))
-        val request = StudyPlanRequest(CERTIFICATION_ID, "2026/10/05/00/00", "2026/11/16/00/00", "intermediate",
-            AssessmentResults(CERTIFICATION_ID, emptyList()), 1, mapOf("monday" to listOf(TimeWindow("18:00", "20:00"))))
+        val request = StudyPlanRequest(Certifications.all.first().id, "2026/10/05/00/00", "2026/11/16/00/00", "intermediate",
+            AssessmentResults(Certifications.all.first().id, emptyList()), 1, mapOf("monday" to listOf(TimeWindow("18:00", "20:00"))))
         val rows = listOf(ScheduleRow("study-1", "2026/10/05/18/00", "2026/10/05/19/00", "함수"))
         val plan = SessionPlan(1, request, false, StudyPlanResponse(rows, "csv", null, "a.csv"), "a.csv")
         val earlier = MemoryPlanBytes(PlanSnapshotCodec.encode(PlanSnapshot(listOf(plan)), old).encodeToByteArray())

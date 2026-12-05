@@ -44,19 +44,19 @@ class ScoringTest {
 
     @Test
     fun knownLabelsAreKeptAndUnmappedIdsAreUnclassified() {
-        assertEquals("스프레드시트 기본", LocalTopics.labelFor(1))
-        assertEquals("함수와 데이터 관리", LocalTopics.labelFor(2))
-        assertEquals("함수와 데이터 관리", LocalTopics.labelFor(3))
-        assertEquals("차트와 분석", LocalTopics.labelFor(4))
-        assertEquals("스프레드시트 기본", LocalTopics.labelFor(5))
-        assertEquals("컴퓨터 시스템 활용", LocalTopics.labelFor(6))
-        assertEquals("인터넷 자료 활용", LocalTopics.labelFor(9))
-        assertEquals("컴퓨터 시스템 보호", LocalTopics.labelFor(13))
-        assertEquals("스프레드시트 기본", LocalTopics.labelFor(15))
-        assertEquals("페이지 설정과 인쇄", LocalTopics.labelFor(17))
-        assertEquals("매크로 활용", LocalTopics.labelFor(18))
-        assertEquals("미분류 예시 문항", LocalTopics.labelFor(19))
-        assertEquals("미분류 예시 문항", LocalTopics.labelFor(42))
+        assertEquals("스프레드시트 기본", LocalTopics.labelFor(Certifications.all.first().id, 1))
+        assertEquals("함수와 데이터 관리", LocalTopics.labelFor(Certifications.all.first().id, 2))
+        assertEquals("함수와 데이터 관리", LocalTopics.labelFor(Certifications.all.first().id, 3))
+        assertEquals("차트와 분석", LocalTopics.labelFor(Certifications.all.first().id, 4))
+        assertEquals("스프레드시트 기본", LocalTopics.labelFor(Certifications.all.first().id, 5))
+        assertEquals("컴퓨터 시스템 활용", LocalTopics.labelFor(Certifications.all.first().id, 6))
+        assertEquals("인터넷 자료 활용", LocalTopics.labelFor(Certifications.all.first().id, 9))
+        assertEquals("컴퓨터 시스템 보호", LocalTopics.labelFor(Certifications.all.first().id, 13))
+        assertEquals("스프레드시트 기본", LocalTopics.labelFor(Certifications.all.first().id, 15))
+        assertEquals("페이지 설정과 인쇄", LocalTopics.labelFor(Certifications.all.first().id, 17))
+        assertEquals("매크로 활용", LocalTopics.labelFor(Certifications.all.first().id, 18))
+        assertEquals("미분류 예시 문항", LocalTopics.labelFor(Certifications.all.first().id, 19))
+        assertEquals("미분류 예시 문항", LocalTopics.labelFor(Certifications.all.first().id, 42))
     }
 
     @Test
@@ -64,8 +64,8 @@ class ScoringTest {
         // 컴퓨터 일반 answered UNKNOWN; 1 of 2 points in 함수와 데이터 관리 and a wrong chart answer.
         val answers = questions.associate { it.id to it.correctAnswer } +
             (6..14).associateWith { UNKNOWN_KEY } + mapOf(3 to UNKNOWN_KEY, 4 to "B")
-        val scores = Scoring.topicScores(questions, answers)
-        assertEquals(LocalTopics.catalogOrder.dropLast(1), scores.map { it.topic })
+        val scores = Scoring.topicScores(Certifications.all.first().id, questions, answers)
+        assertEquals(LocalTopics.catalogOrder(Certifications.all.first().id).dropLast(1), scores.map { it.topic })
         val byTopic = scores.associateBy { it.topic }
         assertEquals(TopicScore("컴퓨터 시스템 활용", 0.0, 3.0), byTopic["컴퓨터 시스템 활용"])
         assertEquals(TopicScore("인터넷 자료 활용", 0.0, 4.0), byTopic["인터넷 자료 활용"])
@@ -80,11 +80,11 @@ class ScoringTest {
 
     @Test
     fun threeQuestionSetWithNewIdAndScoreTwo() {
-        val loaded = QuestionAdapter.parse(TestFixtures.threeQuestionJson(), CERTIFICATION_ID)
+        val loaded = QuestionAdapter.parse(TestFixtures.threeQuestionJson(), Certifications.all.first().id)
         assertEquals(listOf(2, 42, 4), loaded.map { it.id })
         val answers = mapOf(2 to UNKNOWN_KEY, 42 to "C", 4 to "A")
         assertTrue(Scoring.allAnswered(loaded, answers))
-        val scores = Scoring.topicScores(loaded, answers)
+        val scores = Scoring.topicScores(Certifications.all.first().id, loaded, answers)
         // Catalog order, unclassified last; the unmapped question's 2/2 is included.
         assertEquals(
             listOf(

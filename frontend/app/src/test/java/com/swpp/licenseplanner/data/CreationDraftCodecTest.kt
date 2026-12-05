@@ -6,7 +6,7 @@ import com.swpp.licenseplanner.data.model.ScheduleRow
 import com.swpp.licenseplanner.data.model.StudyPlanRequest
 import com.swpp.licenseplanner.data.model.StudyPlanResponse
 import com.swpp.licenseplanner.data.model.TimeWindow
-import com.swpp.licenseplanner.domain.CERTIFICATION_ID
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.CreationDraft
 import com.swpp.licenseplanner.domain.CreationStep
 import com.swpp.licenseplanner.domain.CurrentLevel
@@ -45,11 +45,11 @@ class CreationDraftCodecTest {
     private val demo = PlanStorageScope.of(demo = true, apiBaseUrl = "")
 
     private val request = StudyPlanRequest(
-        certificationId = CERTIFICATION_ID,
+        certificationId = Certifications.all.first().id,
         preparationStart = "2026/10/05/00/00",
         examDate = "2026/11/16/00/00",
         selfAssessment = "intermediate",
-        assessmentResults = AssessmentResults(CERTIFICATION_ID, listOf(AssessmentResult(1, "합계 함수는?", mapOf("A" to "=COUNT", "B" to "=SUM"), "B", "B", true, 1.0))),
+        assessmentResults = AssessmentResults(Certifications.all.first().id, listOf(AssessmentResult(1, "합계 함수는?", mapOf("A" to "=COUNT", "B" to "=SUM"), "B", "B", true, 1.0))),
         studyDaysPerWeek = 1,
         weeklyAvailability = mapOf("monday" to listOf(TimeWindow("18:00", durationMinutes = 60))),
     )
@@ -72,7 +72,7 @@ class CreationDraftCodecTest {
     )
     private val start = LocalDate.of(2026, 11, 18)
     private val form = PlanFormState(
-        certificationId = CERTIFICATION_ID,
+        certificationId = Certifications.all.first().id,
         preparationStart = start,
         examDate = LocalDate.of(2026, 12, 15),
         level = CurrentLevel.ADVANCED,
@@ -134,7 +134,7 @@ class CreationDraftCodecTest {
         val fresh = PlanFormState(preparationStart = start)
         val drafts = mapOf(
             "fresh defaults" to CreationDraft(fresh, CreationStep.CERTIFICATION),
-            "dates without exam" to CreationDraft(fresh.copy(certificationId = CERTIFICATION_ID), CreationStep.DATES),
+            "dates without exam" to CreationDraft(fresh.copy(certificationId = Certifications.all.first().id), CreationStep.DATES),
             "exam before start" to draft.copy(form = form.copy(examDate = start.minusDays(5)), step = CreationStep.DATES),
             "no level" to draft.copy(form = form.copy(level = null), step = CreationStep.LEVEL),
             "questions not loaded" to CreationDraft(form.copy(questions = emptyList(), answers = emptyMap()), CreationStep.QUESTIONS),

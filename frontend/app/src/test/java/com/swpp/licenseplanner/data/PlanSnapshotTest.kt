@@ -8,8 +8,8 @@ import com.swpp.licenseplanner.data.model.ScheduleRow
 import com.swpp.licenseplanner.data.model.StudyPlanRequest
 import com.swpp.licenseplanner.data.model.StudyPlanResponse
 import com.swpp.licenseplanner.data.model.TimeWindow
-import com.swpp.licenseplanner.domain.CERTIFICATION_ID
 import com.swpp.licenseplanner.domain.CarriedWork
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.CreationStep
 import com.swpp.licenseplanner.domain.FollowUpLink
 import com.swpp.licenseplanner.domain.FollowUpPending
@@ -53,12 +53,12 @@ class PlanSnapshotTest {
     private val wednesdayWindows = mapOf("wednesday" to listOf(TimeWindow("18:00", "19:00")))
 
     private fun request(windows: Map<String, List<TimeWindow>>) = StudyPlanRequest(
-        certificationId = CERTIFICATION_ID,
+        certificationId = Certifications.all.first().id,
         preparationStart = "2026/10/05/00/00",
         examDate = "2026/11/16/00/00",
         selfAssessment = "intermediate",
         assessmentResults = AssessmentResults(
-            CERTIFICATION_ID,
+            Certifications.all.first().id,
             listOf(
                 AssessmentResult(1, "합계 함수는?", mapOf("A" to "=COUNT", "B" to "=SUM"), "B", "B", true, 1.0),
                 AssessmentResult(2, "새 문항", mapOf("A" to "가", "B" to "나"), "A", "unknown", false, 1.5),

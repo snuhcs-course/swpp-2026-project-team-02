@@ -5,7 +5,7 @@ import com.swpp.licenseplanner.data.model.ScheduleRow
 import com.swpp.licenseplanner.data.model.StudyPlanRequest
 import com.swpp.licenseplanner.data.model.StudyPlanResponse
 import com.swpp.licenseplanner.data.model.TimeWindow
-import com.swpp.licenseplanner.domain.CERTIFICATION_ID
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.PlanRecovery
 import com.swpp.licenseplanner.domain.SessionPlan
 import com.swpp.licenseplanner.ui.PlanStorage
@@ -17,8 +17,8 @@ import org.junit.Test
 
 class SavedPlanStatusTest {
     private val request = StudyPlanRequest(
-        CERTIFICATION_ID, "2026/10/05/00/00", "2026/11/16/00/00", "beginner",
-        AssessmentResults(CERTIFICATION_ID, emptyList()), 1, mapOf("monday" to listOf(TimeWindow("18:00", "20:00"))),
+        Certifications.all.first().id, "2026/10/05/00/00", "2026/11/16/00/00", "beginner",
+        AssessmentResults(Certifications.all.first().id, emptyList()), 1, mapOf("monday" to listOf(TimeWindow("18:00", "20:00"))),
     )
     private val rows = listOf(ScheduleRow("study-1", "2026/10/05/18/00", "2026/10/05/19/00", "함수"))
     private fun plan(ordinal: Int) = SessionPlan(ordinal, request, false, StudyPlanResponse(rows), "plan.csv")

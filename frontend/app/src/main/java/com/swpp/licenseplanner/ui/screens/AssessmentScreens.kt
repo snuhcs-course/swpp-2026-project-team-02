@@ -137,7 +137,7 @@ fun QuestionsScreen(
                 SecondaryButton("이전으로", onExit)
             }
             !loaded || question == null -> LoadingBlock("예시 문항을 불러오는 중이에요")
-            else -> CreationQuestion(question, index, questions.size, LocalTopics.labelFor(question.id), selected, onAnswer)
+            else -> CreationQuestion(question, index, questions.size, LocalTopics.labelFor(form.certificationId, question.id), selected, onAnswer)
         }
     }
 }
@@ -254,7 +254,7 @@ fun ResultsScreen(form: PlanFormState, onBack: () -> Unit, onContinue: () -> Uni
             "진단에서 점수가 낮은 단원을 먼저 학습하도록 구성해요.")
         CreationSection("단원별 점수", "단원별 예시 문항 점수예요. 공부 계획의 단원 구분은 이 결과와 다를 수 있어요.") {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                for (score in Scoring.topicScores(questions, form.answers)) {
+                for (score in Scoring.topicScores(form.certificationId, questions, form.answers)) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(score.topic, fontSize = 12.sp, color = CreationInk, modifier = Modifier.weight(1f))

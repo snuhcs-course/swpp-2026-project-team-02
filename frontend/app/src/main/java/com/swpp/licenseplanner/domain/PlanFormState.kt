@@ -3,9 +3,6 @@ package com.swpp.licenseplanner.domain
 import com.swpp.licenseplanner.data.model.ScheduleRow
 import java.time.LocalDate
 
-const val CERTIFICATION_ID = "computer_specialist_level_2"
-const val CERTIFICATION_NAME = "컴퓨터활용능력 2급"
-
 /** Everything the input flow collects. Immutable; the ViewModel replaces it. */
 data class PlanFormState(
     val certificationId: String? = null,

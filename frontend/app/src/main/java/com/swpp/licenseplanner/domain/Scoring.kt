@@ -28,16 +28,17 @@ object Scoring {
         else QuestionResult.Wrong("$answer. ${choices.getValue(answer)}", correct)
     }
 
-    /** Earned/possible totals by local label, in [LocalTopics.catalogOrder]. */
-    fun topicScores(questions: List<Question>, answers: Map<Int, String>): List<TopicScore> {
+    /** Earned/possible totals by local label, in [LocalTopics.catalogOrder] for [certificationId]. */
+    fun topicScores(certificationId: String?, questions: List<Question>, answers: Map<Int, String>): List<TopicScore> {
         val totals = LinkedHashMap<String, DoubleArray>()
+        val order = LocalTopics.catalogOrder(certificationId)
         for (question in questions) {
-            val sums = totals.getOrPut(LocalTopics.labelFor(question.id)) { DoubleArray(2) }
+            val sums = totals.getOrPut(LocalTopics.labelFor(certificationId, question.id)) { DoubleArray(2) }
             sums[0] += earned(question, answers[question.id])
             sums[1] += question.possibleScore
         }
         return totals.entries
-            .sortedBy { LocalTopics.catalogOrder.indexOf(it.key) }
+            .sortedBy { order.indexOf(it.key) }
             .map { TopicScore(it.key, it.value[0], it.value[1]) }
     }
 

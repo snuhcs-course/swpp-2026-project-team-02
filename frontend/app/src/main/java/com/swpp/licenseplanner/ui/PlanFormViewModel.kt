@@ -790,7 +790,11 @@ class PlanFormViewModel(
         if (_keepFeedback.value?.save != MoveSave.Saving) _keepFeedback.value = null
     }
 
-    fun selectCertification(id: String) = edit(CreationStep.CERTIFICATION) { it.copy(certificationId = id) }
+    /** A different certification discards the loaded questions and answers; dates, level and availability stay. */
+    fun selectCertification(id: String) = edit(CreationStep.CERTIFICATION) {
+        if (it.certificationId == id) it.copy(certificationId = id)
+        else it.copy(certificationId = id, questions = emptyList(), answers = emptyMap())
+    }
     fun setPreparationStart(date: LocalDate) = editDates { it.copy(preparationStart = date) }
     fun setExamDate(date: LocalDate) = editDates { it.copy(examDate = date) }
     fun setLevel(level: CurrentLevel) = edit(CreationStep.LEVEL) { it.copy(level = level) }
@@ -2855,7 +2859,7 @@ class PlanFormViewModel(
     fun startCalendarExport(ordinal: Int): Boolean {
         val plan = plan(ordinal) ?: return false
         if (deleting || currentExportBlock(plan) != null) return false
-        val events = CalendarExport.events(plan.current.schedules, plan.ordinal, plan.isDemo)
+        val events = CalendarExport.events(plan.current.schedules, plan.ordinal, plan.isDemo, plan.original.certificationId)
         val phase = if (events == null) CalendarExportPhase.InvalidRows else CalendarExportPhase.RequestingPermission
         _calendarExport.value = CalendarExportState(nextExportId++, ExportSource(plan.ordinal, plan.isDemo, events.orEmpty(), plan), phase)
         if (events != null) startTask(TrackedTask.CalendarExport)
@@ -2933,7 +2937,7 @@ class PlanFormViewModel(
         val source = state.source
         val plan = plan(source.planOrdinal)
         val eligible = plan != null && currentExportBlock(plan, ownExport = state.id) == null &&
-            CalendarExport.events(plan.current.schedules, plan.ordinal, plan.isDemo) == source.events
+            CalendarExport.events(plan.current.schedules, plan.ordinal, plan.isDemo, plan.original.certificationId) == source.events
         if (!eligible) {
             val outcome = CalendarWriteOutcome.NotStarted(ExportNotStarted.PlanUnavailable)
             _calendarExport.value = state.copy(phase = CalendarExportPhase.Finished(destination, outcome))

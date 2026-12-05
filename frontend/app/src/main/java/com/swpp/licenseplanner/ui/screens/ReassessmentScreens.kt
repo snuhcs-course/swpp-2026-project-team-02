@@ -22,7 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.swpp.licenseplanner.data.ApiError
 import com.swpp.licenseplanner.data.model.ScheduleRow
-import com.swpp.licenseplanner.domain.CERTIFICATION_NAME
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.ReassessmentPreview
 import com.swpp.licenseplanner.domain.Scoring
 import com.swpp.licenseplanner.domain.Weekday
@@ -179,7 +179,7 @@ fun ReassessmentScreen(
             SecondaryButton("계획으로 돌아가기", onClose, enabled = storage != PlanStorage.Saving)
         }
         else -> AppScreen("다시 진단하기", navIcon = NavIcon.Close, onNav = onClose) {
-            Heading("${state.source.displayName} · $CERTIFICATION_NAME")
+            Heading("${state.source.displayName} · ${Certifications.nameFor(state.source.original.certificationId)}")
             when (state) {
                 is ReassessmentState.Loading -> LoadingBlock("예시 문항을 불러오는 중이에요")
                 is ReassessmentState.LoadFailure -> {
@@ -249,7 +249,7 @@ private fun ReassessmentQuiz(
             secondary = if (index > 0) ("이전 문항" to { onShowQuestion(index - 1) }) else null,
         ),
     ) {
-        CreationCertLabel("${state.source.displayName} · $CERTIFICATION_NAME")
+        CreationCertLabel("${state.source.displayName} · ${Certifications.nameFor(state.source.original.certificationId)}")
         CreationQuestion(item.question, index, state.questions.size, item.topic, selected, onAnswer)
     }
 }
@@ -312,7 +312,7 @@ private fun ReassessmentShell(
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
     AppScreen(title, navIcon = if (onNav == null) null else NavIcon.Back, onNav = onNav ?: {}) {
-        Heading("${state.source.displayName} · $CERTIFICATION_NAME")
+        Heading("${state.source.displayName} · ${Certifications.nameFor(state.source.original.certificationId)}")
         if (state.source.isDemo) Note("로컬 시연 계산 · 서버나 AI를 사용하지 않아요.")
         content()
     }
@@ -337,7 +337,7 @@ private fun ReassessmentPreviewScreen(
             SecondaryButton("바꾸지 않기", onClose)
         },
     ) {
-        Heading("${state.source.displayName} · $CERTIFICATION_NAME")
+        Heading("${state.source.displayName} · ${Certifications.nameFor(state.source.original.certificationId)}")
         if (state.source.isDemo) Note("로컬 시연 계산 · 서버나 AI를 사용하지 않아요.")
         Text("바꿀 수 있는 남은 공부 ${preview.totalMinutes}분", style = MaterialTheme.typography.titleMedium, color = Ink)
         preview.rationale?.takeIf { it.isNotBlank() }?.let { reason ->

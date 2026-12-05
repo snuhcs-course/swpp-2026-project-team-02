@@ -1,5 +1,6 @@
 package com.swpp.licenseplanner.data
 
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.Question
 
 /**
@@ -10,7 +11,7 @@ import com.swpp.licenseplanner.domain.Question
  * official exam questions or a validated diagnostic. Live builds never include this file.
  */
 object DemoQuestionFixture {
-    val questions: List<Question> = listOf(
+    private val computerSpecialistLevel2: List<Question> = listOf(
         Question(
             id = 1,
             prompt = "셀 주소 A1을 수식에서 고정 참조로 사용하려면 어떻게 표시하나요?",
@@ -137,5 +138,10 @@ object DemoQuestionFixture {
             correctAnswer = "B",
             possibleScore = 1.0,
         ),
+    )
+
+    /** Onboarding examples by certification ID; an ID with no entry has no demo questions. */
+    val byCertification: Map<String, List<Question>> = mapOf(
+        Certifications.all.first().id to computerSpecialistLevel2,
     )
 }

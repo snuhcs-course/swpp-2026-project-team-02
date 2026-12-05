@@ -27,8 +27,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import com.swpp.licenseplanner.domain.CERTIFICATION_ID
-import com.swpp.licenseplanner.domain.CERTIFICATION_NAME
+import com.swpp.licenseplanner.domain.Certification
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.CurrentLevel
 import com.swpp.licenseplanner.domain.PlanFormState
 import com.swpp.licenseplanner.domain.Validation
@@ -47,23 +47,25 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 
-/** The only supported certification; continue stays disabled until it is selected. */
+/** Lists the catalog; continue stays disabled until a listed certification is selected. */
 @Composable
 fun CertificationScreen(
     form: PlanFormState, onSelect: (String) -> Unit, onBack: () -> Unit, onContinue: () -> Unit, onClose: (() -> Unit)? = null,
 ) {
-    val selected = form.certificationId == CERTIFICATION_ID
+    val anySelected = Certifications.byId(form.certificationId) != null
     CreationFrame(
         stage = CreationStage.Certificate,
         title = "어떤 자격증을 준비하나요?",
         description = "목표 자격증을 하나 선택해주세요.",
         onBack = onBack, onClose = onClose,
-        action = CreationAction("다음", enabled = selected, onClick = onContinue,
+        action = CreationAction("다음", enabled = anySelected, onClick = onContinue,
             error = null, note = null),
     ) {
-        CreationChoice(selected = selected, onClick = { onSelect(CERTIFICATION_ID) }, title = CERTIFICATION_NAME,
-            overline = "국가기술자격 · 필기", body = "컴퓨터 일반, 스프레드시트 일반 · 객관식 40문항, 40분", symbol = "▤")
-        Text("지금은 컴퓨터활용능력 2급 필기만 지원해요. 진단 결과를 바탕으로 학습 순서를 구성해요.",
+        Certifications.all.forEach { entry ->
+            CreationChoice(selected = form.certificationId == entry.id, onClick = { onSelect(entry.id) }, title = entry.name,
+                overline = entry.cardOverline, body = entry.cardBody, symbol = entry.cardSymbol)
+        }
+        Text(Certifications.supportNote,
             Modifier.padding(top = 6.dp), fontSize = 12.sp, lineHeight = 20.sp, color = CreationMuted)
     }
 }
@@ -84,17 +86,18 @@ fun DatesScreen(
     onClose: (() -> Unit)? = null,
 ) {
     var picking by rememberSaveable { mutableStateOf<String?>(null) }
+    val certification = form.certification()
     val days = form.preparationDays
     CreationFrame(
         stage = CreationStage.Schedule,
         title = "언제 시험을 보나요?",
-        description = "준비 시작일과 필기 시험일을 정해주세요. 시험 전날까지 학습 일정을 만들어요.",
+        description = "준비 시작일과 ${certification.examDateLabel}을 정해주세요. 시험 전날까지 학습 일정을 만들어요.",
         onBack = onBack, onClose = onClose,
         action = CreationAction("다음", enabled = days != null, onClick = onContinue, note = null),
     ) {
-        CreationSection("준비 기간", "이 앱은 필기 시험 준비만 다뤄요. 실기 준비는 포함하지 않아요.") {
+        CreationSection("준비 기간", certification.scopeNote) {
             CreationDateField("준비 시작일", form.preparationStart) { picking = START }
-            CreationDateField("필기 시험일", form.examDate) { picking = EXAM }
+            CreationDateField(certification.examDateLabel, form.examDate) { picking = EXAM }
             val error = form.datesError
             val period = Validation.periodText(form.preparationStart, form.examDate, today)
             Spacer(Modifier.height(14.dp))
@@ -106,14 +109,11 @@ fun DatesScreen(
                     period.untilExam?.let { Text(it, fontSize = 12.sp, color = Color(0xFF5F6F63)) }
                 }
                 form.examDate != null && error != null -> Text(error, fontSize = 12.sp, color = Color(0xFFC23039))
-                else -> Text("필기 시험일을 고르면 준비 기간을 알려 드려요.", fontSize = 11.sp, color = Color(0xFF999999))
+                else -> Text("${certification.examDateLabel}을 고르면 준비 기간을 알려 드려요.", fontSize = 11.sp, color = Color(0xFF999999))
             }
         }
-        CreationSection("필기 시험 안내") {
-            InfoRow("과목", "컴퓨터 일반, 스프레드시트 일반")
-            InfoRow("형식", "객관식 40문항, 40분")
-            InfoRow("합격 기준", "평균 60점 이상, 과목별 40점 이상")
-            InfoRow("시험일", "상시 (CBT), 원하는 회차 접수")
+        CreationSection(certification.examInfoTitle) {
+            certification.examInfo.forEach { (label, value) -> InfoRow(label, value) }
         }
     }
     when (picking) {
@@ -123,6 +123,9 @@ fun DatesScreen(
         }
     }
 }
+
+/** The form's catalog entry; the dates step is only reached after a listed certification is chosen. */
+private fun PlanFormState.certification(): Certification = Certifications.byId(certificationId) ?: Certifications.all.first()
 
 private const val START = "start"
 private const val EXAM = "exam"
@@ -135,6 +138,7 @@ private const val EXAM = "exam"
 fun ExamDateEditScreen(form: PlanFormState, onBack: () -> Unit, onConfirm: (LocalDate) -> Unit) {
     var draftDay by rememberSaveable { mutableStateOf(form.examDate?.toEpochDay()) }
     var picking by rememberSaveable { mutableStateOf(false) }
+    val certification = form.certification()
     val draft = draftDay?.let(LocalDate::ofEpochDay)
     val error = Validation.datesError(form.preparationStart, draft)
     CreationFrame(
@@ -145,8 +149,8 @@ fun ExamDateEditScreen(form: PlanFormState, onBack: () -> Unit, onConfirm: (Loca
         action = CreationAction("변경한 날짜로 계획 확인", enabled = error == null, onClick = { if (draft != null) onConfirm(draft) },
             note = "모의고사를 다시 풀지 않아요"),
     ) {
-        CreationSection("필기 시험일") {
-            CreationDateField("필기 시험일", draft) { picking = true }
+        CreationSection(certification.examDateLabel) {
+            CreationDateField(certification.examDateLabel, draft) { picking = true }
             if (draft != null && error != null) Text(error, Modifier.padding(top = 10.dp), fontSize = 12.sp, color = Color(0xFFC23039))
         }
     }
@@ -191,14 +195,14 @@ fun LevelScreen(
     CreationFrame(
         stage = CreationStage.Diagnosis,
         title = "지금 실력을 확인해볼까요?",
-        description = "엑셀은 어느 정도 다뤄 봤나요? 고른 설명은 자기 평가 문장으로 계획 요청에 함께 보내요.",
+        description = Certifications.byId(form.certificationId)?.levelPrompt.orEmpty(),
         onBack = onBack, onClose = onClose,
         action = CreationAction("예시 문항 풀기", enabled = form.level != null, onClick = onContinue, note = null),
     ) {
-        CreationCertLabel(CERTIFICATION_NAME)
+        CreationCertLabel(Certifications.nameFor(form.certificationId))
         CurrentLevel.entries.forEachIndexed { index, level ->
             CreationChoice(selected = form.level == level, onClick = { onSelect(level) }, title = level.label,
-                body = level.selfAssessment, symbol = "${index + 1}")
+                body = Certifications.selfAssessment(form.certificationId, level).orEmpty(), symbol = "${index + 1}")
         }
     }
 }

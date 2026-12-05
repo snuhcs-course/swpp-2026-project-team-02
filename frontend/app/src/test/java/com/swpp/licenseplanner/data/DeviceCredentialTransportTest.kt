@@ -4,7 +4,7 @@ import androidx.core.util.AtomicFile
 import com.swpp.licenseplanner.TestFixtures
 import com.swpp.licenseplanner.data.model.ScheduleRow
 import com.swpp.licenseplanner.data.model.StudyPlanRequest
-import com.swpp.licenseplanner.domain.CERTIFICATION_ID
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.RemainingStudy
 import com.swpp.licenseplanner.domain.RemainingStudyFixtures
 import com.swpp.licenseplanner.ui.developerMessage
@@ -78,7 +78,7 @@ class DeviceCredentialTransportTest {
     /** Every live request kind, each on its own repository built from [client]. */
     private fun sendEveryKind(client: OkHttpClient): List<ApiError> = runBlocking {
         listOf(
-            (LiveQuestionRepository(base, client).load(CERTIFICATION_ID) as QuestionOutcome.Failure).error,
+            (LiveQuestionRepository(base, client).load(Certifications.all.first().id) as QuestionOutcome.Failure).error,
             (LivePlanningRepository(base, client).generate(generation) as PlanOutcome.Failure).error,
             (LiveAdjustmentRepository(base, client).adjust(automatic) as AdjustmentOutcome.Failure).error,
             (LiveAdjustmentRepository(base, client).adjust(manual) as AdjustmentOutcome.Failure).error,
@@ -99,7 +99,7 @@ class DeviceCredentialTransportTest {
             listOf("GET", "POST", "POST", "POST", "POST", "GET"),
             recorded.map { it.method },
         )
-        assertEquals("/api/v1/certifications/$CERTIFICATION_ID/questions", recorded[0].path)
+        assertEquals("/api/v1/certifications/${Certifications.all.first().id}/questions", recorded[0].path)
         assertTrue(recorded[5].path!!.startsWith("/api/v1/study-plans?schedule_csv_file="))
         recorded.forEach { assertCarries(it, token) }
         errors.forEach { assertFalse(it.developerMessage().contains(token)) }
@@ -108,7 +108,7 @@ class DeviceCredentialTransportTest {
     @Test fun aReopenedStoreSendsTheSameTokenAfterRestart() {
         val first = storeIn(folder.root)
         server.enqueue(failing())
-        runBlocking { LiveQuestionRepository(base, client(first)).load(CERTIFICATION_ID) }
+        runBlocking { LiveQuestionRepository(base, client(first)).load(Certifications.all.first().id) }
         val token = first.token()
         assertCarries(take(), token)
 
@@ -138,7 +138,7 @@ class DeviceCredentialTransportTest {
             DeviceTokenSource { "A".repeat(64) },
         )
         for (tokens in sources) {
-            val outcome = runBlocking { LiveQuestionRepository(base, client(tokens)).load(CERTIFICATION_ID) }
+            val outcome = runBlocking { LiveQuestionRepository(base, client(tokens)).load(Certifications.all.first().id) }
             assertEquals(QuestionOutcome.Failure(ApiError.DeviceTokenUnavailable), outcome)
         }
         assertEquals(0, server.requestCount)
@@ -149,7 +149,7 @@ class DeviceCredentialTransportTest {
         server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "/api/v1/moved/questions"))
         server.enqueue(MockResponse().setBody(TestFixtures.publicResponseJson()))
 
-        val outcome = runBlocking { LiveQuestionRepository(base, client(store)).load(CERTIFICATION_ID) }
+        val outcome = runBlocking { LiveQuestionRepository(base, client(store)).load(Certifications.all.first().id) }
 
         assertTrue(outcome is QuestionOutcome.Loaded)
         val token = store.token()
@@ -166,7 +166,7 @@ class DeviceCredentialTransportTest {
         server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", other.url("/api/v1/questions")))
 
         val generated = runBlocking { LivePlanningRepository(base, client(store)).generate(generation) }
-        val questions = runBlocking { LiveQuestionRepository(base, client(store)).load(CERTIFICATION_ID) }
+        val questions = runBlocking { LiveQuestionRepository(base, client(store)).load(Certifications.all.first().id) }
 
         val token = store.token()
         assertCarries(take(), token)
@@ -188,7 +188,7 @@ class DeviceCredentialTransportTest {
         )
         server.enqueue(MockResponse().setBody(TestFixtures.publicResponseJson()))
 
-        val outcome = runBlocking { LiveQuestionRepository(base, client(store)).load(CERTIFICATION_ID) }
+        val outcome = runBlocking { LiveQuestionRepository(base, client(store)).load(Certifications.all.first().id) }
 
         assertTrue(outcome is QuestionOutcome.Failure)
         assertCarries(take(), store.token())

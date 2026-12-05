@@ -1,5 +1,6 @@
 package com.swpp.licenseplanner.ui
 
+import com.swpp.licenseplanner.domain.Certifications
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonObject
@@ -31,7 +32,6 @@ import com.swpp.licenseplanner.data.model.ScheduleRow
 import com.swpp.licenseplanner.data.model.StudyPlanRequest
 import com.swpp.licenseplanner.data.model.StudyPlanResponse
 import com.swpp.licenseplanner.data.model.TimeWindow
-import com.swpp.licenseplanner.domain.CERTIFICATION_ID
 import com.swpp.licenseplanner.domain.CurrentLevel
 import com.swpp.licenseplanner.domain.ManualMoveRejection
 import com.swpp.licenseplanner.domain.PlanRecovery
@@ -182,7 +182,7 @@ class PlanPersistenceViewModelTest {
         val vm = PlanFormViewModel(FakeQuestions(), planning, adjustment, LocalDate.of(2026, 10, 5), store,
         calendarReadRepository = ClearCalendarForTest,
     ).apply {
-            selectCertification(CERTIFICATION_ID)
+            selectCertification(Certifications.all.first().id)
             setExamDate(LocalDate.of(2026, 11, 16))
             setLevel(CurrentLevel.INTERMEDIATE)
             loadQuestions()

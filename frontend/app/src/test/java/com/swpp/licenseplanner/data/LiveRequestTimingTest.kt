@@ -6,7 +6,7 @@ import com.swpp.licenseplanner.data.model.StudyPlanRequest
 import com.swpp.licenseplanner.diagnostics.RecordingSink
 import com.swpp.licenseplanner.diagnostics.TaskTelemetry
 import com.swpp.licenseplanner.diagnostics.assertAllowlisted
-import com.swpp.licenseplanner.domain.CERTIFICATION_ID
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.RemainingStudy
 import com.swpp.licenseplanner.domain.RemainingStudyFixtures
 import kotlinx.coroutines.Dispatchers
@@ -82,7 +82,7 @@ class LiveRequestTimingTest {
 
     @Test fun everyLiveCallIsTimedOnceUnderItsOwnOperation() = runBlocking {
         repeat(10) { enqueue(500, error("INTERNAL_ERROR", "x")) }
-        LiveQuestionRepository(base, client(), requests = telemetry).load(CERTIFICATION_ID)
+        LiveQuestionRepository(base, client(), requests = telemetry).load(Certifications.all.first().id)
         planning().generate(request)
         adjustment().adjust(autoMove)
         adjustment().adjust(manualMove)
@@ -90,7 +90,7 @@ class LiveRequestTimingTest {
         adjustment().delete(file)
         LiveRemainingStudyRepository(base, client(), requests = telemetry).replan(remaining)
         val reassess = LiveReassessmentRepository(base, client(), requests = telemetry)
-        reassess.questions(CERTIFICATION_ID)
+        reassess.questions(Certifications.all.first().id)
         reassess.preview(reassessment)
         // A commit needs the signed preview token, or it is rejected before any request is sent.
         reassess.commit(reassessment.copy(previewToken = "signed-test-preview"), rows)

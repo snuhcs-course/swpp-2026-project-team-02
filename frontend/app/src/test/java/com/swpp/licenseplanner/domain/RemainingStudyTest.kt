@@ -7,8 +7,8 @@ import java.time.LocalDateTime
 
 internal object RemainingStudyFixtures {
     val now: LocalDateTime = LocalDateTime.of(2026, 11, 16, 17, 0)
-    val original = StudyPlanRequest(CERTIFICATION_ID, "2026/11/09/00/00", "2026/11/30/00/00", "beginner",
-        AssessmentResults(CERTIFICATION_ID, emptyList()), 7,
+    val original = StudyPlanRequest(Certifications.all.first().id, "2026/11/09/00/00", "2026/11/30/00/00", "beginner",
+        AssessmentResults(Certifications.all.first().id, emptyList()), 7,
         Weekday.entries.associate { it.key to listOf(TimeWindow("18:00", durationMinutes = 240)) })
     fun row(id: Int, start: String = "2026/11/16/18/00", end: String = "2026/11/16/19/00") =
         ScheduleRow("study-$id", start, end, "함수, \"복습\"\n다음")

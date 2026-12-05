@@ -1946,6 +1946,42 @@ older servers show **서버 업데이트가 필요해요** and never substitute 
 ## Known limitations
 
 - Written exam only; practical-exam support is an open decision.
+## Adding a certification
+
+The certificate step, copy, topic labels and demo data all come from one local
+catalog, so a new exam needs these steps (no screen edits):
+
+1. **Catalog entry.** Add a `Certification` to `Certifications.all` in
+   `domain/Certifications.kt`: `id` (the backend's certification ID), `name`,
+   card copy (`cardOverline`, `cardBody`, `cardSymbol`), exam copy
+   (`examDateLabel`, `scopeNote`, `examInfoTitle`, `examInfo`, `planScopePrefix`),
+   the level step (`levelPrompt` and one `selfAssessments` sentence per
+   `CurrentLevel`; the sentence is sent in the plan request), and `exportSuffix`
+   (end of the calendar description's plan line; the export-line regex reads
+   every catalog suffix, so keep it distinct).
+2. **Topic map.** Fill `topics` (`CertificationTopics`): `byQuestionId` maps the
+   bank's onboarding question IDs to local topic labels (add label constants to
+   `LocalTopics` if needed) and `order` lists the labels, ending with
+   `LocalTopics.UNCLASSIFIED`. Question IDs that are not listed show as
+   unclassified. The labels are display assumptions, never sent to the server.
+3. **Demo fixtures** (demo flavor). Add the onboarding questions to
+   `DemoQuestionFixture.byCertification` and the reassessment questions to
+   `DemoReassessmentFixture.byCertification`, both keyed by the same ID. An ID
+   without an entry fails to load with a configuration error; demo never falls
+   back to another certification's questions.
+4. **Support note.** Update `Certifications.supportNote`, the line under the
+   certificate step's list.
+5. **Backend.** Add the plan catalog entry, selector entry, question bank and
+   bank mapping, and run the catalog consistency test, following "자격증 추가와
+   확장" in [`backend/DEVELOPER_GUIDE.md`](../backend/DEVELOPER_GUIDE.md).
+   Enable the selector entry only when the backend is ready.
+
+IDs outside the catalog are rejected: a stored draft or plan with one is not
+restored, and a plan request for one is not built (the form stays incomplete).
+Selecting a different certification clears the loaded questions and answers but
+keeps dates, level and study windows. Add JVM tests for the new topic map and
+fixtures, and run both flavors' unit tests, builds and lints (see Checks).
+
 - Physical-device evidence is limited to a few recorded single-device runs
   (see [2026-10-30–31 device report](https://github.com/snuhcs-course/swpp-2026-project-team-02/blob/6d8af7fe65295f286c881d7d6c059c4844bd633f/docs/iter3-HE/03_device_verification.md)); it is not broad
   device or reliability coverage. TalkBack support is incomplete.

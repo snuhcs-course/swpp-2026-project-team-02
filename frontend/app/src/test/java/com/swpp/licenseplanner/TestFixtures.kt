@@ -1,7 +1,7 @@
 package com.swpp.licenseplanner
 
 import com.swpp.licenseplanner.data.QuestionAdapter
-import com.swpp.licenseplanner.domain.CERTIFICATION_ID
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.CurrentLevel
 import com.swpp.licenseplanner.domain.DayAvailability
 import com.swpp.licenseplanner.domain.PlanFormState
@@ -24,7 +24,7 @@ object TestFixtures {
     fun versionSevenPlanStore(): String =
         checkNotNull(javaClass.classLoader?.getResource("plan-store-version-7.json")) { "missing fixture" }.readText()
 
-    fun publicQuestions(): List<Question> = QuestionAdapter.parse(publicResponseJson(), CERTIFICATION_ID)
+    fun publicQuestions(): List<Question> = QuestionAdapter.parse(publicResponseJson(), Certifications.all.first().id)
 
     /** The bank's original five spreadsheet questions, a fixed three-label set for workload rules. */
     fun spreadsheetFiveQuestions(): List<Question> = publicQuestions().filter { it.id in 1..5 }
@@ -54,7 +54,7 @@ object TestFixtures {
         start: LocalDate = LocalDate.of(2026, 10, 5),
         exam: LocalDate = LocalDate.of(2026, 11, 16),
     ) = PlanFormState(
-        certificationId = CERTIFICATION_ID,
+        certificationId = Certifications.all.first().id,
         preparationStart = start,
         examDate = exam,
         level = level,

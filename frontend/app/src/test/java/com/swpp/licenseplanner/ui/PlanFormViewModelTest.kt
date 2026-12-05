@@ -17,7 +17,7 @@ import com.swpp.licenseplanner.data.QuestionRepository
 import com.swpp.licenseplanner.data.model.ScheduleRow
 import com.swpp.licenseplanner.data.model.StudyPlanRequest
 import com.swpp.licenseplanner.data.model.StudyPlanResponse
-import com.swpp.licenseplanner.domain.CERTIFICATION_ID
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.CurrentLevel
 import com.swpp.licenseplanner.domain.CreationDraft
 import com.swpp.licenseplanner.domain.CreationStep
@@ -111,7 +111,7 @@ class PlanFormViewModelTest {
 
     /** Certification, dates and level chosen; questions not yet loaded. */
     private fun PlanFormViewModel.fillBeforeAssessment() {
-        selectCertification(CERTIFICATION_ID)
+        selectCertification(Certifications.all.first().id)
         setExamDate(LocalDate.of(2026, 11, 16))
         setLevel(CurrentLevel.INTERMEDIATE)
     }
@@ -189,6 +189,42 @@ class PlanFormViewModelTest {
         assertEquals(1, repo.calls)
         assertEquals(questions, vm.form.value.questions)
         assertEquals(mapOf(1 to "B", 2 to UNKNOWN_KEY), vm.form.value.answers)
+    }
+
+    @Test fun selectingADifferentCertificationClearsQuestionsAndAnswersButKeepsTheRest() = runTest(dispatcher) {
+        val vm = viewModel(FakeQuestions(QuestionOutcome.Loaded(questions)), FakePlanning())
+        vm.fillBeforeAssessment()
+        vm.loadQuestions()
+        advanceUntilIdle()
+        vm.answer(1, "B")
+        vm.setDayEnabled(Weekday.MONDAY, true)
+        val before = vm.form.value
+        assertTrue(before.questions.isNotEmpty() && before.answers.isNotEmpty())
+
+        vm.selectCertification("other_certification")
+
+        val after = vm.form.value
+        assertEquals("other_certification", after.certificationId)
+        assertTrue(after.questions.isEmpty())
+        assertTrue(after.answers.isEmpty())
+        assertEquals(before.preparationStart, after.preparationStart)
+        assertEquals(before.examDate, after.examDate)
+        assertEquals(before.level, after.level)
+        assertEquals(before.availability, after.availability)
+        assertEquals(before.availabilityOverrides, after.availabilityOverrides)
+    }
+
+    @Test fun selectingTheSameCertificationKeepsQuestionsAndAnswers() = runTest(dispatcher) {
+        val vm = viewModel(FakeQuestions(QuestionOutcome.Loaded(questions)), FakePlanning())
+        vm.fillBeforeAssessment()
+        vm.loadQuestions()
+        advanceUntilIdle()
+        vm.answer(1, "B")
+        val before = vm.form.value
+
+        vm.selectCertification(Certifications.all.first().id)
+
+        assertEquals(before, vm.form.value)
     }
 
     @Test fun generationBlockedUntilEveryLoadedQuestionIsAnswered() = runTest(dispatcher) {

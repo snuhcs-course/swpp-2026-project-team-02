@@ -1,8 +1,11 @@
 package com.swpp.licenseplanner.data
 
-/** Demo flavor: returns the bundled fixture without any network call. */
-class DemoQuestionRepository : QuestionRepository {
-    override suspend fun load(certificationId: String): QuestionOutcome {
-        return QuestionOutcome.Loaded(DemoQuestionFixture.questions)
-    }
+import com.swpp.licenseplanner.domain.Question
+
+/** Demo flavor: returns the bundled fixture for the certification without any network call. */
+class DemoQuestionRepository(
+    private val byCertification: Map<String, List<Question>> = DemoQuestionFixture.byCertification,
+) : QuestionRepository {
+    override suspend fun load(certificationId: String): QuestionOutcome =
+        byCertification[certificationId]?.let { QuestionOutcome.Loaded(it) } ?: QuestionOutcome.Failure(ApiError.Configuration)
 }

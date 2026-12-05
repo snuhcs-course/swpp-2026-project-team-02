@@ -22,7 +22,7 @@ import com.swpp.licenseplanner.data.ReloadOutcome
 import com.swpp.licenseplanner.data.model.ScheduleRow
 import com.swpp.licenseplanner.data.model.StudyPlanRequest
 import com.swpp.licenseplanner.data.model.StudyPlanResponse
-import com.swpp.licenseplanner.domain.CERTIFICATION_ID
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.CreationDraft
 import com.swpp.licenseplanner.domain.CreationStep
 import com.swpp.licenseplanner.domain.CurrentLevel
@@ -138,7 +138,7 @@ class CreationDraftViewModelTest {
 
     /** Moves through certification, dates and level to the loaded questions, as the screens do. */
     private fun TestScope.fillToQuestions(vm: PlanFormViewModel) = with(vm) {
-        selectCertification(CERTIFICATION_ID)
+        selectCertification(Certifications.all.first().id)
         reachCreationStep(CreationStep.DATES)
         setExamDate(exam)
         reachCreationStep(CreationStep.LEVEL)
@@ -215,7 +215,7 @@ class CreationDraftViewModelTest {
         assertFalse(vm.creationExitNeedsDecision())
         vm.reachCreationStep(CreationStep.DATES)
         assertFalse(vm.creationExitNeedsDecision())
-        vm.selectCertification(CERTIFICATION_ID)
+        vm.selectCertification(Certifications.all.first().id)
         assertTrue(vm.creationExitNeedsDecision())
         assertNull(disk.committed)
     }
@@ -308,7 +308,7 @@ class CreationDraftViewModelTest {
 
     @Test fun pastDatesStayForCorrectionAndAnUnselectableWeekFallsBack() = runTest(dispatcher) {
         val form = PlanFormState(
-            certificationId = CERTIFICATION_ID,
+            certificationId = Certifications.all.first().id,
             preparationStart = LocalDate.of(2026, 9, 7),
             examDate = LocalDate.of(2026, 9, 28),
         )
@@ -434,7 +434,7 @@ class CreationDraftViewModelTest {
 
     @Test fun failedSaveKeepsEarlierBytesAndRetryWritesTheSameCandidateOnce() = runTest(dispatcher) {
         val vm = open()
-        vm.selectCertification(CERTIFICATION_ID)
+        vm.selectCertification(Certifications.all.first().id)
         saveAndLeave(vm)
         val earlier = disk.committed
         val earlierDraft = vm.committedDraft.value
@@ -482,7 +482,7 @@ class CreationDraftViewModelTest {
         val gate = CompletableDeferred<Unit>()
         store.saveGates[1] = gate
         val vm = open(store = store)
-        vm.selectCertification(CERTIFICATION_ID)
+        vm.selectCertification(Certifications.all.first().id)
         assertTrue(vm.saveDraftAndExit())
         advanceUntilIdle()
         assertEquals(DraftPhase.Writing, vm.draftDecision.value?.phase)
@@ -590,7 +590,7 @@ class CreationDraftViewModelTest {
         // With nothing saved, discarding only resets the inputs.
         vm.draftDecisionHandled()
         val writes = disk.writes
-        vm.selectCertification(CERTIFICATION_ID)
+        vm.selectCertification(Certifications.all.first().id)
         assertTrue(vm.discardDraft())
         assertEquals(DraftPhase.Done, vm.draftDecision.value?.phase)
         assertEquals(PlanFormState(preparationStart = today), vm.form.value)

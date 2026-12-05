@@ -6,7 +6,7 @@ import com.swpp.licenseplanner.data.model.ScheduleRow
 import com.swpp.licenseplanner.data.model.StudyPlanRequest
 import com.swpp.licenseplanner.data.model.StudyPlanResponse
 import com.swpp.licenseplanner.data.model.TimeWindow
-import com.swpp.licenseplanner.domain.CERTIFICATION_ID
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.CreationDraft
 import com.swpp.licenseplanner.domain.CreationStep
 import com.swpp.licenseplanner.domain.DayAvailability
@@ -70,11 +70,11 @@ class AtomicFilePlanStoreTest {
     private val liveY = PlanStorageScope.of(demo = false, apiBaseUrl = "http://192.168.0.7:8000/api/v1")
 
     private val request = StudyPlanRequest(
-        certificationId = CERTIFICATION_ID,
+        certificationId = Certifications.all.first().id,
         preparationStart = "2026/10/05/00/00",
         examDate = "2026/11/16/00/00",
         selfAssessment = "intermediate",
-        assessmentResults = AssessmentResults(CERTIFICATION_ID, emptyList()),
+        assessmentResults = AssessmentResults(Certifications.all.first().id, emptyList()),
         studyDaysPerWeek = 1,
         weeklyAvailability = mapOf("monday" to listOf(TimeWindow("18:00", "19:00"))),
     )
@@ -263,7 +263,7 @@ class AtomicFilePlanStoreTest {
 
     private val quizDraft = CreationDraft(
         PlanFormState(
-            certificationId = CERTIFICATION_ID,
+            certificationId = Certifications.all.first().id,
             preparationStart = LocalDate.of(2026, 11, 18),
             examDate = LocalDate.of(2026, 12, 15),
             questions = listOf(Question(3, "합계 함수는?", linkedMapOf("A" to "=COUNT", "B" to "=SUM"), "B", 1.0)),

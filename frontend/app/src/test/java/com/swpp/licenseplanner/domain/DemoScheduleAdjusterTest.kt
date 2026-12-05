@@ -11,11 +11,11 @@ import org.junit.Test
 /** Local rule. 2026-10-19 is a Monday. */
 class DemoScheduleAdjusterTest {
     private fun request(windows: Map<String, List<TimeWindow>>, exam: String = "2026/12/14/00/00") = StudyPlanRequest(
-        certificationId = CERTIFICATION_ID,
+        certificationId = Certifications.all.first().id,
         preparationStart = "2026/10/19/00/00",
         examDate = exam,
         selfAssessment = "intermediate",
-        assessmentResults = AssessmentResults(CERTIFICATION_ID, emptyList()),
+        assessmentResults = AssessmentResults(Certifications.all.first().id, emptyList()),
         studyDaysPerWeek = windows.size,
         weeklyAvailability = windows,
     )

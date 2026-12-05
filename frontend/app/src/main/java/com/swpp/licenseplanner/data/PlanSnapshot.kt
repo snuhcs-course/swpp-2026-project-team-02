@@ -5,8 +5,8 @@ import com.swpp.licenseplanner.data.model.QuestionDto
 import com.swpp.licenseplanner.data.model.ScheduleRow
 import com.swpp.licenseplanner.data.model.StudyPlanRequest
 import com.swpp.licenseplanner.data.model.StudyPlanResponse
-import com.swpp.licenseplanner.domain.CERTIFICATION_ID
 import com.swpp.licenseplanner.domain.CarriedWork
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.CreationDraft
 import com.swpp.licenseplanner.domain.CreationStep
 import com.swpp.licenseplanner.domain.CurrentLevel
@@ -508,9 +508,11 @@ internal object PlanSnapshotCodec {
             val loaded = if (questions.isEmpty()) {
                 emptyList()
             } else {
-                val bank = QuestionBankResponse(CERTIFICATION_ID, null, questions.map { it.dto })
+                // A draft saved before a certification was chosen holds the first catalog entry's questions.
+                val bankId = certificationId ?: Certifications.all.first().id
+                val bank = QuestionBankResponse(bankId, null, questions.map { it.dto })
                 try {
-                    QuestionAdapter.validate(bank, CERTIFICATION_ID)
+                    QuestionAdapter.validate(bank, bankId)
                 } catch (_: InvalidQuestionDataException) {
                     return null
                 }

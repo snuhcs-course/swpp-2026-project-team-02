@@ -39,7 +39,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
-import com.swpp.licenseplanner.domain.CERTIFICATION_NAME
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.PlanGrouping
 import com.swpp.licenseplanner.domain.PlanSession
 import com.swpp.licenseplanner.domain.StudyCheckIn
@@ -53,10 +53,10 @@ import com.swpp.licenseplanner.ui.components.OutlinedCard
 import com.swpp.licenseplanner.ui.components.PrimaryButton
 
 @Composable
-internal fun SessionCertificate(ordinal: Int, name: String? = null) {
+internal fun SessionCertificate(ordinal: Int, name: String? = null, certificationId: String? = null) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         CertificateIcon()
-        Text("${name ?: "계획 $ordinal"} · $CERTIFICATION_NAME")
+        Text("${name ?: "계획 $ordinal"} · ${Certifications.nameFor(certificationId)}")
     }
 }
 
@@ -83,6 +83,7 @@ internal fun SessionDetailScreen(
     /** Deletes the session with undo; null where it cannot be deleted. */
     onDelete: (() -> Unit)? = null,
     planName: String? = null,
+    certificationId: String? = null,
     /** Records the report at once from the percent; null falls back to [onReport]. */
     onRecord: ((Int) -> Boolean)? = null,
     /** Opens the session on the calendar to move it; null when it can no longer move. */
@@ -114,7 +115,7 @@ internal fun SessionDetailScreen(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                         Box(Modifier.size(31.dp, 33.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFFE6F1E9)),
                             contentAlignment = Alignment.Center) { CertificateIcon() }
-                        Text("${planName ?: "계획 $ordinal"} · $CERTIFICATION_NAME", fontSize = 12.sp, color = Color(0xFF7C8580))
+                        Text("${planName ?: "계획 $ordinal"} · ${Certifications.nameFor(certificationId)}", fontSize = 12.sp, color = Color(0xFF7C8580))
                     }
                     Text(title, Modifier.padding(top = 12.dp, bottom = 9.dp), fontSize = 30.sp, lineHeight = 36.sp,
                         fontWeight = FontWeight.SemiBold, letterSpacing = (-1).sp, color = Color(0xFF202124))

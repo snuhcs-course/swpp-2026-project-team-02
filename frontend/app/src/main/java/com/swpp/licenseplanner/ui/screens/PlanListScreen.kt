@@ -16,7 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.swpp.licenseplanner.R
-import com.swpp.licenseplanner.domain.CERTIFICATION_NAME
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.PlanInputSummary
 import com.swpp.licenseplanner.domain.SessionPlan
 import com.swpp.licenseplanner.domain.WireDateTime
@@ -104,7 +104,7 @@ private fun PlanRow(plan: SessionPlan, unsaved: Boolean, onClick: () -> Unit) {
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("${plan.displayName} · $CERTIFICATION_NAME", style = MaterialTheme.typography.titleSmall, color = Ink)
+            Text("${plan.displayName} · ${Certifications.nameFor(plan.original.certificationId)}", style = MaterialTheme.typography.titleSmall, color = Ink)
             Text(
                 "준비 ${wireDate(plan.original.preparationStart)} – 시험 ${wireDate(plan.original.examDate)}",
                 style = MaterialTheme.typography.bodyMedium,

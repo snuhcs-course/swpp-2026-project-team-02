@@ -19,7 +19,7 @@ class ReassessmentViewModelTest {
     private val recreateReason = "최신 계획을 확인하거나 새 계획을 만들어 주세요."
 
     /** First diagnostic: 1, 4, 6 and 7 correct, everything else wrong. */
-    private val firstDiagnostic = AssessmentResults(CERTIFICATION_ID, TestFixtures.publicQuestions().map { question ->
+    private val firstDiagnostic = AssessmentResults(Certifications.all.first().id, TestFixtures.publicQuestions().map { question ->
         val answer = if (question.id in setOf(1, 4, 6, 7)) question.correctAnswer else "A".takeIf { it != question.correctAnswer } ?: "C"
         AssessmentResult(question.id, question.prompt, question.choicesWithUnknown(), question.correctAnswer, answer,
             answer == question.correctAnswer, question.possibleScore)

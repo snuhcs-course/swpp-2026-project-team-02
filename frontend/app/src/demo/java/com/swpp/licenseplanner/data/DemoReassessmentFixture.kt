@@ -1,5 +1,6 @@
 package com.swpp.licenseplanner.data
 
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.Question
 
 /**
@@ -10,7 +11,7 @@ import com.swpp.licenseplanner.domain.Question
  * this file.
  */
 object DemoReassessmentFixture {
-    val questions: List<ReassessmentQuestion> = listOf(
+    private val computerSpecialistLevel2: List<ReassessmentQuestion> = listOf(
         ReassessmentQuestion(
             Question(19, "Excel 2021에서 한 셀 안에서 줄을 바꿔 입력하려면 어떤 키를 누르나요?", linkedMapOf("A" to "Enter", "B" to "Alt+Enter", "C" to "Ctrl+Enter", "D" to "Shift+Enter"), "B", 1.0),
             topic = "스프레드시트 기본",
@@ -101,5 +102,10 @@ object DemoReassessmentFixture {
             topic = "컴퓨터 시스템 보호",
             explanation = "공개키 암호화에서는 받는 사람의 공개키로 암호화하고, 받는 사람만 가진 개인키로 복호화합니다.",
         ),
+    )
+
+    /** Reassessment examples by certification ID; an ID with no entry has no demo questions. */
+    val byCertification: Map<String, List<ReassessmentQuestion>> = mapOf(
+        Certifications.all.first().id to computerSpecialistLevel2,
     )
 }

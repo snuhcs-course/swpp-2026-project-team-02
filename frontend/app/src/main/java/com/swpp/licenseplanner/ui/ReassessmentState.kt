@@ -113,7 +113,7 @@ internal fun topicComparisons(state: ReassessmentState.Results): List<TopicCompa
     topicComparisons(state.source, state.questions, state.answers)
 
 internal fun topicComparisons(source: SessionPlan, questions: List<ReassessmentQuestion>, answers: Map<Int, String>): List<TopicComparison> {
-    val first = source.original.assessmentResults.results.groupBy { LocalTopics.labelFor(it.problemId) }
+    val first = source.original.assessmentResults.results.groupBy { LocalTopics.labelFor(source.original.certificationId, it.problemId) }
         .mapValues { (_, items) ->
             val possible = items.sumOf { it.possibleScore }
             if (possible > 0) percent(items.filter { it.isCorrect }.sumOf { it.possibleScore }, possible) else null

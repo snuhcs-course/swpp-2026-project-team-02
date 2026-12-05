@@ -59,7 +59,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.swpp.licenseplanner.R
-import com.swpp.licenseplanner.domain.CERTIFICATION_NAME
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.DayPlan
 import com.swpp.licenseplanner.domain.PlanGrouping
 import com.swpp.licenseplanner.domain.PlanRecovery
@@ -236,11 +236,11 @@ fun PlanScreen(
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Written-only scope, shown for nonempty and empty plans alike.
+            // Exam-stage scope line, shown for nonempty and empty plans alike.
             item {
                 Heading(
-                    "${plan.displayName} · $CERTIFICATION_NAME",
-                    "필기 시험 준비 · 준비 ${wireDate(plan.original.preparationStart)} – 시험 ${wireDate(plan.original.examDate)}",
+                    "${plan.displayName} · ${Certifications.nameFor(plan.original.certificationId)}",
+                    "${Certifications.byId(plan.original.certificationId)?.planScopePrefix.orEmpty()} · 준비 ${wireDate(plan.original.preparationStart)} – 시험 ${wireDate(plan.original.examDate)}",
                 )
             }
             if (plan.isDemo) {
@@ -344,7 +344,7 @@ private fun DeletePlanDialog(plan: SessionPlan, canDelete: Boolean, onConfirm: (
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("계획을 삭제할까요?", style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, lineHeight = 26.sp), color = Ink)
-                    Text("${plan.displayName} · $CERTIFICATION_NAME", style = MaterialTheme.typography.bodyMedium, color = Ink)
+                    Text("${plan.displayName} · ${Certifications.nameFor(plan.original.certificationId)}", style = MaterialTheme.typography.bodyMedium, color = Ink)
                 }
                 val where = if (plan.isDemo || plan.scheduleCsvFile == null) "이 기기에서" else "이 기기와 서버에서"
                 Text("$where 계획과 공부 기록이 지워져요. 휴대폰 캘린더에 추가한 일정은 그대로예요.",

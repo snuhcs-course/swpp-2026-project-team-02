@@ -25,7 +25,7 @@ class CreationDraftTest {
 
     /** Answers part of the quiz, edits a replaced week and keeps an explicitly empty one. */
     private val inProgress = fresh.copy(
-        certificationId = CERTIFICATION_ID,
+        certificationId = Certifications.all.first().id,
         examDate = LocalDate.of(2026, 12, 15),
         level = CurrentLevel.INTERMEDIATE,
         questions = questions,
@@ -53,7 +53,7 @@ class CreationDraftTest {
         assertFalse(fresh.hasInputBeyondDefaults(today))
         assertTrue(fresh.hasInputBeyondDefaults(today.plusDays(1)))
         val edits = mapOf(
-            "certification" to fresh.copy(certificationId = CERTIFICATION_ID),
+            "certification" to fresh.copy(certificationId = Certifications.all.first().id),
             "start" to fresh.copy(preparationStart = today.plusDays(2)),
             "exam" to fresh.copy(examDate = today.plusDays(30)),
             "level" to fresh.copy(level = CurrentLevel.BEGINNER),

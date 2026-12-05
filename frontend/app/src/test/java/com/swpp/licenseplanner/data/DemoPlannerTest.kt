@@ -4,6 +4,7 @@ import com.swpp.licenseplanner.TestFixtures
 import com.swpp.licenseplanner.data.model.ScheduleRow
 import com.swpp.licenseplanner.data.model.StudyPlanRequest
 import com.swpp.licenseplanner.data.model.TimeWindow
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.CurrentLevel
 import com.swpp.licenseplanner.domain.DayAvailability
 import com.swpp.licenseplanner.domain.LocalTopics
@@ -256,7 +257,7 @@ class DemoPlannerTest {
             as MappingResult.Ready).request
         val rows = study(DemoPlanner.plan(req))
         // The three 0% 컴퓨터 일반 topics come first, then the others in catalog order.
-        assertEquals(LocalTopics.catalogOrder.dropLast(1), topicOrder(rows))
+        assertEquals(LocalTopics.catalogOrder(Certifications.all.first().id).dropLast(1), topicOrder(rows))
     }
 
     @Test
@@ -276,7 +277,7 @@ class DemoPlannerTest {
         val rows = study(first)
         // 40 weekday hours, 30 minutes of three of them taken.
         assertEquals(40L * 60 - 3 * 30, totalMinutes(rows))
-        assertEquals(LocalTopics.catalogOrder.dropLast(1).toSet(), rows.map { it.topic }.toSet())
+        assertEquals(LocalTopics.catalogOrder(Certifications.all.first().id).dropLast(1).toSet(), rows.map { it.topic }.toSet())
         val external = first.response.schedules.filter { it.scheduleId.startsWith("external-") }
         assertEquals(3, external.size)
         assertTrue(rows.none { row -> external.any { overlaps(row, it) } })

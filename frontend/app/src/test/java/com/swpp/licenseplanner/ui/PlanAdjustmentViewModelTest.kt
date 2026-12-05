@@ -1,5 +1,6 @@
 package com.swpp.licenseplanner.ui
 
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.PlanGrouping
 import com.swpp.licenseplanner.TestFixtures
 import com.swpp.licenseplanner.data.AdjustmentInput
@@ -34,7 +35,6 @@ import com.swpp.licenseplanner.data.model.ScheduleRow
 import com.swpp.licenseplanner.data.model.StudyPlanRequest
 import com.swpp.licenseplanner.data.model.StudyPlanResponse
 import com.swpp.licenseplanner.data.model.TimeWindow
-import com.swpp.licenseplanner.domain.CERTIFICATION_ID
 import com.swpp.licenseplanner.domain.CurrentLevel
 import com.swpp.licenseplanner.domain.ManualMoveRejection
 import com.swpp.licenseplanner.domain.PlanRecovery
@@ -163,7 +163,7 @@ class PlanAdjustmentViewModelTest {
         calendarReadRepository = ClearCalendarForTest,
         currentMinute = minute ?: { LocalDateTime.now(java.time.ZoneId.of("Asia/Seoul")).withSecond(0).withNano(0) },
     ).apply {
-            selectCertification(CERTIFICATION_ID)
+            selectCertification(Certifications.all.first().id)
             setExamDate(LocalDate.of(2026, 11, 16))
             setLevel(CurrentLevel.INTERMEDIATE)
             loadQuestions()

@@ -110,7 +110,7 @@ class LiveReassessmentRepository(
                 when {
                     problem != null -> ReassessmentOutcome.Failure(ApiError.InvalidResponse(problem))
                     commit -> ReassessmentOutcome.Committed(response)
-                    else -> ReassessmentOutcome.Previewed(Reassessment.preview(source.current.schedules, input.keep,
+                    else -> ReassessmentOutcome.Previewed(Reassessment.preview(source.original.certificationId, source.current.schedules, input.keep,
                         input.replanFrom, response.schedules).copy(previewToken = parsed.previewToken, rationale = parsed.agentSummary,
                             timeAdjustment = parsed.timeAdjustment))
                 }

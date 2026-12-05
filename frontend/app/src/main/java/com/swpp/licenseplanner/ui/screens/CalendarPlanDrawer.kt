@@ -31,7 +31,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.swpp.licenseplanner.domain.CERTIFICATION_NAME
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.SessionPlan
 import com.swpp.licenseplanner.ui.components.SecondaryButton
 import com.swpp.licenseplanner.ui.reloadMessage
@@ -287,7 +287,7 @@ private fun DrawerPlanRow(
                 Box(Modifier.size(27.dp, 29.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFFE6F1E9)),
                     contentAlignment = Alignment.Center) { CertificateIcon() }
                 Column(Modifier.padding(start = 8.dp).weight(1f)) {
-                    Text(CERTIFICATION_NAME, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF202124), maxLines = 1)
+                    Text(Certifications.nameFor(plan.original.certificationId), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF202124), maxLines = 1)
                     Text("${plan.displayName}", fontSize = 11.sp, color = Color(0xFF888888))
                 }
                 Text("›", fontSize = 19.sp, color = Color(0xFF999999))

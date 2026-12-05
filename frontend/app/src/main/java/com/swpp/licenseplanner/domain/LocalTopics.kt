@@ -1,7 +1,8 @@
 package com.swpp.licenseplanner.domain
 
 /**
- * Local example labels keyed by the onboarding selection's question IDs.
+ * Local example labels keyed by certification and the onboarding selection's question IDs.
+ * The per-certification mapping is catalog data in [Certifications].
  * These are display/demo assumptions, not server metadata, and are never submitted.
  * Review this mapping if the selected questions change.
  */
@@ -16,33 +17,11 @@ object LocalTopics {
     const val MACROS = "매크로 활용"
     const val UNCLASSIFIED = "미분류 예시 문항"
 
-    private val byQuestionId = mapOf(
-        1 to SPREADSHEET_BASICS,
-        2 to FUNCTIONS_AND_DATA,
-        3 to FUNCTIONS_AND_DATA,
-        4 to CHARTS_AND_ANALYSIS,
-        5 to SPREADSHEET_BASICS,
-        6 to SYSTEM_USE,
-        7 to SYSTEM_USE,
-        8 to SYSTEM_USE,
-        9 to INTERNET_DATA,
-        10 to INTERNET_DATA,
-        11 to INTERNET_DATA,
-        12 to INTERNET_DATA,
-        13 to SYSTEM_PROTECTION,
-        14 to SYSTEM_PROTECTION,
-        15 to SPREADSHEET_BASICS,
-        16 to SPREADSHEET_BASICS,
-        17 to PAGE_SETUP_AND_PRINTING,
-        18 to MACROS,
-    )
+    /** The label of [questionId] for [certificationId]; unlisted questions and unknown certifications are [UNCLASSIFIED]. */
+    fun labelFor(certificationId: String?, questionId: Int): String =
+        Certifications.byId(certificationId)?.topics?.byQuestionId?.get(questionId) ?: UNCLASSIFIED
 
-    /** Display order: 컴퓨터 일반 labels, 스프레드시트 일반 labels, then the unclassified label. */
-    val catalogOrder = listOf(
-        SYSTEM_USE, INTERNET_DATA, SYSTEM_PROTECTION,
-        SPREADSHEET_BASICS, FUNCTIONS_AND_DATA, CHARTS_AND_ANALYSIS, PAGE_SETUP_AND_PRINTING, MACROS,
-        UNCLASSIFIED,
-    )
-
-    fun labelFor(questionId: Int): String = byQuestionId[questionId] ?: UNCLASSIFIED
+    /** Display order of [certificationId]'s labels, ending with [UNCLASSIFIED]; only [UNCLASSIFIED] for an unknown one. */
+    fun catalogOrder(certificationId: String?): List<String> =
+        Certifications.byId(certificationId)?.topics?.order ?: listOf(UNCLASSIFIED)
 }

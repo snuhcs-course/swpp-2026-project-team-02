@@ -6,9 +6,9 @@ import com.swpp.licenseplanner.data.model.AssessmentResults
 import com.swpp.licenseplanner.data.model.ScheduleRow
 import com.swpp.licenseplanner.data.model.StudyPlanRequest
 import com.swpp.licenseplanner.data.model.StudyPlanResponse
-import com.swpp.licenseplanner.domain.CERTIFICATION_ID
 import com.swpp.licenseplanner.domain.CalendarConflict
 import com.swpp.licenseplanner.domain.CalendarConflictResult
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.ConflictTarget
 import com.swpp.licenseplanner.domain.SessionPlan
 import com.swpp.licenseplanner.domain.StudyCheckIn
@@ -31,8 +31,8 @@ import org.junit.Test
 
 class HomeCalendarTest {
     private val request = StudyPlanRequest(
-        CERTIFICATION_ID, "2026/11/01/00/00", "2026/12/01/00/00", "beginner",
-        AssessmentResults(CERTIFICATION_ID, emptyList()), 1, emptyMap(),
+        Certifications.all.first().id, "2026/11/01/00/00", "2026/12/01/00/00", "beginner",
+        AssessmentResults(Certifications.all.first().id, emptyList()), 1, emptyMap(),
     )
 
     @Test fun monthGridIncludesAdjacentDaysWithoutLosingLeapDay() {

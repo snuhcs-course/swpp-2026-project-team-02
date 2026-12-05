@@ -18,7 +18,7 @@ import com.swpp.licenseplanner.data.QuestionRepository
 import com.swpp.licenseplanner.data.model.ScheduleRow
 import com.swpp.licenseplanner.data.model.StudyPlanRequest
 import com.swpp.licenseplanner.data.model.StudyPlanResponse
-import com.swpp.licenseplanner.domain.CERTIFICATION_ID
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.CurrentLevel
 import com.swpp.licenseplanner.domain.UNKNOWN_KEY
 import com.swpp.licenseplanner.domain.Weekday
@@ -92,7 +92,7 @@ class CalendarReadViewModelTest {
             ),
             calendarReadRepository = calendar,
         )
-        vm.selectCertification(CERTIFICATION_ID)
+        vm.selectCertification(Certifications.all.first().id)
         vm.setExamDate(LocalDate.of(2026, 12, 1))
         vm.setLevel(CurrentLevel.INTERMEDIATE)
         vm.loadQuestions()
@@ -204,7 +204,7 @@ class CalendarReadViewModelTest {
             ),
             calendarReadRepository = calendar,
         )
-        vm.selectCertification(CERTIFICATION_ID)
+        vm.selectCertification(Certifications.all.first().id)
         vm.setExamDate(LocalDate.of(2026, 11, 10))
         vm.setLevel(CurrentLevel.BEGINNER)
         vm.loadQuestions()

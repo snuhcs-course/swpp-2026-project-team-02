@@ -22,8 +22,7 @@ import com.swpp.licenseplanner.data.model.ScheduleRow
 import com.swpp.licenseplanner.data.model.StudyPlanRequest
 import com.swpp.licenseplanner.data.model.StudyPlanResponse
 import com.swpp.licenseplanner.data.model.TimeWindow
-import com.swpp.licenseplanner.domain.CERTIFICATION_ID
-import com.swpp.licenseplanner.domain.CERTIFICATION_NAME
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.SessionPlan
 import com.swpp.licenseplanner.domain.Weekday
 import java.time.LocalDate
@@ -53,14 +52,14 @@ class SmokeFlowUiTest {
         compose.onAllNodesWithText("이어서 만들기").assertCountEquals(0)
         pressBack()
         createFromCalendar()
-        click(CERTIFICATION_NAME)
+        click(Certifications.all.first().name)
         pressBack()
         click("임시 저장하고 나가기")
         awaitCalendarHome()
         openCalendarMenu()
         click("이어서 만들기")
-        compose.onNodeWithText(CERTIFICATION_NAME).assertIsDisplayed()
-        assertEquals(CERTIFICATION_ID, host.viewModel.form.value.certificationId)
+        compose.onNodeWithText(Certifications.all.first().name).assertIsDisplayed()
+        assertEquals(Certifications.all.first().id, host.viewModel.form.value.certificationId)
     }
 
     @Test fun hidingAPlanRemovesItsSessionsFromTheCalendarAndSurvivesRelaunch() = withApp { host ->
@@ -87,8 +86,8 @@ class SmokeFlowUiTest {
     }
 
     private fun seededRequest() = StudyPlanRequest(
-        CERTIFICATION_ID, "2026/11/09/00/00", "2026/11/30/00/00", "beginner",
-        AssessmentResults(CERTIFICATION_ID, emptyList()),
+        Certifications.all.first().id, "2026/11/09/00/00", "2026/11/30/00/00", "beginner",
+        AssessmentResults(Certifications.all.first().id, emptyList()),
         7, Weekday.entries.associate { it.key to listOf(TimeWindow("18:00", durationMinutes = 240)) })
 
     private fun withApp(block: (DemoUiHost) -> Unit) {

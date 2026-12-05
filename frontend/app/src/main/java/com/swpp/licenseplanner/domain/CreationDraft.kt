@@ -27,7 +27,7 @@ data class CreationDraft(
 ) {
     val isValid: Boolean
         get() {
-            if (form.certificationId != null && form.certificationId != CERTIFICATION_ID) return false
+            if (form.certificationId != null && Certifications.byId(form.certificationId) == null) return false
             val questions = form.questions
             if (questions.map { it.id }.toSet().size != questions.size) return false
             val byId = questions.associateBy { it.id }

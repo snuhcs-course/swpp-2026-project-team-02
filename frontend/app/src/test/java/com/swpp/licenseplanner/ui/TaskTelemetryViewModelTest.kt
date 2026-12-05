@@ -25,7 +25,7 @@ import com.swpp.licenseplanner.data.model.StudyPlanResponse
 import com.swpp.licenseplanner.diagnostics.RecordingSink
 import com.swpp.licenseplanner.diagnostics.TaskTelemetry
 import com.swpp.licenseplanner.diagnostics.assertAllowlisted
-import com.swpp.licenseplanner.domain.CERTIFICATION_ID
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.CreationStep
 import com.swpp.licenseplanner.domain.CurrentLevel
 import com.swpp.licenseplanner.domain.StudyCheckInStatus
@@ -117,7 +117,7 @@ class TaskTelemetryViewModelTest {
             telemetry = telemetry,
         )
         advanceUntilIdle()
-        vm.selectCertification(CERTIFICATION_ID)
+        vm.selectCertification(Certifications.all.first().id)
         vm.setExamDate(LocalDate.of(2026, 11, 16))
         vm.setLevel(CurrentLevel.INTERMEDIATE)
         vm.showQuestion(0)

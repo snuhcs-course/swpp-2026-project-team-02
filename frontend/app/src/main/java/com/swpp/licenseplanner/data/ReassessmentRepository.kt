@@ -82,7 +82,7 @@ internal fun reassessmentResponseProblem(input: ReassessmentInput, response: Stu
     if (response.availabilitySnapshot?.let { AvailabilityWire.context(it) != context } == true) return "windows changed"
     val adjustment = response.reassessmentTimeAdjustment
     if (adjustment != null) {
-        val minutes = Reassessment.preview(source.current.schedules, input.keep, input.replanFrom, response.schedules)
+        val minutes = Reassessment.preview(source.original.certificationId, source.current.schedules, input.keep, input.replanFrom, response.schedules)
         val scores = Reassessment.scores(input.topicAnswers)
         val threshold = adjustment.thresholdPercent
         val group = when {

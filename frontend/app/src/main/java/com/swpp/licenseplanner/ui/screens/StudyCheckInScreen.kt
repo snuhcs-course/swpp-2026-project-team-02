@@ -47,7 +47,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.swpp.licenseplanner.R
-import com.swpp.licenseplanner.domain.CERTIFICATION_NAME
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.PlanGrouping
 import com.swpp.licenseplanner.domain.PlanSession
 import com.swpp.licenseplanner.domain.SessionPlan
@@ -209,7 +209,7 @@ fun StudyCheckInScreen(
             SecondaryButton("나중에", onClose)
         }) {
             Heading("기록을 저장했어요.")
-            if (fromSession) SessionCertificate(plan.ordinal, plan.displayName)
+            if (fromSession) SessionCertificate(plan.ordinal, plan.displayName, plan.original.certificationId)
             OutlinedCard {
                 InfoRow("공부 일정", session.topic)
                 InfoRow("시간", freeTimeLabel(session.start, session.end))
@@ -244,10 +244,10 @@ fun StudyCheckInScreen(
         val date = session?.start?.toLocalDate()
         val day = date?.let { "${monthDay(it)} ${it.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.KOREAN)}" }
         if (fromSession) {
-            SessionCertificate(plan.ordinal, plan.displayName)
+            SessionCertificate(plan.ordinal, plan.displayName, plan.original.certificationId)
             day?.let { Heading(it) }
         } else {
-            Heading(day ?: "공부 기록", "${plan.displayName} · $CERTIFICATION_NAME")
+            Heading(day ?: "공부 기록", "${plan.displayName} · ${Certifications.nameFor(plan.original.certificationId)}")
         }
         OutlinedCard {
             Text("공부 일정", style = MaterialTheme.typography.labelMedium, color = InkBody)

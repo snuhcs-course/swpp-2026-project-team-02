@@ -228,7 +228,7 @@ object Reassessment {
     }
 
     /** Before/after minutes per topic and every changed session, from a current plan and its re-split. */
-    fun preview(current: List<ScheduleRow>, keep: Set<String>, replanFrom: LocalDateTime, revised: List<ScheduleRow>): ReassessmentPreview {
+    fun preview(certificationId: String?, current: List<ScheduleRow>, keep: Set<String>, replanFrom: LocalDateTime, revised: List<ScheduleRow>): ReassessmentPreview {
         val revisable = revisable(current, keep, replanFrom)
         val retained = revised.toSet()
         val currentIds = current.map { it.scheduleId }.toSet()
@@ -238,7 +238,7 @@ object Reassessment {
         val before = revisable.groupBy { it.topic }.mapValues { (_, rows) -> rows.sumOf { minutes(it) } }
         val afterTotals = after.groupBy { it.topic }.mapValues { (_, rows) -> rows.sumOf { minutes(it) } }
         val topics = (before.keys + afterTotals.keys).sortedWith(compareBy<String> {
-            LocalTopics.catalogOrder.indexOf(it).let { index -> if (index < 0) Int.MAX_VALUE else index }
+            LocalTopics.catalogOrder(certificationId).indexOf(it).let { index -> if (index < 0) Int.MAX_VALUE else index }
         }.thenBy { it }).map { TopicMinutes(it, before[it] ?: 0, afterTotals[it] ?: 0) }
         val sessions = replaced.map { row ->
             val start = parse(row.startDate)

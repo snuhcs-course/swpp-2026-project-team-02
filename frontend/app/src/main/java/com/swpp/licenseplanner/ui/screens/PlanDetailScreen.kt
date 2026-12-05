@@ -48,7 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.swpp.licenseplanner.domain.CERTIFICATION_NAME
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.PlanGrouping
 import com.swpp.licenseplanner.domain.PlanStatistics
 import com.swpp.licenseplanner.domain.PlanStudy
@@ -272,7 +272,7 @@ private fun PlanHeading(plan: SessionPlan, title: String?, overline: String? = n
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
             Box(Modifier.size(31.dp, 33.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFFE6F1E9)),
                 contentAlignment = Alignment.Center) { CertificateIcon() }
-            Text(CERTIFICATION_NAME, fontSize = 12.sp, color = Color(0xFF7C8580))
+            Text(Certifications.nameFor(plan.original.certificationId), fontSize = 12.sp, color = Color(0xFF7C8580))
         }
         Spacer(Modifier.height(12.dp))
         if (overline != null) Text(overline, Modifier.padding(bottom = 8.dp), fontSize = 12.sp, color = Color(0xFF777777))

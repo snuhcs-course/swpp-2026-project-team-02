@@ -236,7 +236,7 @@ internal class DemoUiHost(private val rule: UiRule, private val testName: String
                 },
                 reassessmentRepository = object : com.swpp.licenseplanner.data.ReassessmentRepository {
                     private val delegate = com.swpp.licenseplanner.data.DemoReassessmentRepository(
-                        com.swpp.licenseplanner.data.DemoReassessmentFixture.questions,
+                        com.swpp.licenseplanner.data.DemoReassessmentFixture.byCertification,
                     ) { deviceMinute }
                     override suspend fun questions(certificationId: String) = delegate.questions(certificationId)
                     override suspend fun preview(input: com.swpp.licenseplanner.data.ReassessmentInput) = delegate.preview(input).also {

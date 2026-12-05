@@ -25,7 +25,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.swpp.licenseplanner.data.ApiError
-import com.swpp.licenseplanner.domain.CERTIFICATION_NAME
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.PlanGrouping
 import com.swpp.licenseplanner.domain.PlanRecovery
 import com.swpp.licenseplanner.domain.SessionPlan
@@ -307,7 +307,7 @@ fun PlanAdjustmentScreen(
         footer = if (mode == AdjustmentMode.Adjustable && selection.failedScheduleId == null) null else detailFooter,
     ) {
         Heading(
-            "${plan.displayName} · $CERTIFICATION_NAME",
+            "${plan.displayName} · ${Certifications.nameFor(plan.original.certificationId)}",
             "준비 ${wireDate(plan.original.preparationStart)} – 시험 ${wireDate(plan.original.examDate)}",
         )
         OriginalPlanInputs(plan)

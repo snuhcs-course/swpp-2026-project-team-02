@@ -237,6 +237,7 @@ internal class CalendarNewPlanPreview(
     val onConfirm: () -> Unit,
     val onDelete: () -> Unit,
     val name: String = "계획 $ordinal",
+    val certificationName: String,
 )
 
 @Composable
@@ -246,7 +247,7 @@ internal fun NewPlanSheet(preview: CalendarNewPlanPreview) {
         color = Color.White, shadowElevation = 14.dp) {
         Column(Modifier.padding(start = 23.dp, end = 23.dp, top = 18.dp, bottom = 14.dp)) {
             Text("새 학습 계획 미리보기", fontSize = 11.sp, color = ExamGreen, fontWeight = FontWeight.SemiBold)
-            Text("${com.swpp.licenseplanner.domain.CERTIFICATION_NAME} · ${preview.name}", Modifier.padding(top = 6.dp),
+            Text("${preview.certificationName} · ${preview.name}", Modifier.padding(top = 6.dp),
                 fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = ExamInk)
             val period = listOfNotNull(preview.first, preview.exam).takeIf { it.size == 2 }
                 ?.let { (from, to) -> " · ${from.monthValue}월 ${from.dayOfMonth}일 – 시험일 ${to.monthValue}월 ${to.dayOfMonth}일" }.orEmpty()

@@ -4,7 +4,7 @@ import com.swpp.licenseplanner.data.model.AssessmentResults
 import com.swpp.licenseplanner.data.model.ScheduleRow
 import com.swpp.licenseplanner.data.model.StudyPlanRequest
 import com.swpp.licenseplanner.data.model.TimeWindow
-import com.swpp.licenseplanner.domain.CERTIFICATION_ID
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.ManualMoveRejection
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -24,8 +24,8 @@ class DemoAdjustmentRepositoryTest {
     @Test
     fun manualMovesAreDecidedLocallyWithTheInjectedClock() {
         val original = StudyPlanRequest(
-            CERTIFICATION_ID, "2026/10/19/00/00", "2026/12/14/00/00", "intermediate",
-            AssessmentResults(CERTIFICATION_ID, emptyList()), 1,
+            Certifications.all.first().id, "2026/10/19/00/00", "2026/12/14/00/00", "intermediate",
+            AssessmentResults(Certifications.all.first().id, emptyList()), 1,
             mapOf("tuesday" to listOf(TimeWindow("18:00", durationMinutes = 60))),
         )
         val rows = listOf(ScheduleRow("study-1", "2026/10/19/18/00", "2026/10/19/19/00", "함수"))
@@ -46,8 +46,8 @@ class DemoAdjustmentRepositoryTest {
     @Test
     fun aPastMoveOnTheBatchRouteSkipsOnlyThePastRefusal() {
         val original = StudyPlanRequest(
-            CERTIFICATION_ID, "2026/10/19/00/00", "2026/12/14/00/00", "intermediate",
-            AssessmentResults(CERTIFICATION_ID, emptyList()), 1,
+            Certifications.all.first().id, "2026/10/19/00/00", "2026/12/14/00/00", "intermediate",
+            AssessmentResults(Certifications.all.first().id, emptyList()), 1,
             mapOf("monday" to listOf(TimeWindow("08:00", durationMinutes = 720))),
         )
         val rows = listOf(

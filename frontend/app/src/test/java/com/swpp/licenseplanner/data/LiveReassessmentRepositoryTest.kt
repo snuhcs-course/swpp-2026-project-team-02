@@ -62,28 +62,28 @@ class LiveReassessmentRepositoryTest {
     private fun commit(previewed: List<ScheduleRow> = revised) = runBlocking { repository().commit(input.copy(previewToken = "signed-test-preview"), previewed) }
 
     @Test fun loadsQuestionsWithTopicAndExplanationInServedOrder() {
-        server.enqueue(MockResponse().setBody("""{"certification_id":"$CERTIFICATION_ID","questions":[
+        server.enqueue(MockResponse().setBody("""{"certification_id":"${Certifications.all.first().id}","questions":[
             {"id":22,"prompt":"p22","choices":{"A":"a","B":"b"},"correct_answer":"A","possible_score":1,"topic":"매크로 활용","explanation":"e22"},
             {"id":19,"prompt":"p19","choices":{"A":"a","B":"b"},"correct_answer":"B","possible_score":1,"topic":"스프레드시트 기본","explanation":"e19"}]}"""))
-        val loaded = runBlocking { repository().questions(CERTIFICATION_ID) } as ReassessmentQuestionsOutcome.Loaded
+        val loaded = runBlocking { repository().questions(Certifications.all.first().id) } as ReassessmentQuestionsOutcome.Loaded
         assertEquals(listOf(22, 19), loaded.questions.map { it.question.id })
         assertEquals(listOf("매크로 활용", "스프레드시트 기본"), loaded.questions.map { it.topic })
         assertEquals("e19", loaded.questions[1].explanation)
-        assertEquals("/api/v1/certifications/$CERTIFICATION_ID/reassessment-questions", server.takeRequest().path)
+        assertEquals("/api/v1/certifications/${Certifications.all.first().id}/reassessment-questions", server.takeRequest().path)
     }
 
     @Test fun missingRouteNeedsAServerUpdateAndOtherFailuresStayFailures() {
         enqueueError(404, "NOT_FOUND", "API route not found")
-        assertEquals(ReassessmentQuestionsOutcome.ServerNeedsUpdate, runBlocking { repository().questions(CERTIFICATION_ID) })
-        enqueueError(404, "NOT_FOUND", "Unsupported certification_id: $CERTIFICATION_ID")
+        assertEquals(ReassessmentQuestionsOutcome.ServerNeedsUpdate, runBlocking { repository().questions(Certifications.all.first().id) })
+        enqueueError(404, "NOT_FOUND", "Unsupported certification_id: ${Certifications.all.first().id}")
         assertEquals(ReassessmentQuestionsOutcome.Failure(ApiError.UnknownFailure(status = 404, rawDiagnostic = null)),
-            runBlocking { repository().questions(CERTIFICATION_ID) })
+            runBlocking { repository().questions(Certifications.all.first().id) })
         server.enqueue(MockResponse().setResponseCode(500))
-        val failed = runBlocking { repository().questions(CERTIFICATION_ID) } as ReassessmentQuestionsOutcome.Failure
+        val failed = runBlocking { repository().questions(Certifications.all.first().id) } as ReassessmentQuestionsOutcome.Failure
         assertTrue(failed.error is ApiError.ServerFailure)
-        server.enqueue(MockResponse().setBody("""{"certification_id":"$CERTIFICATION_ID","questions":[
+        server.enqueue(MockResponse().setBody("""{"certification_id":"${Certifications.all.first().id}","questions":[
             {"id":19,"prompt":"p","choices":{"A":"a","B":"b"},"correct_answer":"A","possible_score":1,"topic":"스프레드시트 기본"}]}"""))
-        val missing = runBlocking { repository().questions(CERTIFICATION_ID) } as ReassessmentQuestionsOutcome.Failure
+        val missing = runBlocking { repository().questions(Certifications.all.first().id) } as ReassessmentQuestionsOutcome.Failure
         assertTrue(missing.error is ApiError.InvalidResponse)
     }
 

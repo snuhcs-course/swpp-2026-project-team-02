@@ -83,7 +83,7 @@ class ReassessmentUpdateViewModelTest {
             return when (val result = resplit(input)) {
                 is ResplitResult.Failed -> ReassessmentOutcome.Rejected(result.failure)
                 is ResplitResult.Revised -> ReassessmentOutcome.Previewed(
-                    Reassessment.preview(input.source.current.schedules, input.keep, input.replanFrom, result.rows))
+                    Reassessment.preview(input.source.original.certificationId, input.source.current.schedules, input.keep, input.replanFrom, result.rows))
             }
         }
 
@@ -185,7 +185,7 @@ class ReassessmentUpdateViewModelTest {
         val repository = object : ReassessmentRepository {
             override suspend fun questions(certificationId: String) = ReassessmentQuestionsOutcome.Loaded(items)
             override suspend fun preview(input: ReassessmentInput) = ReassessmentOutcome.Previewed(
-                Reassessment.preview(input.source.current.schedules, input.keep, input.replanFrom, revised)
+                Reassessment.preview(input.source.original.certificationId, input.source.current.schedules, input.keep, input.replanFrom, revised)
                     .copy(previewToken = "signed-reduction", timeAdjustment = adjustment))
             override suspend fun commit(input: ReassessmentInput, previewed: List<ScheduleRow>): ReassessmentOutcome {
                 assertEquals("signed-reduction", input.previewToken)
@@ -598,7 +598,7 @@ class ReassessmentUpdateViewModelTest {
 
     @Test fun demoUpdateIsComputedAndSavedLocallyWithoutARecoveryGate() = runTest(dispatcher) {
         val demo = livePlan(demo = true)
-        val o = open(PlanSnapshot(listOf(demo)), repository = DemoReassessmentRepository(items) { clock })
+        val o = open(PlanSnapshot(listOf(demo)), repository = DemoReassessmentRepository(mapOf(Certifications.all.first().id to items)) { clock })
         results(o)
         assertTrue(o.vm.previewReassessment())
         advanceUntilIdle()
@@ -666,7 +666,7 @@ class ReassessmentUpdateViewModelTest {
     @Test fun topicPercentsCompareWithTheFirstDiagnosticAndLeaveAnUncoveredTopicWithoutABeforeValue() {
         fun first(id: Int, correct: Boolean) = AssessmentResult(id, "문항 $id", mapOf("A" to "가", "B" to "나"), "A",
             if (correct) "A" else "B", correct, 1.0)
-        val source = a.copy(original = a.original.copy(assessmentResults = AssessmentResults(CERTIFICATION_ID,
+        val source = a.copy(original = a.original.copy(assessmentResults = AssessmentResults(Certifications.all.first().id,
             listOf(first(2, true), first(3, false)))))
         fun item(id: Int, topic: String) = ReassessmentQuestion(
             Question(id, "문항 $id", mapOf("A" to "가", "B" to "나"), "A", 1.0), topic, "해설 $id")

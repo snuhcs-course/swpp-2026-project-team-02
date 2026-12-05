@@ -28,11 +28,11 @@ class RemainingStudyParityTest {
                 case.getValue("availability_overrides"),
             )
             val request = StudyPlanRequest(
-                CERTIFICATION_ID,
+                Certifications.all.first().id,
                 case.getValue("preparation_start").jsonPrimitive.content,
                 case.getValue("exam_date").jsonPrimitive.content,
                 "beginner",
-                AssessmentResults(CERTIFICATION_ID, emptyList()),
+                AssessmentResults(Certifications.all.first().id, emptyList()),
                 weekly.count { it.value.isNotEmpty() },
                 weekly,
                 availabilityOverrides = overrides,
@@ -85,8 +85,8 @@ class RemainingStudyParityTest {
             fun time(key: String) = requireNotNull(WireDateTime.parseOrNull(case.getValue(key).jsonPrimitive.content))
             val weekly = ApiJson.decodeFromJsonElement<Map<String, List<TimeWindow>>>(case.getValue("weekly_availability"))
             val overrides = ApiJson.decodeFromJsonElement<Map<String, Map<String, List<TimeWindow>>>>(case.getValue("availability_overrides"))
-            val request = StudyPlanRequest(CERTIFICATION_ID, case.getValue("preparation_start").jsonPrimitive.content,
-                case.getValue("exam_date").jsonPrimitive.content, "beginner", AssessmentResults(CERTIFICATION_ID, emptyList()),
+            val request = StudyPlanRequest(Certifications.all.first().id, case.getValue("preparation_start").jsonPrimitive.content,
+                case.getValue("exam_date").jsonPrimitive.content, "beginner", AssessmentResults(Certifications.all.first().id, emptyList()),
                 weekly.count { it.value.isNotEmpty() }, weekly, availabilityOverrides = overrides)
             val items = case.getValue("remaining_sessions").jsonArray.map { it.jsonObject }
             val instructions = items.map { RemainingSession(it.getValue("schedule_id").jsonPrimitive.content,

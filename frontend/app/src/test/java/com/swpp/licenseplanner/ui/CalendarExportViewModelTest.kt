@@ -24,9 +24,9 @@ import com.swpp.licenseplanner.data.ReloadOutcome
 import com.swpp.licenseplanner.data.model.ScheduleRow
 import com.swpp.licenseplanner.data.model.StudyPlanRequest
 import com.swpp.licenseplanner.data.model.StudyPlanResponse
-import com.swpp.licenseplanner.domain.CERTIFICATION_ID
 import com.swpp.licenseplanner.domain.CalendarEvent
 import com.swpp.licenseplanner.domain.CalendarExport
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.CurrentLevel
 import com.swpp.licenseplanner.domain.PlanRecovery
 import com.swpp.licenseplanner.domain.Weekday
@@ -153,7 +153,7 @@ class CalendarExportViewModelTest {
     ) = PlanFormViewModel(FakeQuestions(), planning, adjustment, LocalDate.of(2026, 10, 5), store, calendar,
         calendarReadRepository = ClearCalendarForTest,
     ).apply {
-        selectCertification(CERTIFICATION_ID)
+        selectCertification(Certifications.all.first().id)
         setExamDate(LocalDate.of(2026, 11, 16))
         setLevel(CurrentLevel.INTERMEDIATE)
         loadQuestions()
@@ -200,7 +200,7 @@ class CalendarExportViewModelTest {
 
         val (destination, events) = calendar.exports.single()
         assertEquals(study, destination)
-        assertEquals(CalendarExport.events(movedB, 2, isDemo = false), events)
+        assertEquals(CalendarExport.events(movedB, 2, isDemo = false, certificationId = Certifications.all.first().id), events)
         assertEquals(listOf("셀 참조", "데이터 관리"), events.map { it.title })
         assertEquals(CalendarExportPhase.Finished(study, CalendarWriteOutcome.Complete(2)), vm.phase)
         // A and its rows are untouched.

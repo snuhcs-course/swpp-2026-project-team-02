@@ -8,6 +8,7 @@ import com.swpp.licenseplanner.data.model.RemainingStudyRequest
 import com.swpp.licenseplanner.data.model.ScheduleAdjustmentRequest
 import com.swpp.licenseplanner.data.model.StudyPlanRequest
 import com.swpp.licenseplanner.domain.CalendarExport
+import com.swpp.licenseplanner.domain.Certifications
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -181,13 +182,13 @@ class AndroidCalendarReadRepositoryTest {
 
     @Test fun eventsThisAppExportedAreExcludedButLookalikesRemain() {
         val kept = eligibleInstances(sequenceOf(
-            row(hour(1), description = CalendarExport.description(1, isDemo = false)),
-            row(hour(2), description = CalendarExport.description(2, isDemo = true)),
+            row(hour(1), description = CalendarExport.description(1, isDemo = false, certificationId = Certifications.all.first().id)),
+            row(hour(2), description = CalendarExport.description(2, isDemo = true, certificationId = Certifications.all.first().id)),
             row(hour(3), description = "License Planner에서 내보낸 공부 일정이에요.\n계획 4 · 컴퓨터활용능력 2급 필기\n" +
                 "앱에서 계획을 조정해도 이 일정은 바뀌지 않아요."),
             // Same time as an export and a study-like text, but not this app's description.
             row(hour(1).copy(eventId = 11), description = "셀 참조 공부"),
-            row(hour(5), description = CalendarExport.description(5, isDemo = false) + "\n메모"),
+            row(hour(5), description = CalendarExport.description(5, isDemo = false, certificationId = Certifications.all.first().id) + "\n메모"),
         ))
         assertEquals(listOf(11L, 5L), kept.map { it.eventId })
     }
@@ -250,7 +251,7 @@ class AndroidCalendarReadRepositoryTest {
         val first = row(timed(42, monday, monday.plusHours(1), recurring = true), title = "운동")
         val next = row(timed(42, monday.plusWeeks(1), monday.plusWeeks(1).plusHours(1), recurring = true), title = "운동")
         val holiday = row(allDay(7, date.plusDays(2), date.plusDays(3)), title = "휴일")
-        val exported = row(hour(9), description = CalendarExport.description(2, false), title = "복사")
+        val exported = row(hour(9), description = CalendarExport.description(2, false, Certifications.all.first().id), title = "복사")
         val full = mapDisplayInstances(listOf(first, next, next, holiday, exported), CalendarReadWindow(date, date.plusWeeks(3)))
         val reloaded = mapDisplayInstances(listOf(next), CalendarReadWindow(date.plusWeeks(1), date.plusWeeks(2)))
 
