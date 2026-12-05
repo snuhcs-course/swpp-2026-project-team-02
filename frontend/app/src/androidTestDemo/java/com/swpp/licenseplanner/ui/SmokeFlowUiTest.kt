@@ -1,5 +1,7 @@
 package com.swpp.licenseplanner.ui
 
+import com.swpp.licenseplanner.diagnostics.TelemetryEvent
+import com.swpp.licenseplanner.diagnostics.TaskTelemetry
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
@@ -83,6 +85,46 @@ class SmokeFlowUiTest {
         compose.onAllNodesWithText(topics[1]).assertCountEquals(0)
         clickDescription("계획 목록")
         compose.onNodeWithContentDescription("계획 2 달력에 표시").assertIsOff()
+    }
+
+    @Test fun automaticMoveIsCountedFromItsExposureAndEndsOnceWhenTheEditorIsClosed() = withApp { host ->
+        val events = java.util.Collections.synchronizedList(mutableListOf<TelemetryEvent>())
+        host.telemetry = TaskTelemetry({ events += it }, "alpha", "demo", consented = { true })
+        fun stages() = events.filter { it.name == TaskTelemetry.STAGE }.map {
+            listOf("task", "source", "stage", "outcome").joinToString(":") { key -> it.params[key].toString() }
+        }
+        fun cancelled() = events.filter { it.name == TaskTelemetry.RESULT && it.params["source"] == "calendar_auto" }.map {
+            "${it.params["task"]}:${it.params["source"]}:${it.params["result"]}"
+        }
+        host.deviceDate = LocalDate.of(2026, 11, 16)
+        host.deviceMinute = LocalDate.of(2026, 11, 16).atTime(9, 0)
+        val row = ScheduleRow("study-1", "2026/11/17/18/00", "2026/11/17/19/00", "자동 이동 주제")
+        host.seedSnapshot(PlanSnapshot(listOf(SessionPlan.register(1, seededRequest(), StudyPlanResponse(listOf(row)), true))))
+        host.recreate()
+        compose.onAllNodesWithText("자동 이동 주제").onFirst().performClick()
+        compose.waitUntil("The automatic action is shown", 10_000) {
+            compose.onAllNodesWithText("자동으로 옮기기").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.waitForIdle()
+        assertEquals(listOf("adjust_auto:calendar_auto:presentation:eligible"), stages())
+
+        click("자동으로 옮기기")
+        compose.waitUntil("The suggestion opens on the calendar", 10_000) {
+            compose.onAllNodesWithText("취소").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(listOf("adjust_auto:calendar_auto:presentation:eligible", "adjust_auto:calendar_auto:search:suggested"), stages())
+        assertTrue(events.none { it.name == TaskTelemetry.RESULT })
+
+        click("취소")
+        compose.waitForIdle()
+        // Closing the editor returns to the session, a newly opened detail that counts as a new exposure.
+        compose.waitUntil("The session detail is shown again", 10_000) {
+            compose.onAllNodesWithText("자동으로 옮기기").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(listOf("presentation:eligible", "search:suggested", "review:dismissed", "presentation:eligible"),
+            stages().map { it.substringAfter("calendar_auto:") })
+        assertEquals(listOf("adjust_auto:calendar_auto:cancelled"), cancelled())
+        assertEquals(1, events.filter { it.name == TaskTelemetry.START }.count { it.params["task"] == "adjust_auto" })
     }
 
     private fun seededRequest() = StudyPlanRequest(

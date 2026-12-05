@@ -1,5 +1,8 @@
 package com.swpp.licenseplanner.diagnostics
 
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
+
 /** A timed live API operation; [label] is the only value sent. */
 enum class ApiOperation(val label: String) {
     QuestionLoad("question_load"),
@@ -44,8 +47,19 @@ fun interface RequestTimer {
     /** Starts timing one call of [operation] at dispatch, or returns null when nothing is recorded. */
     fun startRequest(operation: ApiOperation): TimedRequest?
 
+    /** As [startRequest], also labelling the call with the [source] of the flow that sent it. */
+    fun startRequest(operation: ApiOperation, source: TaskSource?): TimedRequest? = startRequest(operation)
+
     companion object {
         /** Records nothing; demo builds, tests and builds without diagnostics use it. */
         val Off = RequestTimer { null }
     }
+}
+
+/**
+ * Marks every live call made inside the coroutine with the [source] of the flow that owns it. A
+ * call outside any flow, such as one sharing the same repository for something else, has none.
+ */
+class RequestSource(val source: TaskSource) : AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<RequestSource>
 }

@@ -3,7 +3,9 @@ package com.swpp.licenseplanner.data
 import com.swpp.licenseplanner.data.model.ApiErrorEnvelope
 import com.swpp.licenseplanner.diagnostics.ApiOperation
 import com.swpp.licenseplanner.diagnostics.RequestOutcome
+import com.swpp.licenseplanner.diagnostics.RequestSource
 import com.swpp.licenseplanner.diagnostics.RequestTimer
+import com.swpp.licenseplanner.diagnostics.TaskSource
 import com.swpp.licenseplanner.diagnostics.TimedRequest
 import com.swpp.licenseplanner.domain.ManualMoveRejection
 import kotlinx.coroutines.CancellationException
@@ -68,7 +70,7 @@ internal suspend fun OkHttpClient.executeApi(
     timer: RequestTimer = RequestTimer.Off,
 ): HttpOutcome =
     withContext(io) {
-        val timed = timer.begin(operation)
+        val timed = timer.begin(operation, coroutineContext[RequestSource]?.source)
         try {
             newCall(request.newBuilder().header("Connection", "close").build()).execute().outcome(planErrors, timed)
         } catch (error: CancellationException) {
@@ -88,7 +90,7 @@ internal suspend fun OkHttpClient.executeApiCancellable(
     operation: ApiOperation? = null,
     timer: RequestTimer = RequestTimer.Off,
 ): HttpOutcome = withContext(io) { suspendCancellableCoroutine { continuation ->
-    val timed = timer.begin(operation)
+    val timed = timer.begin(operation, continuation.context[RequestSource]?.source)
     val call = newCall(request.newBuilder().header("Connection", "close").build())
     continuation.invokeOnCancellation {
         timed.end(RequestOutcome.Cancelled)
@@ -113,8 +115,8 @@ internal suspend fun OkHttpClient.executeApiCancellable(
 } }
 
 /** Starts timing [operation]; a failing timer never affects the call. */
-internal fun RequestTimer.begin(operation: ApiOperation?): TimedRequest? =
-    operation?.let { runCatching { startRequest(it) }.getOrNull() }
+internal fun RequestTimer.begin(operation: ApiOperation?, source: TaskSource? = null): TimedRequest? =
+    operation?.let { runCatching { startRequest(it, source) }.getOrNull() }
 
 /** Finishes this timing, if any; a failing timer never affects the call. */
 internal fun TimedRequest?.end(outcome: RequestOutcome) {

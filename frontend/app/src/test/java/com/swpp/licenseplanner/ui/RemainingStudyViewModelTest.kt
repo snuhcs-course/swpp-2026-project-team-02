@@ -1,5 +1,11 @@
 package com.swpp.licenseplanner.ui
 
+import kotlinx.coroutines.currentCoroutineContext
+import com.swpp.licenseplanner.diagnostics.assertAllowlisted
+import com.swpp.licenseplanner.diagnostics.TaskTelemetry
+import com.swpp.licenseplanner.diagnostics.TaskSource
+import com.swpp.licenseplanner.diagnostics.RequestSource
+import com.swpp.licenseplanner.diagnostics.RecordingSink
 import androidx.lifecycle.viewModelScope
 import com.swpp.licenseplanner.TestFixtures
 import com.swpp.licenseplanner.data.*
@@ -42,11 +48,13 @@ class RemainingStudyViewModelTest {
 
     private inner class Batch : RemainingStudyRepository {
         val inputs = mutableListOf<RemainingStudyInput>()
+        val sources = mutableListOf<TaskSource?>()
         var gate: CompletableDeferred<Unit>? = null
         var error: ApiError? = null
         var alter: (StudyPlanResponse) -> StudyPlanResponse = { it }
         override suspend fun replan(input: RemainingStudyInput): AdjustmentOutcome {
             inputs += input
+            sources += currentCoroutineContext()[RequestSource]?.source
             gate?.await()
             error?.let { return AdjustmentOutcome.Failure(it) }
             val rows = if (input.destinations == null) {
@@ -93,7 +101,8 @@ class RemainingStudyViewModelTest {
     @After fun after() = Dispatchers.resetMain()
 
     private fun TestScope.open(snapshot: PlanSnapshot = PlanSnapshot(listOf(a, b), creationDraft = draft),
-                               disk: MemoryPlanBytes? = null, inMemory: Boolean = false): Opened {
+                               disk: MemoryPlanBytes? = null, inMemory: Boolean = false,
+                               telemetry: TaskTelemetry = TaskTelemetry.Off): Opened {
         val demo = snapshot.plans.firstOrNull()?.isDemo == true
         val planScope = if (demo) PlanStorageScope.DEMO else scope
         val bytes = disk ?: MemoryPlanBytes(PlanSnapshotCodec.encode(snapshot, planScope).encodeToByteArray())
@@ -108,7 +117,7 @@ class RemainingStudyViewModelTest {
         }, other, today = fixture.now.toLocalDate(), planStore = store, calendarReadRepository = calendar,
             calendarExportRepository = calendar, remainingStudyRepository = if (demo) DemoRemainingStudyRepository { fixture.now } else batch,
             currentMinute = { fixture.now },
-            currentDate = { fixture.now.toLocalDate() })
+            currentDate = { fixture.now.toLocalDate() }, telemetry = telemetry)
         advanceUntilIdle()
         assertEquals(PlanStorage.Ready, vm.storage.value)
         return Opened(vm, store, batch, other, calendar)
@@ -236,6 +245,34 @@ class RemainingStudyViewModelTest {
         assertEquals(a.current.schedules.dropLast(1), plan.current.schedules.filterNot { it == new })
         assertEquals(StudyCheckIn(StudyCheckInStatus.Missed, 0), plan.checkIns["study-4"])
         assertNull(plan.checkInFor("study-61"))
+    }
+
+    @Test fun aFollowUpIsLabelledFromItsSearchThroughReviewRequestAndSave() = runTest(dispatcher) {
+        val sink = RecordingSink()
+        val o = open(telemetry = TaskTelemetry(sink, "alpha", "live", consented = { true }))
+        saveFollowUpReport(o, StudyCheckInStatus.Missed)
+        searchFollowUp(o)
+        o.vm.selectFollowUpTime(1)
+        assertTrue(o.vm.confirmRemainingFreeTime())
+        advanceUntilIdle()
+
+        assertEquals(listOf("remaining_study:check_in_follow_up"), sink.startSources().filter { it.startsWith("remaining_study") })
+        assertEquals(listOf("remaining_study:check_in_follow_up:success"), sink.sourcedResults())
+        assertEquals(listOf("remaining_study:check_in_follow_up:search:suggested", "remaining_study:check_in_follow_up:review:accepted"),
+            sink.stages())
+        assertEquals(listOf(TaskSource.CheckInFollowUp), o.batch.sources)
+        assertAllowlisted(sink.events)
+    }
+
+    @Test fun aFollowUpWithoutCalendarAccessOrLeftUnconfirmedSendsNothingAndIsStagedByItsSource() = runTest(dispatcher) {
+        val sink = RecordingSink()
+        val o = open(telemetry = TaskTelemetry(sink, "alpha", "live", consented = { true }))
+        saveFollowUpReport(o, StudyCheckInStatus.Missed)
+        searchFollowUp(o, granted = false)
+        o.vm.closeRemainingStudy()
+        assertEquals(listOf("remaining_study:check_in_follow_up:review:dismissed"), sink.stages())
+        assertTrue(o.batch.inputs.isEmpty())
+        assertTrue(sink.named(TaskTelemetry.RESULT).none { it.params["task"] == "remaining_study" })
     }
 
     @Test fun shortRemainderNeedsAdjacentStudyAndDemoSavesItLocally() = runTest(dispatcher) {

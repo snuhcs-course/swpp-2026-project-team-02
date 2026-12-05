@@ -755,6 +755,7 @@ fun AppNavigation(
                 onMoveRecheck = { viewModel.submitManualMove() },
                 onMoveRetry = viewModel::retryAdjustment,
                 onMoveCancel = viewModel::cancelManualMove,
+                onMoveClosed = viewModel::dismissAutoMove,
                 onReturnToSession = { ordinal, id -> nav.go("session/$ordinal/${Uri.encode(id)}") },
                 onReturnToPlan = { routes -> routes.forEach { nav.go(it) } },
                 deletedSession = sessionDeletion?.let { it.ordinal to it.scheduleId },
@@ -918,10 +919,14 @@ fun AppNavigation(
                         fixSearching = true
                         fixMessage = null
                         fixScope.launch {
-                            val result = viewModel.calendarAutoFix(ordinal, scheduleId)
-                            fixSearching = false
+                            val result = try {
+                                viewModel.searchAutoMove(ordinal, scheduleId)
+                            } finally {
+                                fixSearching = false
+                            }
                             when (result) {
-                                is CalendarAutoFix.Suggested -> if (nav.canGoBack(entry)) openOnCalendar(result.start)
+                                is CalendarAutoFix.Suggested ->
+                                    if (nav.canGoBack(entry)) openOnCalendar(result.start) else viewModel.dismissAutoMove()
                                 CalendarAutoFix.NoTime -> fixMessage = "시험일 전까지 옮길 빈 시간을 찾지 못했어요. 직접 수정해 주세요."
                                 CalendarAutoFix.Unavailable -> fixMessage = "지금은 이 학습 일정을 옮길 수 없어요."
                             }
@@ -933,11 +938,15 @@ fun AppNavigation(
                 )
                 val movable = listed.firstOrNull { it.planOrdinal == ordinal && it.id == scheduleId }
                     ?.let { canStartCalendarMove(it, plan, viewModel.currentLocalDateTime()) && storage == PlanStorage.Ready } == true
+                // One exposure each time the enabled automatic action is shown for a newly opened detail.
+                val autoShown = movable || fix.canMove
+                LaunchedEffect(ordinal, scheduleId, autoShown) { if (autoShown) viewModel.autoMoveShown() }
                 SessionDetailScreen(
                     conflict = conflict,
                     conflictFix = fix,
                     ordinal = ordinal,
                     planName = plan?.displayName,
+                    certificationId = plan?.original?.certificationId,
                     session = sessions.firstOrNull { it.scheduleId == scheduleId && !it.isExternal } ?: receipt?.source,
                     report = report,
                     canReport = viewModel.canReport(ordinal, scheduleId),
@@ -946,7 +955,6 @@ fun AppNavigation(
                     storage = storage,
                     onReport = { viewModel.startCheckIn(ordinal, scheduleId) },
                     onRetryLoad = viewModel::retryLoad,
-                    certificationId = plan?.original?.certificationId,
                     onRetrySave = viewModel::retrySave,
                     onBack = { nav.goBack(entry) },
                     onRecord = { percent -> viewModel.quickCheckIn(ordinal, scheduleId, percent) },

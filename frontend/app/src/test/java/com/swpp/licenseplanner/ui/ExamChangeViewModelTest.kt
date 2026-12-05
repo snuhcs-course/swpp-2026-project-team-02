@@ -1,5 +1,11 @@
 package com.swpp.licenseplanner.ui
 
+import kotlinx.coroutines.currentCoroutineContext
+import com.swpp.licenseplanner.diagnostics.assertAllowlisted
+import com.swpp.licenseplanner.diagnostics.TaskTelemetry
+import com.swpp.licenseplanner.diagnostics.TaskSource
+import com.swpp.licenseplanner.diagnostics.RequestSource
+import com.swpp.licenseplanner.diagnostics.RecordingSink
 import com.swpp.licenseplanner.TestFixtures
 import com.swpp.licenseplanner.data.*
 import com.swpp.licenseplanner.data.model.*
@@ -40,12 +46,14 @@ class ExamChangeViewModelTest {
 
     private class Edits : PlanEditRepository {
         val previews = mutableListOf<List<PlanEditSource>>()
+        val sources = mutableListOf<TaskSource?>()
         val applied = mutableListOf<Applied>()
         val edits = mutableListOf<List<String>>()
 
         override suspend fun previewExamChange(plan: SessionPlan, examDate: String?, sources: List<PlanEditSource>,
                                                replanFrom: LocalDateTime, busy: List<BusyInterval>): PlanEditOutcome<PlanEditPreview> {
             previews += sources
+            this.sources += currentCoroutineContext()[RequestSource]?.source
             var next = highestReservedStudyId(plan)
             var start = LocalDateTime.of(2026, 11, 18, 18, 0)
             val placements = sources.map { item ->
@@ -83,7 +91,7 @@ class ExamChangeViewModelTest {
     @Before fun before() = Dispatchers.setMain(dispatcher)
     @After fun after() = Dispatchers.resetMain()
 
-    private fun TestScope.open(plan: SessionPlan): Opened {
+    private fun TestScope.open(plan: SessionPlan, telemetry: TaskTelemetry = TaskTelemetry.Off): Opened {
         val disk = MemoryPlanBytes(PlanSnapshotCodec.encode(PlanSnapshot(listOf(plan), creationDraft = draft, nextOrdinal = 2), scope)
             .encodeToByteArray())
         var saves = 0
@@ -98,7 +106,7 @@ class ExamChangeViewModelTest {
         }, object : PlanningRepository {
             override suspend fun generate(request: StudyPlanRequest): PlanOutcome = error("unexpected generation")
         }, Server(), today = today, planStore = store, planEditRepository = edits,
-            currentMinute = { now }, currentDate = { today })
+            currentMinute = { now }, currentDate = { today }, telemetry = telemetry)
         advanceUntilIdle()
         assertEquals(PlanStorage.Ready, vm.storage.value)
         return Opened(vm, edits, disk, { saves })
@@ -271,5 +279,28 @@ class ExamChangeViewModelTest {
         assertNull(request.examDate)
         assertTrue(request.keep.isEmpty())
         assertTrue(o.vm.examChange.value is ExamChangeState.Done)
+    }
+
+    @Test fun aWholePlanReplanIsLabelledAcrossPreviewApplyAndDismissal() = runTest(dispatcher) {
+        val sink = RecordingSink()
+        val telemetry = TaskTelemetry(sink, "alpha", "live", consented = { true })
+        val o = open(plan(listOf(row(1, 22)), mapOf("study-1" to 25)), telemetry)
+        assertTrue(o.vm.startRemainingReplan(1))
+        advanceUntilIdle()
+        o.vm.closeExamChange()
+        assertTrue(o.vm.startRemainingReplan(1))
+        advanceUntilIdle()
+        assertTrue(o.vm.applyExamChange())
+        advanceUntilIdle()
+
+        assertEquals(listOf("remaining_study:whole_plan_replan", "remaining_study:whole_plan_replan"), sink.startSources())
+        assertEquals(listOf("remaining_study:whole_plan_replan:cancelled", "remaining_study:whole_plan_replan:success"),
+            sink.sourcedResults().map { it.replace(":expected_rejection", "") })
+        assertEquals(listOf("remaining_study:whole_plan_replan:review:dismissed", "remaining_study:whole_plan_replan:review:accepted"),
+            sink.stages())
+        assertEquals(listOf(TaskSource.WholePlanReplan, TaskSource.WholePlanReplan), o.edits.sources)
+        // An exam-date change is not a remaining-study flow and carries no source.
+        assertTrue(sink.named(TaskTelemetry.START).none { it.params["task"] == "exam_change" })
+        assertAllowlisted(sink.events)
     }
 }

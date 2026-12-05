@@ -49,12 +49,44 @@ enum class TaskReason(val label: String) {
     Upstream("upstream_failure"),
     CalendarUnavailable("calendar_unavailable"),
     LocalStorage("local_storage"),
+    /** The session cannot be moved at all, as opposed to having no free time. */
+    Unavailable("unavailable"),
     Unknown("unknown"),
 }
 
 enum class TaskContext(val label: String) {
     CalendarApplied("calendar_applied"),
     LocalRetry("local_retry"),
+}
+
+/** The user action that led to a schedule change; [label] is the only value sent. */
+enum class TaskSource(val label: String) {
+    /** 자동으로 옮기기 on the calendar: a suggested time reviewed, then applied. */
+    CalendarAuto("calendar_auto"),
+    UserChosen("user_chosen"),
+    CheckInFollowUp("check_in_follow_up"),
+    WholePlanReplan("whole_plan_replan"),
+    /** The older server-selected automatic adjustment. */
+    LegacyAuto("legacy_auto"),
+}
+
+/** The step of an adjustment journey a stage event reports. */
+enum class AdjustmentStage(val label: String) {
+    Presentation("presentation"),
+    Search("search"),
+    Review("review"),
+}
+
+/** What happened at an [AdjustmentStage]. */
+enum class StageOutcome(val label: String) {
+    Eligible("eligible"),
+    Suggested("suggested"),
+    NoCapacity("no_capacity"),
+    Unavailable("unavailable"),
+    Cancelled("cancelled"),
+    Accepted("accepted"),
+    Edited("edited"),
+    Dismissed("dismissed"),
 }
 
 /** Remembers, on this device, the last day an active-day event was recorded for each phase. */
@@ -93,24 +125,54 @@ class TaskTelemetry(
         val task: TrackedTask,
         internal val startedAt: Long,
         internal val epoch: Int,
+        val source: TaskSource? = null,
     ) {
         internal var finished = false
+
+        /** False once the attempt recorded its result. */
+        val isOpen: Boolean get() = !finished
     }
 
     /** Advances on withdrawal so that every earlier handle is discarded. */
     @Volatile private var epoch = 0
 
     /** Starts one attempt of [task], or returns null when diagnostics are off. */
-    fun start(task: TrackedTask, context: TaskContext? = null): Attempt? {
+    fun start(task: TrackedTask, context: TaskContext? = null, source: TaskSource? = null): Attempt? {
         if (!allowed()) return null
-        val attempt = Attempt(task, clock(), epoch)
+        val attempt = Attempt(task, clock(), epoch, source)
         send(START, buildMap {
             put(PHASE, phase)
             put(TASK, task.label)
             put(VARIANT, variant)
             context?.let { put(CONTEXT, it.label) }
+            source?.let { put(SOURCE, it.label) }
         })
         return attempt
+    }
+
+    /**
+     * Records one stage of an adjustment journey for [task] from [source]. With an [attempt] the
+     * event is dropped when that attempt is finished or predates a withdrawal; [timed] adds the
+     * time since the attempt started. Exposures pass no attempt.
+     */
+    fun stage(
+        task: TrackedTask,
+        source: TaskSource,
+        stage: AdjustmentStage,
+        outcome: StageOutcome,
+        attempt: Attempt? = null,
+        timed: Boolean = false,
+    ) {
+        if (!allowed() || (attempt != null && attempt.epoch != epoch)) return
+        send(STAGE, buildMap {
+            put(PHASE, phase)
+            put(TASK, task.label)
+            put(VARIANT, variant)
+            put(SOURCE, source.label)
+            put(STAGE_KEY, stage.label)
+            put(OUTCOME, outcome.label)
+            if (timed && attempt != null) put(ELAPSED_MS, elapsedMillis(attempt.startedAt))
+        })
     }
 
     /**
@@ -125,6 +187,7 @@ class TaskTelemetry(
             put(PHASE, phase)
             put(TASK, attempt.task.label)
             put(VARIANT, variant)
+            attempt.source?.let { put(SOURCE, it.label) }
             put(RESULT_KEY, result.label)
             reason?.let { put(REASON, it.label) }
             put(ELAPSED_MS, elapsedMillis(attempt.startedAt))
@@ -136,19 +199,22 @@ class TaskTelemetry(
      * Its first finish records the outcome and elapsed time; a call started before a withdrawal
      * records nothing.
      */
-    override fun startRequest(operation: ApiOperation): TimedRequest? {
+    override fun startRequest(operation: ApiOperation): TimedRequest? = startRequest(operation, null)
+
+    override fun startRequest(operation: ApiOperation, source: TaskSource?): TimedRequest? {
         if (!allowed()) return null
         val startedAt = clock()
         val startEpoch = epoch
         val finished = AtomicBoolean(false)
         return TimedRequest { outcome ->
             if (!finished.compareAndSet(false, true) || startEpoch != epoch || !allowed()) return@TimedRequest
-            send(REQUEST_RESULT, mapOf(
-                PHASE to phase,
-                OPERATION to operation.label,
-                OUTCOME to outcome.label,
-                ELAPSED_MS to elapsedMillis(startedAt),
-            ))
+            send(REQUEST_RESULT, buildMap {
+                put(PHASE, phase)
+                put(OPERATION, operation.label)
+                source?.let { put(SOURCE, it.label) }
+                put(OUTCOME, outcome.label)
+                put(ELAPSED_MS, elapsedMillis(startedAt))
+            })
         }
     }
 
@@ -177,11 +243,14 @@ class TaskTelemetry(
         const val RESULT = "lp_task_result"
         const val ACTIVE_DAY = "lp_active_day"
         const val REQUEST_RESULT = "lp_request_result"
+        const val STAGE = "lp_adjustment_stage"
 
         const val PHASE = "phase"
         const val TASK = "task"
         const val VARIANT = "variant"
         const val CONTEXT = "context"
+        const val SOURCE = "source"
+        const val STAGE_KEY = "stage"
         const val RESULT_KEY = "result"
         const val REASON = "reason"
         const val ELAPSED_MS = "elapsed_ms"

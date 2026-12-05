@@ -129,6 +129,8 @@ internal fun HomeScreen(
     onMoveRecheck: () -> Unit = {},
     onMoveRetry: () -> Unit = {},
     onMoveCancel: () -> Unit = {},
+    /** The learner closed the move editor, whether or not a time was sent. */
+    onMoveClosed: () -> Unit = {},
     /** Returns to a session's detail after a move opened from its conflict notice ends. */
     onReturnToSession: (ordinal: Int, scheduleId: String) -> Unit = { _, _ -> },
     onReturnToPlan: (routes: List<String>) -> Unit = {},
@@ -242,6 +244,7 @@ internal fun HomeScreen(
     }
     fun closeMove() {
         if (move.submission != null) onMoveCancel()
+        onMoveClosed()
         finishMove(move.draft)
     }
     // 직접 수정하기 and 자동 수정하기 on a session's conflict notice open the move here.

@@ -618,7 +618,10 @@ with those values in the two configured fields. The tester reviews and submits
 the form there; the app submits and records nothing. If no app can open the
 form, the same details are shown as selectable text with `정보 복사`. Alpha and
 verification builds have no `문제 신고`; Alpha problems go on the observer
-sheet. A Beta build looks like this:
+sheet. The events, report query and export checks, including the automatic-move
+and remaining-study measurements, are described in
+[`docs/evaluator-telemetry-runbook.md`](../docs/evaluator-telemetry-runbook.md).
+A Beta build looks like this:
 
 ```bash
 ./gradlew assembleLiveEvaluator \
@@ -1943,9 +1946,6 @@ unverified model prose is not rendered as a mastery assessment. The backend in
 this checkout implements both endpoints. Live requires deploying that version;
 older servers show **서버 업데이트가 필요해요** and never substitute demo questions.
 
-## Known limitations
-
-- Written exam only; practical-exam support is an open decision.
 ## Adding a certification
 
 The certificate step, copy, topic labels and demo data all come from one local
@@ -1982,6 +1982,9 @@ Selecting a different certification clears the loaded questions and answers but
 keeps dates, level and study windows. Add JVM tests for the new topic map and
 fixtures, and run both flavors' unit tests, builds and lints (see Checks).
 
+## Known limitations
+
+- Written exam only; practical-exam support is an open decision.
 - Physical-device evidence is limited to a few recorded single-device runs
   (see [2026-10-30–31 device report](https://github.com/snuhcs-course/swpp-2026-project-team-02/blob/6d8af7fe65295f286c881d7d6c059c4844bd633f/docs/iter3-HE/03_device_verification.md)); it is not broad
   device or reliability coverage. TalkBack support is incomplete.

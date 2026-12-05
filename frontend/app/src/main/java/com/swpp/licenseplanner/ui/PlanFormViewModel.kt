@@ -7,9 +7,13 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.swpp.licenseplanner.BuildConfig
 import com.swpp.licenseplanner.data.RemainingStudyInput
+import com.swpp.licenseplanner.diagnostics.AdjustmentStage
+import com.swpp.licenseplanner.diagnostics.RequestSource
+import com.swpp.licenseplanner.diagnostics.StageOutcome
 import com.swpp.licenseplanner.diagnostics.TaskContext
 import com.swpp.licenseplanner.diagnostics.TaskReason
 import com.swpp.licenseplanner.diagnostics.TaskResult
+import com.swpp.licenseplanner.diagnostics.TaskSource
 import com.swpp.licenseplanner.diagnostics.TaskTelemetry
 import com.swpp.licenseplanner.diagnostics.TrackedTask
 import com.swpp.licenseplanner.data.RemainingStudyRepository
@@ -113,7 +117,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -390,10 +396,93 @@ class PlanFormViewModel(
     /** The saved plan whose reopen attempt waits for its rows to render. */
     private var reopenOrdinal: Int? = null
 
-    private fun startTask(task: TrackedTask, context: TaskContext? = null): TaskTelemetry.Attempt? {
+    private fun startTask(task: TrackedTask, context: TaskContext? = null, source: TaskSource? = null): TaskTelemetry.Attempt? {
         attempts.remove(task)
-        return telemetry.start(task, context)?.also { attempts[task] = it }
+        return telemetry.start(task, context, source)?.also { attempts[task] = it }
     }
+
+    /** One 자동으로 옮기기 journey from its tap to its terminal result; it exists only while diagnostics are on. */
+    private class AutoMoveJourney(val ordinal: Int, val scheduleId: String, val attempt: TaskTelemetry.Attempt) {
+        var offered: LocalDateTime? = null
+        var reviewed = false
+        var sent = false
+    }
+
+    private var autoMove: AutoMoveJourney? = null
+
+    /** The origin of the chosen-time move in progress; a retry after a failure keeps it. */
+    private var moveSource = TaskSource.UserChosen
+
+    private fun autoStage(stage: AdjustmentStage, outcome: StageOutcome, attempt: TaskTelemetry.Attempt? = null, timed: Boolean = false) =
+        telemetry.stage(TrackedTask.AdjustAuto, TaskSource.CalendarAuto, stage, outcome, attempt, timed)
+
+    /** Counts one eligibility exposure when the enabled automatic-move action is first shown. */
+    fun autoMoveShown() = autoStage(AdjustmentStage.Presentation, StageOutcome.Eligible)
+
+    /**
+     * Looks for the 자동으로 옮기기 time like [calendarAutoFix] and records the attempt, its search and
+     * how the search ended. A suggestion keeps the attempt open for the review on the calendar.
+     */
+    suspend fun searchAutoMove(ordinal: Int, scheduleId: String): CalendarAutoFix {
+        val attempt = startTask(TrackedTask.AdjustAuto, source = TaskSource.CalendarAuto)
+        autoMove = attempt?.let { AutoMoveJourney(ordinal, scheduleId, it) }
+        val result = try {
+            calendarAutoFix(ordinal, scheduleId)
+        } catch (cancelled: CancellationException) {
+            autoStage(AdjustmentStage.Search, StageOutcome.Cancelled, attempt, timed = true)
+            finishTask(attempt, TaskResult.Cancelled)
+            autoMove = null
+            throw cancelled
+        }
+        when (result) {
+            is CalendarAutoFix.Suggested -> {
+                autoMove?.offered = result.start
+                autoStage(AdjustmentStage.Search, StageOutcome.Suggested, attempt, timed = true)
+            }
+            CalendarAutoFix.NoTime -> {
+                autoStage(AdjustmentStage.Search, StageOutcome.NoCapacity, attempt, timed = true)
+                finishTask(attempt, NoCapacityOutcome)
+                autoMove = null
+            }
+            CalendarAutoFix.Unavailable -> {
+                autoStage(AdjustmentStage.Search, StageOutcome.Unavailable, attempt, timed = true)
+                finishTask(attempt, TaskResult.ExpectedRejection, TaskReason.Unavailable)
+                autoMove = null
+            }
+        }
+        return result
+    }
+
+    /**
+     * Ends an automatic-move journey whose suggestion was left without a request being sent: the
+     * calendar editor was closed, or the move was dropped before it left the device.
+     */
+    fun dismissAutoMove() {
+        val journey = autoMove?.takeIf { !it.sent } ?: return
+        autoMove = null
+        if (!journey.reviewed) autoStage(AdjustmentStage.Review, StageOutcome.Dismissed, journey.attempt)
+        finishTask(journey.attempt, TaskResult.Cancelled)
+    }
+
+    private fun recordAutoReview(ordinal: Int, scheduleId: String, start: LocalDateTime): Boolean {
+        val journey = autoMove?.takeIf { !it.sent && it.ordinal == ordinal && it.scheduleId == scheduleId }
+        if (journey == null) {
+            dismissAutoMove()
+            return false
+        }
+        if (!journey.reviewed) {
+            journey.reviewed = true
+            autoStage(AdjustmentStage.Review, if (start == journey.offered) StageOutcome.Accepted else StageOutcome.Edited, journey.attempt)
+        }
+        return true
+    }
+
+    /** The follow-up for one reported session, or the whole plan's remaining study placed again. */
+    private fun remainingSource(input: RemainingStudyInput) =
+        if (input.followUpScheduleId != null) TaskSource.CheckInFollowUp else TaskSource.WholePlanReplan
+
+    private fun remainingStage(source: TaskSource, stage: AdjustmentStage, outcome: StageOutcome, attempt: TaskTelemetry.Attempt? = null) =
+        telemetry.stage(TrackedTask.RemainingStudy, source, stage, outcome, attempt)
 
     private fun finishTask(attempt: TaskTelemetry.Attempt?, result: TaskResult, reason: TaskReason? = null) {
         if (attempt == null) return
@@ -1546,6 +1635,7 @@ class PlanFormViewModel(
         val original = search.input.source.original
         val exam = requireNotNull(WireDateTime.parseOrNull(original.examDate))
         if (search.input.followUpScheduleId != null && currentMinute().plusMinutes(1) >= exam) {
+            remainingStage(remainingSource(search.input), AdjustmentStage.Search, StageOutcome.NoCapacity)
             _remainingStudy.value = search.copy(phase = FreeTimePhase.NoTime, suggestions = emptyList(), selected = null)
             return
         }
@@ -1559,8 +1649,14 @@ class PlanFormViewModel(
                 return@launch
             }
             when (outcome) {
-                CalendarReadOutcome.PermissionMissing -> _remainingStudy.value = search.copy(phase = FreeTimePhase.PermissionDenied)
-                CalendarReadOutcome.Unavailable -> _remainingStudy.value = search.copy(phase = FreeTimePhase.Unavailable)
+                CalendarReadOutcome.PermissionMissing -> {
+                    remainingStage(remainingSource(search.input), AdjustmentStage.Search, StageOutcome.Unavailable)
+                    _remainingStudy.value = search.copy(phase = FreeTimePhase.PermissionDenied)
+                }
+                CalendarReadOutcome.Unavailable -> {
+                    remainingStage(remainingSource(search.input), AdjustmentStage.Search, StageOutcome.Unavailable)
+                    _remainingStudy.value = search.copy(phase = FreeTimePhase.Unavailable)
+                }
                 is CalendarReadOutcome.Loaded -> {
                     if (search.input.followUpScheduleId != null) {
                         applyFollowUpCalendarRead(search, outcome.snapshot, final)
@@ -1569,11 +1665,16 @@ class PlanFormViewModel(
                     val placed = FreeTime.placeBatch(requireNotNull(AvailabilityWire.context(original)), source.current.schedules,
                         search.input.work.instructions, outcome.snapshot.occurrences,
                         requireNotNull(WireDateTime.parseOrNull(original.preparationStart)), exam, search.input.replanFrom, currentMinute())
-                    if (placed == null) _remainingStudy.value = search.copy(phase = FreeTimePhase.NoTime, placements = emptyList())
-                    else if (final && placed == search.placements) {
+                    if (placed == null) {
+                        remainingStage(TaskSource.WholePlanReplan, AdjustmentStage.Search, StageOutcome.NoCapacity)
+                        _remainingStudy.value = search.copy(phase = FreeTimePhase.NoTime, placements = emptyList())
+                    } else if (final && placed == search.placements) {
                         sendRemainingStudy(search.input.copy(destinations = placed.associate { it.sourceId to
                             requireNotNull(WireDateTime.parseOrNull(it.row.startDate)) }, confirmOutside = placed.any { it.outsideWindows }))
-                    } else _remainingStudy.value = search.copy(phase = FreeTimePhase.Results, placements = placed, changed = final)
+                    } else {
+                        if (!final) remainingStage(TaskSource.WholePlanReplan, AdjustmentStage.Search, StageOutcome.Suggested)
+                        _remainingStudy.value = search.copy(phase = FreeTimePhase.Results, placements = placed, changed = final)
+                    }
                 }
             }
         }
@@ -1596,6 +1697,10 @@ class PlanFormViewModel(
         val suggestions = FreeTime.suggest(availability, input.source.current.schedules, contribution.source.scheduleId,
             snapshot.occurrences, requireNotNull(WireDateTime.parseOrNull(original.preparationStart)),
             requireNotNull(WireDateTime.parseOrNull(original.examDate)), earliest, remainingMinutes = contribution.remainingMinutes)
+        if (suggestions.isEmpty() || !final) {
+            remainingStage(TaskSource.CheckInFollowUp, AdjustmentStage.Search,
+                if (suggestions.isEmpty()) StageOutcome.NoCapacity else StageOutcome.Suggested)
+        }
         _remainingStudy.value = search.copy(phase = if (suggestions.isEmpty()) FreeTimePhase.NoTime else FreeTimePhase.Results,
             suggestions = suggestions, selected = null, changed = final)
     }
@@ -1629,6 +1734,11 @@ class PlanFormViewModel(
     fun closeRemainingStudy(): Boolean {
         if (_remainingStudy.value is RemainingStudyState.Loading ||
             (_remainingStudy.value as? RemainingStudyState.Success)?.save == MoveSave.Saving) return false
+        when (val state = _remainingStudy.value) {
+            is RemainingStudyState.Review -> remainingStage(remainingSource(state.input), AdjustmentStage.Review, StageOutcome.Dismissed)
+            is RemainingStudyState.CalendarSearch -> remainingStage(remainingSource(state.input), AdjustmentStage.Review, StageOutcome.Dismissed)
+            else -> Unit
+        }
         _remainingStudy.value = null
         refreshNoticesWhenIdle()
         return true
@@ -1893,7 +2003,9 @@ class PlanFormViewModel(
             return false
         }
         _remainingStudy.value = RemainingStudyState.Loading(input)
-        val attempt = startTask(TrackedTask.RemainingStudy)
+        val source = remainingSource(input)
+        val attempt = startTask(TrackedTask.RemainingStudy, source = source)
+        remainingStage(source, AdjustmentStage.Review, StageOutcome.Accepted, attempt)
         viewModelScope.launch {
             val ordinal = input.source.ordinal
             val live = !input.source.isDemo
@@ -1903,7 +2015,7 @@ class PlanFormViewModel(
                 finishTask(attempt, TaskResult.Failure, TaskReason.LocalStorage)
                 return@launch
             }
-            val received = remainingStudyRepository.replan(input)
+            val received = withContext(RequestSource(source)) { remainingStudyRepository.replan(input) }
             val outcome = if (received is AdjustmentOutcome.Success) {
                 remainingResponseProblem(input, received.response)?.let { AdjustmentOutcome.Failure(ApiError.InvalidResponse(it)) } ?: received
             } else received
@@ -1955,7 +2067,12 @@ class PlanFormViewModel(
         if (_adjustment.value.failedScheduleId != scheduleId || !startManualMove()) return false
         setManualStart(start)
         _adjustment.update { it.copy(manual = it.manual?.copy(origin = ManualMoveOrigin.Calendar)) }
-        if (submitManualMove()) return true
+        val auto = autoMove?.let { it.ordinal == ordinal && it.scheduleId == scheduleId && !it.sent } == true
+        moveSource = if (auto) TaskSource.CalendarAuto else TaskSource.UserChosen
+        if (submitManualMove()) {
+            recordAutoReview(ordinal, scheduleId, start)
+            return true
+        }
         cancelManualMove()
         return false
     }
@@ -2094,7 +2211,12 @@ class PlanFormViewModel(
         val state = _examChange.value
         if (state is ExamChangeState.Loading || state is ExamChangeState.Saving) return
         // Closing an unapplied preview cancels the attempt; Done and Failed already finished it.
-        if (state is ExamChangeState.Preview) finishTask(editTask(state.kind), TaskResult.Cancelled)
+        if (state is ExamChangeState.Preview) {
+            if (state.kind == PlanEditKind.Remaining) {
+                remainingStage(TaskSource.WholePlanReplan, AdjustmentStage.Review, StageOutcome.Dismissed, attempts[TrackedTask.RemainingStudy])
+            }
+            finishTask(editTask(state.kind), TaskResult.Cancelled)
+        }
         _examChange.value = null
     }
 
@@ -2107,6 +2229,8 @@ class PlanFormViewModel(
         val ordinal = plan.ordinal
         val kind = preview?.kind ?: PlanEditKind.ExamDate
         _examChange.value = ExamChangeState.Saving(ordinal, date, preview, kind)
+        val replan = kind == PlanEditKind.Remaining
+        if (replan) remainingStage(TaskSource.WholePlanReplan, AdjustmentStage.Review, StageOutcome.Accepted, attempts[TrackedTask.RemainingStudy])
         viewModelScope.launch {
             if (!commit(unresolved(ordinal, null), inFlightAdjustment = ordinal)) {
                 pendingWrite = PendingLocalWrite(committedSnapshot)
@@ -2117,7 +2241,10 @@ class PlanFormViewModel(
             val now = currentMinute()
             val exam = WireDateTime.parseOrNull(wire ?: plan.original.examDate)!!
             val busyTimes = if (preview == null) emptyList() else examChangeBusy(ordinal, now, exam)
-            when (val outcome = planEditRepository.applyExamChange(plan, wire, preview?.preview, keep, busyTimes)) {
+            val applied = if (replan) withContext(RequestSource(TaskSource.WholePlanReplan)) {
+                planEditRepository.applyExamChange(plan, wire, preview?.preview, keep, busyTimes)
+            } else planEditRepository.applyExamChange(plan, wire, preview?.preview, keep, busyTimes)
+            when (val outcome = applied) {
                 is PlanEditOutcome.Success -> {
                     updatePlan(ordinal) {
                         it.withRows(outcome.value).copy(original = if (wire == null) it.original else it.original.copy(examDate = wire),
@@ -2172,13 +2299,16 @@ class PlanFormViewModel(
         val work = runCatching { RemainingStudy.calculate(plan) }.getOrNull() ?: return false
         val pending = work.contributions.filter { it.remainingMinutes > 0 }
         if (pending.isEmpty()) return false
-        startTask(TrackedTask.RemainingStudy)
+        startTask(TrackedTask.RemainingStudy, source = TaskSource.WholePlanReplan)
         _examChange.value = ExamChangeState.Loading(ordinal, exam, PlanEditKind.Remaining)
         viewModelScope.launch {
             val now = currentMinute()
             val examTime = WireDateTime.parseOrNull(plan.original.examDate)!!
             val sources = pending.map { PlanEditSource(it.source.scheduleId, it.remainingMinutes) }
-            when (val outcome = planEditRepository.previewExamChange(plan, null, sources, now, examChangeBusy(ordinal, now, examTime))) {
+            val previewed = withContext(RequestSource(TaskSource.WholePlanReplan)) {
+                planEditRepository.previewExamChange(plan, null, sources, now, examChangeBusy(ordinal, now, examTime))
+            }
+            when (val outcome = previewed) {
                 is PlanEditOutcome.Success -> _examChange.value = if (plan(ordinal) == plan) {
                     ExamChangeState.Preview(ordinal, exam, outcome.value, sources.map { it.scheduleId }.toSet(),
                         ExamSplit(sources, emptyList()), PlanEditKind.Remaining)
@@ -2442,6 +2572,7 @@ class PlanFormViewModel(
         _adjustment.update { it.copy(state = AdjustmentState.Idle, manual = ManualDraft()) }
         pendingAdjustment = null
         acceptedManualReview = null
+        moveSource = TaskSource.UserChosen
         return true
     }
 
@@ -2474,6 +2605,7 @@ class PlanFormViewModel(
         adjustmentJob?.cancel()
         adjustmentJob = null
         finishTask(TrackedTask.AdjustManual, TaskResult.Cancelled)
+        finishTask(TrackedTask.AdjustAuto, TaskResult.Cancelled)
         _manualMoveSending.value = false
         pendingAdjustment = null
         acceptedManualReview = null
@@ -2551,6 +2683,7 @@ class PlanFormViewModel(
         val review = _manualReview.value ?: return
         _manualReview.value = null
         acceptedManualReview = null
+        if (review.origin == ManualMoveOrigin.Calendar) dismissAutoMove()
         // A move started on the calendar has no adjustment screen to return to, so it ends here.
         val draft = if (review.origin == ManualMoveOrigin.Calendar) null else ManualDraft(review.start, origin = review.origin)
         _adjustment.update { it.copy(state = AdjustmentState.Idle, manual = draft) }
@@ -3161,9 +3294,20 @@ class PlanFormViewModel(
             } else planned
             pendingAdjustment = ordinal to input
             _manualMoveSending.value = live && input.manualMove != null
-            val attempt = startTask(if (input.manualMove == null) TrackedTask.AdjustAuto else TrackedTask.AdjustManual)
-            val outcome = if (live && input.manualMove?.route == MoveRoute.Batch) moveInBatch(ordinal, input, input.manualMove)
-            else adjustmentRepository.adjust(input)
+            val source = when {
+                input.manualMove == null -> TaskSource.LegacyAuto
+                else -> moveSource
+            }
+            val journey = autoMove?.takeIf { input.manualMove != null && !it.sent && it.attempt.isOpen &&
+                it.ordinal == ordinal && it.scheduleId == input.scheduleId }
+            journey?.sent = true
+            val attempt = journey?.attempt ?: startTask(
+                if (source == TaskSource.UserChosen) TrackedTask.AdjustManual else TrackedTask.AdjustAuto, source = source)
+            // Every request the move needs, such as the reload and the batch, carries the one origin.
+            val outcome = withContext(RequestSource(source)) {
+                if (live && input.manualMove?.route == MoveRoute.Batch) moveInBatch(ordinal, input, input.manualMove)
+                else adjustmentRepository.adjust(input)
+            }
             // The learner stopped waiting; the plan already requires a reload, so nothing here applies.
             if (request != adjustmentRequest) return@launch
             _manualMoveSending.value = false
