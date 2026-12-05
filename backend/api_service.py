@@ -400,10 +400,8 @@ def _adjust_remaining(payload: dict[str, Any], store: StudyPlanStore) -> dict[st
     exam_date = _datetime(payload["exam_date"], "exam_date")
     replan_from = _datetime(payload["replan_from"], "replan_from")
     snapshot = store.snapshot(payload["schedule_csv_file"])
-    if {e.schedule_id: e for e in entries} != {e.schedule_id: e for e in snapshot.entries}:
-        raise PlanConflictError("The selected plan has changed. Reload it before adjusting.")
-    if snapshot.exam_date is None or snapshot.preparation_start is None or snapshot.availability is None:
-        raise ValueError(MISSING_STORED_CONTEXT)
+    _require_current_rows(entries, snapshot)
+    _require_retained_context(snapshot, MISSING_STORED_CONTEXT)
     if exam_date != snapshot.exam_date:
         raise ValueError("exam_date: must match the selected plan's stored exam date")
     if preparation_start != snapshot.preparation_start:
@@ -458,10 +456,8 @@ def _adjust_reassessment(payload: dict[str, Any], store: StudyPlanStore) -> dict
     exam = _datetime(payload["exam_date"], "exam_date")
     cutoff = _datetime(payload["replan_from"], "replan_from")
     snapshot = store.snapshot(payload["schedule_csv_file"])
-    if {row.schedule_id: row for row in entries} != {row.schedule_id: row for row in snapshot.entries}:
-        raise PlanConflictError("The selected plan has changed. Reload it before adjusting.")
-    if snapshot.exam_date is None or snapshot.preparation_start is None or snapshot.availability is None:
-        raise ValueError(MISSING_STORED_CONTEXT)
+    _require_current_rows(entries, snapshot)
+    _require_retained_context(snapshot, MISSING_STORED_CONTEXT)
     if start != snapshot.preparation_start or exam != snapshot.exam_date or supplied != snapshot.availability:
         raise ValueError("preparation_start, exam_date and study times must match the selected plan's stored context")
     if cutoff >= exam:
@@ -600,6 +596,18 @@ def _study_suffix(schedule_id: str) -> int:
     return int(schedule_id.removeprefix("study-"))
 
 
+def _require_current_rows(entries: tuple[ScheduleEntry, ...], snapshot: PlanSnapshot) -> None:
+    """Reject client rows that differ from the selected plan's rows, compared by schedule ID."""
+    if {e.schedule_id: e for e in entries} != {e.schedule_id: e for e in snapshot.entries}:
+        raise PlanConflictError(CONFLICT_MESSAGE)
+
+
+def _require_retained_context(snapshot: PlanSnapshot, missing_context: str) -> None:
+    """Require the exam date, preparation start and study times a plan keeps from creation."""
+    if snapshot.exam_date is None or snapshot.preparation_start is None or snapshot.availability is None:
+        raise ValueError(missing_context)
+
+
 def _edit_snapshot(payload: dict[str, Any], store: StudyPlanStore, missing_context: str) -> PlanSnapshot:
     """The owned plan at ``base_revision`` with full retained context and the fixed preparation start."""
     if not isinstance(payload["schedule_csv_file"], str) or not isinstance(payload["base_revision"], str):
@@ -609,8 +617,7 @@ def _edit_snapshot(payload: dict[str, Any], store: StudyPlanStore, missing_conte
     snapshot = store.snapshot(payload["schedule_csv_file"])
     if snapshot.revision != payload["base_revision"]:
         raise PlanConflictError(CONFLICT_MESSAGE)
-    if snapshot.exam_date is None or snapshot.preparation_start is None or snapshot.availability is None:
-        raise ValueError(missing_context)
+    _require_retained_context(snapshot, missing_context)
     if supplied_start is not None and supplied_start != snapshot.preparation_start:
         raise ValueError("preparation_start: must match the selected plan's stored preparation start")
     return snapshot
@@ -976,8 +983,7 @@ def adjust_schedule(payload: dict[str, Any], store: StudyPlanStore, *,
     snapshot = None
     if "schedule_csv_file" in payload:
         snapshot = store.snapshot(payload["schedule_csv_file"])
-        if {e.schedule_id: e for e in entries} != {e.schedule_id: e for e in snapshot.entries}:
-            raise PlanConflictError("The selected plan has changed. Reload it before adjusting.")
+        _require_current_rows(entries, snapshot)
     if mode == "manual":
         return _adjust_manually(payload, entries, target, store, snapshot, shared_availability)
     exam_date = _adjustment_deadline(payload, snapshot) if target.schedule_type == "study" else None

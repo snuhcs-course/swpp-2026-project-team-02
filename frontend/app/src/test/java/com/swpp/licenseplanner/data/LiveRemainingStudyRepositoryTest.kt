@@ -8,6 +8,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.jsonObject
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -83,6 +84,14 @@ class LiveRemainingStudyRepositoryTest {
             assertEquals(before + 1, server.requestCount)
             assertNotNull(server.takeRequest(1, TimeUnit.SECONDS))
         }
+    }
+
+    @Test fun aConnectionDroppedAfterSendingNeverReplaysTheMutation() {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+        server.enqueue(MockResponse().setBody("{}"))
+        assertTrue(call() is AdjustmentOutcome.Failure)
+        assertEquals(1, server.requestCount)
+        assertEquals("POST", server.takeRequest().method)
     }
 
     @Test fun existingProtectedOverlapsAreAllowedAndCsvQuotedTopicsRoundTrip() {

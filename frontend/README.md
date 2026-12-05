@@ -88,6 +88,29 @@ previous remaining-study screen. Each session the server places again takes a ne
 ID, so the credited minutes of the sessions it replaces stay in progress as carried
 minutes.
 
+공부 시간 바꾸기 on a live plan's detail changes the plan's weekly study times
+(demo plans do not offer it). The editor opens with the plan's current times in
+the half-hour grid, with 분 단위로 직접 입력하기 for exact minutes, and names
+weeks that have their own times: those keep them and are sent back unchanged.
+Only future sessions that no longer lie inside one effective window and still
+have remaining study are placed again, each with its remaining minutes; done,
+past, started and still-fitting sessions stay where they are, and added study
+time is not filled (use 남은 진행도로 일정 다시 짜기 for that). When none is
+affected the new times are saved at once with one `batch`; otherwise
+`remaining_preview` carries the new `weekly_availability` and
+`availability_overrides`, the calendar shows the unsaved proposal, and 적용하기
+saves the times and placements together. Before either request the app compares
+the stored rows, exam date and study times with its own copy; a difference
+requires 다시 불러오기 and sends nothing. A returned `availability_snapshot` that
+is missing or differs from the sent times is an invalid response: the old times
+stay until the plan is reloaded. After a successful save the plan's stored times
+are the new ones, so later adjustment, remaining-study and reassessment requests
+send them. 다시 불러오기 adopts the server's stored exam date and study times
+together with its rows, which also closes the gap after a timed-out exam-date
+change. A readback without them keeps the local ones only when no exam-date or
+study-time change had an uncertain outcome; otherwise the plan must be recreated.
+The change adds no evaluator telemetry event.
+
 `+` → 오늘의 일정 lists today's exam dates and entries; a study session's slider
 (or 못 했어요 / 일부 / 다 했어요) records its progress on release through the same
 local save as 공부 기록하기.
@@ -1037,8 +1060,9 @@ nothing fits, the app reports it and keeps the plan and the selected session.
 Submitting the same session again is disabled (다른 일정을 선택해 주세요),
 because it would give the same result. Choosing a different study session
 allows a new attempt, and 목록으로 and 새 계획 만들기 are offered. The plan's
-own windows never change; a new plan can use different study times. Nothing is
-sent to a server; the moved rows are saved on the device like any other change.
+own windows do not change in an adjustment; a demo plan keeps them, and a live plan
+changes them only through 공부 시간 바꾸기. Nothing is sent to a server; the moved
+rows are saved on the device like any other change.
 
 **Chosen time (시간 직접 옮기기).** Next to 선택한 일정 조정하기, the
 adjustment screen offers a separate 시간 직접 옮기기 for the selected study

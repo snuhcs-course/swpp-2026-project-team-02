@@ -320,7 +320,7 @@ private val WindowTargetSaver = listSaver<AvailabilityWindowTarget?, Any>(
 )
 
 @Composable
-private fun DayRow(
+internal fun DayRow(
     day: Weekday,
     entry: DayAvailability,
     enabled: Boolean,
@@ -464,7 +464,7 @@ private fun TimeNumberField(value: String, onValue: (String) -> Unit, label: Str
  * go to other weekdays; [onConfirm] returns the overlapping weekdays when nothing was added.
  */
 @Composable
-private fun StudyWindowDialog(
+internal fun StudyWindowDialog(
     target: AvailabilityWindowTarget,
     onDismiss: () -> Unit,
     onConfirm: (LocalTime, Int, Set<Weekday>) -> List<Weekday>,

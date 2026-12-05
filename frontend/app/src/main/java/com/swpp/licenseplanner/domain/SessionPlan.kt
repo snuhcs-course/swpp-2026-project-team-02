@@ -88,6 +88,7 @@ data class SessionPlan(
     val carriedWork: Map<String, CarriedWork> = emptyMap(),
     val followUps: Map<String, FollowUpLink> = emptyMap(),
     val reassessments: List<ReassessmentRecord> = emptyList(),
+    val uncertainContextEdit: Boolean = false,
 ) {
     /** The name shown everywhere for this plan. */
     val displayName: String get() = name ?: "계획 $ordinal"

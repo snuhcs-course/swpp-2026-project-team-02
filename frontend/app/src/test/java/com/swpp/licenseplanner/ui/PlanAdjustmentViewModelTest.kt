@@ -2134,6 +2134,46 @@ class PlanAdjustmentViewModelTest {
         assertEquals(PlanRecovery.ReloadRequired, route.store.snapshot.plans.single().recovery)
     }
 
+    @Test fun batchMoveRecoveryFollowsTheOrdinaryAdjustmentRule() = runTest(dispatcher) {
+        val failures = listOf(
+            ApiError.ServerUnavailable("busy") to PlanRecovery.Ready,
+            ApiError.ServerFailure(500) to PlanRecovery.Ready,
+            ApiError.InvalidInput("rejected") to PlanRecovery.Ready,
+            ApiError.Configuration to PlanRecovery.Ready,
+            ApiError.ServerFailure(409) to PlanRecovery.ReloadRequired,
+            ApiError.RequestTimeout("slow") to PlanRecovery.ReloadRequired,
+            ApiError.Connection to PlanRecovery.ReloadRequired,
+            ApiError.InvalidResponse("different rows") to PlanRecovery.ReloadRequired,
+            ApiError.PlanNotFound to PlanRecovery.Missing,
+        )
+        for ((error, recovery) in failures) {
+            val route = Route(routePlan(reportedRows, setOf("study-1")), at(15, 0))
+            route.edit.reply = { _, _, _ -> PlanEditOutcome.Failure(error) }
+            val vm = with(route) { open() }
+            dragOnCalendar(vm, "study-1", at(8, 0))
+
+            assertEquals(error.toString(), 1, route.edit.moves.size)
+            assertTrue(route.adjustment.inputs.isEmpty())
+            assertEquals(AdjustmentState.Failure(error), vm.adjustment.value.state)
+            val retained = "study-1".takeIf { recovery == PlanRecovery.ReloadRequired }
+            assertEquals(error.toString(), route.initial.plans.single().copy(recovery = recovery, recoveryScheduleId = retained), vm.plan(1))
+            assertEquals(error.toString(), recovery, route.store.snapshot.plans.single().recovery)
+            assertNull(route.store.snapshot.inFlightAdjustmentOrdinal)
+            assertEquals(reportedRows, vm.plan(1).current.schedules)
+            // A definitive or retryable failure keeps the reviewed move, and only an explicit retry sends it again.
+            assertEquals(error.toString(), recovery == PlanRecovery.Ready, vm.adjustment.value.manual != null)
+            if (recovery == PlanRecovery.Ready) {
+                route.edit.reply = null
+                vm.retryAdjustment()
+                vm.onManualPermission(true)
+                advanceUntilIdle()
+                assertEquals(error.toString(), 2, route.edit.moves.size)
+                assertEquals(route.edit.moves[0], route.edit.moves[1])
+                assertEquals(movedRows(reportedRows, "study-1", at(8, 0)), vm.plan(1).current.schedules)
+            }
+        }
+    }
+
     /** A refused move whose cleanup write fails: the store keeps the unresolved record. */
     private fun TestScope.cleanupFailed(): Pair<Route, PlanFormViewModel> {
         val route = Route(routePlan(reportedRows, emptySet()), at(15, 8))

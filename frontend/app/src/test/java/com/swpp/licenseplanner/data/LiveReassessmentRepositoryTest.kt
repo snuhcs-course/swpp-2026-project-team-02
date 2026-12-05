@@ -8,6 +8,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -170,5 +171,33 @@ class LiveReassessmentRepositoryTest {
         val outcome = runBlocking { repository().preview(fixture.input(demo = true)) } as ReassessmentOutcome.Failure
         assertTrue(outcome.error is ApiError.InvalidInput)
         assertEquals(0, server.requestCount)
+    }
+    /** Redirects, retry-eligible statuses and a drop after sending: preview and update each reach the server once. */
+    @Test fun redirectsRetryableStatusesAndDroppedConnectionsAreNeverReplayed() {
+        val calls = mapOf<String, suspend (ReassessmentRepository) -> ReassessmentOutcome>(
+            "preview" to { it.preview(input) },
+            "commit" to { it.commit(input.copy(previewToken = "signed-test-preview"), revised) },
+        )
+        for ((name, call) in calls) for (index in 0 until 5) {
+            val isolated = MockWebServer().apply { start() }
+            try {
+                val elsewhere = isolated.url("/api/v1/schedules/adjust")
+                isolated.enqueue(listOf(
+                    MockResponse().setResponseCode(307).setHeader("Location", elsewhere),
+                    MockResponse().setResponseCode(308).setHeader("Location", elsewhere),
+                    MockResponse().setResponseCode(408).setHeader("Retry-After", "0"),
+                    MockResponse().setResponseCode(503).setHeader("Retry-After", "0"),
+                    MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST),
+                )[index])
+                // A replay would take this answer instead of ending the call.
+                isolated.enqueue(MockResponse().setBody("{}"))
+                val outcome = runBlocking { call(LiveReassessmentRepository(isolated.url("/api/v1").toString())) }
+                assertTrue("$name $index -> $outcome", outcome is ReassessmentOutcome.Failure)
+                assertEquals("$name $index", 1, isolated.requestCount)
+                assertEquals("POST", isolated.takeRequest().method)
+            } finally {
+                isolated.shutdown()
+            }
+        }
     }
 }

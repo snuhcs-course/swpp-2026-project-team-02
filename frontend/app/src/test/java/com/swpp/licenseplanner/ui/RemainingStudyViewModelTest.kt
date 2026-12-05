@@ -536,6 +536,31 @@ class RemainingStudyViewModelTest {
         assertEquals(a.current, o.vm.plans.value[0].current)
     }
 
+    @Test fun legacySubmissionRecoveryFollowsTheStrictServerFailureRule() = runTest(dispatcher) {
+        val cases = listOf(
+            ApiError.ServerUnavailable("busy") to PlanRecovery.ReloadRequired,
+            ApiError.ServerFailure(502) to PlanRecovery.ReloadRequired,
+            ApiError.RequestTimeout("slow") to PlanRecovery.ReloadRequired,
+            ApiError.PlanNotFound to PlanRecovery.Missing,
+            ApiError.Configuration to PlanRecovery.Ready,
+            ApiError.InvalidInput("rejected") to PlanRecovery.Ready,
+        )
+        for ((error, recovery) in cases) {
+            val o = open(); o.batch.error = error
+            assertTrue(o.vm.startRemainingStudy(1)); assertTrue(o.vm.confirmRemainingStudy()); advanceUntilIdle()
+            assertEquals(error, (o.vm.remainingStudy.value as RemainingStudyState.Failure).error)
+            assertEquals(error.toString(), recovery, o.vm.plans.value[0].recovery)
+            assertEquals(error.toString(), recovery, restored(o).plans[0].recovery)
+            assertNull(restored(o).inFlightAdjustmentOrdinal)
+            assertNull(o.vm.plans.value[0].recoveryScheduleId)
+            assertEquals(a.current, o.vm.plans.value[0].current)
+            assertEquals(a.current, restored(o).plans[0].current)
+            assertEquals(b, o.vm.plans.value[1])
+            assertEquals(error.toString(), 1, o.batch.inputs.size)
+            assertEquals(0, o.other.reloads); assertEquals(0, o.other.mutations)
+        }
+    }
+
     @Test fun definiteAdmissionRejectionKeepsTheSourceWithoutAReloadGateOrReplay() = runTest(dispatcher) {
         for (error in listOf(ApiError.RateLimited, ApiError.DeviceTokenRejected)) {
             val o = open(); o.batch.error = error

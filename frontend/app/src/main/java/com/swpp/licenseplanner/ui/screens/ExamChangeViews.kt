@@ -48,6 +48,15 @@ private val ExamGreen = Color(0xFF2B8A57)
 private val ExamInk = Color(0xFF202124)
 private val ExamMuted = Color(0xFF777777)
 
+/** The calendar preview sheet's eyebrow and summary for a study-time change. */
+internal const val StudyTimePreviewEyebrow = "공부 시간 변경 미리보기"
+
+internal fun studyTimePreviewSummary(moved: Int, placed: Int): String =
+    "새 공부 시간에 맞지 않는 일정 ${moved}개를" + (if (placed != moved) " 일정 ${placed}개로" else "") + " 다시 배치해요."
+
+internal fun studyTimeDoneMessage(placed: Int): String =
+    if (placed > 0) "공부 시간을 바꾸고 일정 ${placed}개를 다시 배치했어요." else "공부 시간을 바꿨어요. 옮긴 일정은 없어요."
+
 /** Said when the new exam leaves sessions with no remaining study time after it. */
 internal const val ExamKeptNotice = "남은 공부 시간이 없는 일정은 시험일 뒤에 있어도 그대로 둬요."
 
@@ -117,7 +126,7 @@ internal fun ExamDateDialog(
 }
 
 @Composable
-private fun FlatButton(
+internal fun FlatButton(
     text: String, modifier: Modifier, fill: Color, content: Color, enabled: Boolean, busy: Boolean = false, onClick: () -> Unit,
 ) {
     Box(modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))

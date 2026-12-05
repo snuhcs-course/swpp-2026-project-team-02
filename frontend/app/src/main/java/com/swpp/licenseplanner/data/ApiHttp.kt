@@ -18,7 +18,9 @@ import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.Response
+import okio.BufferedSink
 import kotlin.coroutines.resume
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -113,6 +115,17 @@ internal suspend fun OkHttpClient.executeApiCancellable(
         }
     })
 } }
+
+/**
+ * Stops OkHttp from replaying a mutation by itself (408/503 `Retry-After: 0` follow-ups, redirects,
+ * recovery after sending); only an explicit retry may send it again.
+ */
+internal class OneShotBody(private val delegate: RequestBody) : RequestBody() {
+    override fun contentType() = delegate.contentType()
+    override fun contentLength() = delegate.contentLength()
+    override fun writeTo(sink: BufferedSink) = delegate.writeTo(sink)
+    override fun isOneShot() = true
+}
 
 /** Starts timing [operation]; a failing timer never affects the call. */
 internal fun RequestTimer.begin(operation: ApiOperation?, source: TaskSource? = null): TimedRequest? =

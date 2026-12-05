@@ -149,6 +149,7 @@ internal object PlanSnapshotCodec {
                     followUps = plan.followUps.mapValues { (_, link) -> StoredFollowUp.of(link) },
                     carriedWork = plan.carriedWork.mapValues { (_, carried) -> StoredCarried(carried.topic, carried.minutes) },
                     reassessments = plan.reassessments.map { StoredReassessment.of(it) },
+                    uncertainContextEdit = plan.uncertainContextEdit,
                 )
             },
             inFlightAdjustmentOrdinal = snapshot.inFlightAdjustmentOrdinal,
@@ -189,6 +190,7 @@ internal object PlanSnapshotCodec {
                 carriedWork = entry.carriedWork.orEmpty().mapValues { (_, carried) -> CarriedWork(carried.topic, carried.minutes) },
                 followUps = entry.followUps.orEmpty().mapValues { (_, link) -> link.domain },
                 reassessments = entry.reassessments.orEmpty().map { it.domain },
+                uncertainContextEdit = entry.uncertainContextEdit,
             ).withRestoredLegacyReports()
             plan.copy(recoveryScheduleId = entry.recoveryScheduleId?.takeIf { recovery == PlanRecovery.ReloadRequired && plan.isStudy(it) })
         }
@@ -277,6 +279,7 @@ internal object PlanSnapshotCodec {
         @SerialName("follow_ups") val followUps: Map<String, StoredFollowUp>? = null,
         @SerialName("carried_work") val carriedWork: Map<String, StoredCarried>? = null,
         val reassessments: List<StoredReassessment>? = null,
+        @SerialName("uncertain_context_edit") val uncertainContextEdit: Boolean = false,
     )
 
     /** A follow-up row's link to its source; `pending` is absent once the link is confirmed. */

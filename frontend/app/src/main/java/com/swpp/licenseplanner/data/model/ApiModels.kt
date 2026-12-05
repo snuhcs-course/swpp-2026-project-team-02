@@ -179,6 +179,8 @@ data class StudyPlanListResponse(val plans: List<StoredStudyPlan>)
 data class StoredStudyPlan(
     @SerialName("schedule_csv_file") val scheduleCsvFile: String,
     val schedules: List<ScheduleRow>,
+    @SerialName("exam_date") val examDate: String? = null,
+    @SerialName("availability_snapshot") val availabilitySnapshot: AvailabilitySnapshot? = null,
 )
 
 @Serializable

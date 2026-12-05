@@ -3,9 +3,11 @@ package com.swpp.licenseplanner.data
 import com.swpp.licenseplanner.data.model.AvailabilitySnapshot
 import com.swpp.licenseplanner.data.model.ScheduleRow
 import com.swpp.licenseplanner.data.model.StudyPlanResponse
+import com.swpp.licenseplanner.data.model.TimeWindow
 import com.swpp.licenseplanner.diagnostics.ApiOperation
 import com.swpp.licenseplanner.diagnostics.RequestTimer
 import com.swpp.licenseplanner.domain.SessionPlan
+import com.swpp.licenseplanner.domain.StudyAvailability
 import com.swpp.licenseplanner.domain.WireDateTime
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -14,9 +16,7 @@ import kotlinx.serialization.Serializable
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
-import okio.BufferedSink
 import java.time.LocalDateTime
 
 /** One study row to place again with how many of its minutes remain. */
@@ -68,6 +68,14 @@ interface PlanEditRepository {
         plan: SessionPlan, examDate: String?, sources: List<PlanEditSource>, replanFrom: LocalDateTime,
         busy: List<BusyInterval>,
     ): PlanEditOutcome<PlanEditPreview>
+
+    suspend fun previewStudyTimes(plan: SessionPlan, sources: List<PlanEditSource>, replanFrom: LocalDateTime,
+        busy: List<BusyInterval>, availability: StudyAvailability): PlanEditOutcome<PlanEditPreview> =
+        PlanEditOutcome.Failure(ApiError.InvalidInput("공부 시간을 바꿀 수 없어요."))
+
+    suspend fun applyStudyTimes(plan: SessionPlan, preview: PlanEditPreview?, busy: List<BusyInterval>,
+        availability: StudyAvailability): PlanEditOutcome<StudyPlanResponse> =
+        PlanEditOutcome.Failure(ApiError.InvalidInput("공부 시간을 바꿀 수 없어요."))
 
     /**
      * Adds [additions] and deletes [deletions] (current study row IDs) in one revisioned batch.
@@ -140,6 +148,8 @@ private data class RevisionedPlan(
     @SerialName("schedule_csv_file") val scheduleCsvFile: String,
     val schedules: List<ScheduleRow>,
     val revision: String? = null,
+    @SerialName("exam_date") val examDate: String? = null,
+    @SerialName("availability_snapshot") val availabilitySnapshot: AvailabilitySnapshot? = null,
 )
 
 @Serializable
@@ -161,6 +171,8 @@ private data class PreviewRequest(
     @SerialName("first_new_study_id") val firstNewStudyId: String,
     @SerialName("exam_date") val examDate: String? = null,
     @SerialName("busy_intervals") val busyIntervals: List<BusyWire>,
+    @SerialName("weekly_availability") val weeklyAvailability: Map<String, List<TimeWindow>>? = null,
+    @SerialName("availability_overrides") val availabilityOverrides: Map<String, Map<String, List<TimeWindow>>>? = null,
 )
 
 @Serializable
@@ -213,6 +225,8 @@ private data class BatchRequest(
     @SerialName("busy_intervals") val busyIntervals: List<BusyWire>,
     @SerialName("confirm_shortened_sessions") val confirmShortenedSessions: List<ShortenedWire>? = null,
     @SerialName("keep_after_exam_ids") val keepAfterExamIds: List<String>? = null,
+    @SerialName("weekly_availability") val weeklyAvailability: Map<String, List<TimeWindow>>? = null,
+    @SerialName("availability_overrides") val availabilityOverrides: Map<String, Map<String, List<TimeWindow>>>? = null,
 )
 
 class LivePlanEditRepository(
@@ -225,16 +239,24 @@ class LivePlanEditRepository(
 
     override suspend fun previewExamChange(
         plan: SessionPlan, examDate: String?, sources: List<PlanEditSource>, replanFrom: LocalDateTime, busy: List<BusyInterval>,
-    ): PlanEditOutcome<PlanEditPreview> {
+    ): PlanEditOutcome<PlanEditPreview> = preview(plan, examDate, sources, replanFrom, busy, null)
+
+    override suspend fun previewStudyTimes(plan: SessionPlan, sources: List<PlanEditSource>, replanFrom: LocalDateTime,
+        busy: List<BusyInterval>, availability: StudyAvailability) = preview(plan, null, sources, replanFrom, busy, availability)
+
+    private suspend fun preview(plan: SessionPlan, examDate: String?, sources: List<PlanEditSource>, replanFrom: LocalDateTime,
+        busy: List<BusyInterval>, availability: StudyAvailability?): PlanEditOutcome<PlanEditPreview> {
         val file = plan.scheduleCsvFile ?: return missingIdentity
-        val revision = when (val read = revision(plan, file)) {
+        val revision = when (val read = revision(plan, file, availability != null)) {
             is PlanEditOutcome.Failure -> return read
             is PlanEditOutcome.Success -> read.value
         }
         val highest = highestReservedStudyId(plan)
         val request = PreviewRequest(scheduleCsvFile = file, baseRevision = revision,
             sources = sources.map { SourceWire(it.scheduleId, it.minutes) }, replanFrom = WireDateTime.format(replanFrom),
-            firstNewStudyId = "study-${highest + 1}", examDate = examDate, busyIntervals = busy.map(::wire))
+            firstNewStudyId = "study-${highest + 1}", examDate = examDate, busyIntervals = busy.map(::wire),
+            weeklyAvailability = availability?.let { AvailabilityWire.week(it.base) },
+            availabilityOverrides = availability?.let { AvailabilityWire.overrides(it.overrides) })
         val body = ApiJson.encodeToString(PreviewRequest.serializer(), request)
         val response = when (val sent = post(body, ApiOperation.PlanEditPreview)) {
             is PlanEditOutcome.Failure -> return sent
@@ -255,9 +277,15 @@ class LivePlanEditRepository(
 
     override suspend fun applyExamChange(
         plan: SessionPlan, examDate: String?, preview: PlanEditPreview?, keepAfterExam: List<String>, busy: List<BusyInterval>,
-    ): PlanEditOutcome<StudyPlanResponse> {
+    ): PlanEditOutcome<StudyPlanResponse> = apply(plan, examDate, preview, keepAfterExam, busy, null)
+
+    override suspend fun applyStudyTimes(plan: SessionPlan, preview: PlanEditPreview?, busy: List<BusyInterval>,
+        availability: StudyAvailability) = apply(plan, null, preview, emptyList(), busy, availability)
+
+    private suspend fun apply(plan: SessionPlan, examDate: String?, preview: PlanEditPreview?, keepAfterExam: List<String>,
+        busy: List<BusyInterval>, availability: StudyAvailability?): PlanEditOutcome<StudyPlanResponse> {
         val file = plan.scheduleCsvFile ?: return missingIdentity
-        val revision = preview?.revision ?: when (val read = revision(plan, file)) {
+        val revision = preview?.revision ?: when (val read = revision(plan, file, availability != null)) {
             is PlanEditOutcome.Failure -> return read
             is PlanEditOutcome.Success -> read.value
         }
@@ -271,13 +299,16 @@ class LivePlanEditRepository(
             busyIntervals = busy.map(::wire),
             confirmShortenedSessions = preview?.shortened?.takeIf { it.isNotEmpty() }
                 ?.map { ShortenedWire(it.start, it.end, it.minutes) },
-            keepAfterExamIds = keepAfterExam.takeIf { examDate != null && it.isNotEmpty() })
+            keepAfterExamIds = keepAfterExam.takeIf { examDate != null && it.isNotEmpty() },
+            weeklyAvailability = availability?.let { AvailabilityWire.week(it.base) },
+            availabilityOverrides = availability?.let { AvailabilityWire.overrides(it.overrides) })
         val body = ApiJson.encodeToString(BatchRequest.serializer(), request)
         val response = when (val sent = post(body, ApiOperation.PlanEditApply)) {
             is PlanEditOutcome.Failure -> return sent
             is PlanEditOutcome.Success -> sent.value
         }
         responseProblem(response, file, examDate ?: plan.original.examDate, "edited_schedule")?.let { return invalid(it) }
+        if (availability != null && response.availabilitySnapshot?.let { AvailabilityWire.context(it) } != availability) return invalid("windows changed")
         if (preview != null && response.schedules.toSet() != preview.rows.toSet()) return invalid("saved rows differ from the preview")
         return PlanEditOutcome.Success(StudyPlanResponse(response.schedules, response.scheduleCsv, response.agentSummary,
             response.scheduleCsvFile, response.availabilitySnapshot))
@@ -351,7 +382,7 @@ class LivePlanEditRepository(
     }
 
     /** The server's revision of [plan], refused when its stored rows are not the rows shown here. */
-    private suspend fun revision(plan: SessionPlan, file: String): PlanEditOutcome<String> {
+    private suspend fun revision(plan: SessionPlan, file: String, checkContext: Boolean = false): PlanEditOutcome<String> {
         val url = apiUrl(baseUrl, "/study-plans").toHttpUrl().newBuilder().addQueryParameter("schedule_csv_file", file).build()
         val http = Request.Builder().url(url).get().build()
         val body = when (val outcome = client.executeApi(http, io, operation = ApiOperation.PlanReload, timer = requests)) {
@@ -362,6 +393,10 @@ class LivePlanEditRepository(
             ?: return invalid("plan list")
         val stored = list.plans.singleOrNull { it.scheduleCsvFile == file } ?: return PlanEditOutcome.Failure(ApiError.PlanNotFound)
         if (stored.schedules.toSet() != plan.current.schedules.toSet()) return PlanEditOutcome.Failure(ApiError.PlanConflict)
+        if (checkContext && (stored.examDate == null || WireDateTime.parseOrNull(stored.examDate) == null ||
+                WireDateTime.parseOrNull(stored.examDate) != WireDateTime.parseOrNull(plan.original.examDate) ||
+                stored.availabilitySnapshot?.let { AvailabilityWire.context(it) } != AvailabilityWire.context(plan.original) ||
+                AvailabilityWire.context(plan.original) == null)) return PlanEditOutcome.Failure(ApiError.PlanConflict)
         val revision = stored.revision ?: return PlanEditOutcome.Failure(ApiError.InvalidInput(
             "이 계획은 저장된 준비 기간 정보가 없어 시험일을 바꿀 수 없어요. 새 계획을 만들어 주세요."))
         return PlanEditOutcome.Success(revision)
@@ -389,13 +424,6 @@ class LivePlanEditRepository(
     private fun invalid(detail: String) = PlanEditOutcome.Failure(ApiError.InvalidResponse(detail))
 
     private val missingIdentity = PlanEditOutcome.Failure(ApiError.InvalidInput("이 계획에는 서버 계획 파일 정보가 없어 바꿀 수 없어요."))
-
-    private class OneShotBody(private val delegate: RequestBody) : RequestBody() {
-        override fun contentType() = delegate.contentType()
-        override fun contentLength() = delegate.contentLength()
-        override fun writeTo(sink: BufferedSink) = delegate.writeTo(sink)
-        override fun isOneShot() = true
-    }
 }
 
 /** The highest study number in use; reports, conflicts, follow-up links and carried work reserve the IDs of rows no longer shown. */

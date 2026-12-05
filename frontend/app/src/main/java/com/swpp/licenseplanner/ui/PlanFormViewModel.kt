@@ -105,6 +105,9 @@ import com.swpp.licenseplanner.domain.PlanRecovery
 import com.swpp.licenseplanner.domain.SessionPlan
 import com.swpp.licenseplanner.domain.UNKNOWN_KEY
 import com.swpp.licenseplanner.domain.StudyCheckIn
+import com.swpp.licenseplanner.domain.StudyAvailability
+import com.swpp.licenseplanner.domain.StudyTimeSplit
+import com.swpp.licenseplanner.domain.WeekWindows
 import com.swpp.licenseplanner.domain.StudyCheckInStatus
 import com.swpp.licenseplanner.domain.Weekday
 import com.swpp.licenseplanner.domain.WindowSpec
@@ -1947,13 +1950,7 @@ class PlanFormViewModel(
                 }
                 is ReassessmentOutcome.Failure -> {
                     finishTask(attempt, taskOutcome(outcome.error))
-                    val recovery = when {
-                        !live -> PlanRecovery.Ready
-                        outcome.error == ApiError.PlanNotFound -> PlanRecovery.Missing
-                        outcome.error.requiresReload() || outcome.error is ApiError.ServerFailure ||
-                            outcome.error is ApiError.ServerUnavailable -> PlanRecovery.ReloadRequired
-                        else -> PlanRecovery.Ready
-                    }
+                    val recovery = if (live) outcome.error.recoveryAfterMutation(strictServerFailures = true) else PlanRecovery.Ready
                     updatePlan(ordinal) { it.copy(recovery = recovery, recoveryScheduleId = null) }
                     _reassessment.value = ReassessmentState.Stopped(input, ReassessmentStop.CommitFailed, outcome.error)
                     if (live) commit(_plans.value)
@@ -2036,13 +2033,7 @@ class PlanFormViewModel(
                 }
                 is AdjustmentOutcome.Failure -> {
                     finishTask(attempt, taskOutcome(outcome.error))
-                    val recovery = when {
-                        !live -> PlanRecovery.Ready
-                        outcome.error == ApiError.PlanNotFound -> PlanRecovery.Missing
-                        outcome.error.requiresReload() || outcome.error is ApiError.ServerFailure ||
-                            outcome.error is ApiError.ServerUnavailable -> PlanRecovery.ReloadRequired
-                        else -> PlanRecovery.Ready
-                    }
+                    val recovery = if (live) outcome.error.recoveryAfterMutation(strictServerFailures = true) else PlanRecovery.Ready
                     updatePlan(ordinal) { it.copy(recovery = recovery, recoveryScheduleId = null) }
                     _remainingStudy.value = RemainingStudyState.Failure(input, outcome.error,
                         noFit = outcome.error is ApiError.InvalidInput && outcome.error.message?.startsWith("NOT_ENOUGH_TIME") == true)
@@ -2187,23 +2178,90 @@ class PlanFormViewModel(
         return true
     }
 
+    /** What replacing [ordinal]'s weekly study times with [weekly] would do, or why it cannot be done. */
+    fun studyTimeImpact(ordinal: Int, weekly: WeekWindows): StudyTimeImpact {
+        val plan = plan(ordinal) ?: return StudyTimeImpact.Invalid("계획을 찾을 수 없어요.")
+        val current = AvailabilityWire.context(plan.original) ?: return StudyTimeImpact.Invalid("공부 시간을 읽을 수 없어요.")
+        val week = weekly.mapValues { (_, windows) -> windows.sortedWith(compareBy({ it.start }, { it.durationMinutes })) }
+            .filterValues { it.isNotEmpty() }
+        val next = StudyAvailability(week, current.overrides)
+        return when {
+            plan.isDemo -> StudyTimeImpact.Invalid("데모 계획에서는 공부 시간을 바꿀 수 없어요.")
+            !plan.canAdjust -> StudyTimeImpact.Invalid("계획을 다시 불러온 뒤 바꿀 수 있어요.")
+            week.isEmpty() -> StudyTimeImpact.Invalid("공부 시간을 한 곳 이상 넣어 주세요.")
+            StudyAvailability(week).firstOverlap() != null -> StudyTimeImpact.Invalid("겹치는 공부 시간이 있어요. 시간을 조정해 주세요.")
+            next.firstOverlap() != null -> StudyTimeImpact.Invalid("따로 정한 주의 공부 시간과 겹쳐요. 그 주의 시간은 여기서 바꿀 수 없어요. 시간을 조정해 주세요.")
+            next == current -> StudyTimeImpact.Unchanged
+            else -> StudyTimeSplit.sources(plan, next, currentMinute())
+                ?.let { StudyTimeImpact.Ready(next, it) } ?: StudyTimeImpact.Invalid(UNREADABLE_REPORT)
+        }
+    }
+
+    /**
+     * Replaces [ordinal]'s weekly study times, keeping its per-week replacements. With no session
+     * that stops fitting they are saved at once; otherwise those sessions are first placed again
+     * under the new times, as an unsaved preview.
+     */
+    fun startStudyTimeChange(ordinal: Int, weekly: WeekWindows): Boolean {
+        val impact = studyTimeImpact(ordinal, weekly) as? StudyTimeImpact.Ready ?: return false
+        if (busy || !storageReady || _examChange.value.let { it is ExamChangeState.Loading || it is ExamChangeState.Saving }) return false
+        val plan = plan(ordinal) ?: return false
+        val exam = WireDateTime.parseOrNull(plan.original.examDate) ?: return false
+        val date = exam.toLocalDate()
+        if (impact.sources.isEmpty()) {
+            saveExamChange(plan, null, date, null, emptyList(), impact.availability)
+            return true
+        }
+        _examChange.value = ExamChangeState.Loading(ordinal, date, PlanEditKind.StudyTimes)
+        viewModelScope.launch {
+            val now = currentMinute()
+            val outcome = planEditRepository.previewStudyTimes(plan, impact.sources, now, examChangeBusy(ordinal, now, exam), impact.availability)
+            when (outcome) {
+                is PlanEditOutcome.Success -> _examChange.value = if (plan(ordinal) == plan) {
+                    ExamChangeState.Preview(ordinal, date, outcome.value, impact.sources.map { it.scheduleId }.toSet(),
+                        ExamSplit(impact.sources, emptyList()), PlanEditKind.StudyTimes, impact.availability)
+                } else {
+                    ExamChangeState.Failed(ordinal, date, "계획이 바뀌었어요. 다시 시도해주세요.", PlanEditKind.StudyTimes)
+                }
+                is PlanEditOutcome.Failure -> {
+                    val recovery = when (outcome.error) {
+                        ApiError.PlanConflict -> PlanRecovery.ReloadRequired
+                        ApiError.PlanNotFound -> PlanRecovery.Missing
+                        else -> null
+                    }
+                    if (recovery != null) {
+                        updatePlan(ordinal) { it.copy(recovery = recovery, recoveryScheduleId = null) }
+                        commit(_plans.value)
+                    }
+                    _examChange.value = ExamChangeState.Failed(ordinal, date, examChangeMessage(outcome.error, PlanEditKind.StudyTimes),
+                        PlanEditKind.StudyTimes)
+                }
+            }
+        }
+        return true
+    }
+
     /** Saves the shown preview; the server refuses it when the plan changed since. */
     fun applyExamChange(): Boolean {
         val preview = _examChange.value as? ExamChangeState.Preview ?: return false
         val plan = plan(preview.ordinal) ?: return false
         if (busy || !storageReady) return false
-        val current = if (preview.kind == PlanEditKind.Remaining) remainingSplit(plan)
-            else WireDateTime.parseOrNull(preview.preview.examDate)?.let { examSplit(plan, it) }
+        val current = when (preview.kind) {
+            PlanEditKind.Remaining -> remainingSplit(plan)
+            PlanEditKind.StudyTimes -> preview.availability?.let { StudyTimeSplit.sources(plan, it, preview.preview.replanFrom) }
+                ?.let { ExamSplit(it, emptyList()) }
+            PlanEditKind.ExamDate -> WireDateTime.parseOrNull(preview.preview.examDate)?.let { examSplit(plan, it) }
+        }
         if (current != preview.split) {
-            finishTask(editTask(preview.kind), TaskResult.ExpectedRejection, TaskReason.StalePlan)
+            finishEdit(preview.kind, TaskResult.ExpectedRejection, TaskReason.StalePlan)
             _examChange.value = ExamChangeState.Failed(preview.ordinal, preview.examDate,
                 "기록이 바뀌어 미리 본 배치를 쓸 수 없어요. " +
-                    if (preview.kind == PlanEditKind.Remaining) "다시 미리 보기 해 주세요." else "시험일을 다시 선택해 주세요.",
+                    if (preview.kind == PlanEditKind.ExamDate) "시험일을 다시 선택해 주세요." else "다시 미리 보기 해 주세요.",
                 preview.kind)
             return false
         }
         saveExamChange(plan, preview.preview.examDate.takeIf { preview.kind == PlanEditKind.ExamDate },
-            preview.examDate, preview, preview.split.keep)
+            preview.examDate, preview, preview.split.keep, preview.availability)
         return true
     }
 
@@ -2215,7 +2273,7 @@ class PlanFormViewModel(
             if (state.kind == PlanEditKind.Remaining) {
                 remainingStage(TaskSource.WholePlanReplan, AdjustmentStage.Review, StageOutcome.Dismissed, attempts[TrackedTask.RemainingStudy])
             }
-            finishTask(editTask(state.kind), TaskResult.Cancelled)
+            finishEdit(state.kind, TaskResult.Cancelled)
         }
         _examChange.value = null
     }
@@ -2223,52 +2281,71 @@ class PlanFormViewModel(
     private fun editTask(kind: PlanEditKind) =
         if (kind == PlanEditKind.Remaining) TrackedTask.RemainingStudy else TrackedTask.ExamChange
 
+    /** Finishes the telemetry attempt of an edit; a study-time change has none. */
+    private fun finishEdit(kind: PlanEditKind, result: TaskResult, reason: TaskReason? = null) {
+        if (kind != PlanEditKind.StudyTimes) finishTask(editTask(kind), result, reason)
+    }
+
+    private fun finishEdit(kind: PlanEditKind, outcome: TaskOutcome) = finishEdit(kind, outcome.result, outcome.reason)
+
     private fun saveExamChange(
         plan: SessionPlan, wire: String?, date: LocalDate, preview: ExamChangeState.Preview?, keep: List<String>,
+        availability: StudyAvailability? = null,
     ) {
         val ordinal = plan.ordinal
-        val kind = preview?.kind ?: PlanEditKind.ExamDate
+        val kind = preview?.kind ?: if (availability != null) PlanEditKind.StudyTimes else PlanEditKind.ExamDate
+        val changesContext = wire != null || availability != null
         _examChange.value = ExamChangeState.Saving(ordinal, date, preview, kind)
         val replan = kind == PlanEditKind.Remaining
         if (replan) remainingStage(TaskSource.WholePlanReplan, AdjustmentStage.Review, StageOutcome.Accepted, attempts[TrackedTask.RemainingStudy])
         viewModelScope.launch {
-            if (!commit(unresolved(ordinal, null), inFlightAdjustment = ordinal)) {
+            val inFlight = unresolved(ordinal, null).map {
+                if (changesContext && it.ordinal == ordinal) it.copy(uncertainContextEdit = true) else it
+            }
+            if (!commit(inFlight, inFlightAdjustment = ordinal)) {
                 pendingWrite = PendingLocalWrite(committedSnapshot)
-                finishTask(editTask(kind), TaskResult.Failure, TaskReason.LocalStorage)
+                finishEdit(kind, TaskResult.Failure, TaskReason.LocalStorage)
                 _examChange.value = ExamChangeState.Failed(ordinal, date, "이 기기에 저장하지 못해 요청을 보내지 않았어요.", kind)
                 return@launch
             }
             val now = currentMinute()
             val exam = WireDateTime.parseOrNull(wire ?: plan.original.examDate)!!
             val busyTimes = if (preview == null) emptyList() else examChangeBusy(ordinal, now, exam)
-            val applied = if (replan) withContext(RequestSource(TaskSource.WholePlanReplan)) {
-                planEditRepository.applyExamChange(plan, wire, preview?.preview, keep, busyTimes)
-            } else planEditRepository.applyExamChange(plan, wire, preview?.preview, keep, busyTimes)
+            val applied = when {
+                availability != null -> planEditRepository.applyStudyTimes(plan, preview?.preview, busyTimes, availability)
+                replan -> withContext(RequestSource(TaskSource.WholePlanReplan)) {
+                    planEditRepository.applyExamChange(plan, wire, preview?.preview, keep, busyTimes)
+                }
+                else -> planEditRepository.applyExamChange(plan, wire, preview?.preview, keep, busyTimes)
+            }
             when (val outcome = applied) {
                 is PlanEditOutcome.Success -> {
                     updatePlan(ordinal) {
-                        it.withRows(outcome.value).copy(original = if (wire == null) it.original else it.original.copy(examDate = wire),
-                            recovery = PlanRecovery.Ready, recoveryScheduleId = null)
+                        it.withRows(outcome.value).copy(
+                            original = when {
+                                availability != null -> it.original.withWindows(availability)
+                                wire != null -> it.original.copy(examDate = wire)
+                                else -> it.original
+                            },
+                            recovery = PlanRecovery.Ready, recoveryScheduleId = null, uncertainContextEdit = false)
                     }
                     if (_adjustment.value.planOrdinal == ordinal) _adjustment.value = AdjustmentSelection(planOrdinal = ordinal)
                     pendingAdjustment = null
                     acceptedManualReview = null
-                    finishTask(editTask(kind), TaskResult.Success)
+                    finishEdit(kind, TaskResult.Success)
                     _examChange.value = ExamChangeState.Done(ordinal, date, preview?.preview?.placements?.size ?: 0, kind, keep.size)
                     write(PendingLocalWrite(PlanSnapshot(_plans.value, creationDraft = _committedDraft.value, nextOrdinal = nextOrdinal)))
                 }
                 is PlanEditOutcome.Failure -> {
                     val error = outcome.error
-                    val recovery = when {
-                        error == ApiError.PlanNotFound -> PlanRecovery.Missing
-                        error.requiresReload() || error is ApiError.ServerFailure || error is ApiError.ServerUnavailable ->
-                            PlanRecovery.ReloadRequired
-                        else -> PlanRecovery.Ready
+                    val recovery = error.recoveryAfterMutation(strictServerFailures = true)
+                    updatePlan(ordinal) {
+                        it.copy(recovery = recovery, recoveryScheduleId = null,
+                            uncertainContextEdit = recovery == PlanRecovery.ReloadRequired && (changesContext || it.uncertainContextEdit))
                     }
-                    updatePlan(ordinal) { it.copy(recovery = recovery, recoveryScheduleId = null) }
                     commit(_plans.value)
-                    finishTask(editTask(kind), taskOutcome(error))
-                    _examChange.value = ExamChangeState.Failed(ordinal, date, examChangeMessage(error), kind)
+                    finishEdit(kind, taskOutcome(error))
+                    _examChange.value = ExamChangeState.Failed(ordinal, date, examChangeMessage(error, kind), kind)
                 }
             }
         }
@@ -2334,9 +2411,11 @@ class PlanFormViewModel(
         return (phone + others).filter { it.end > from && it.start < until && it.end > it.start }.distinct()
     }
 
-    private fun examChangeMessage(error: ApiError): String = when (error) {
+    private fun examChangeMessage(error: ApiError, kind: PlanEditKind = PlanEditKind.ExamDate): String = when (error) {
         ApiError.PlanConflict -> "다른 곳에서 계획이 바뀌었어요. 계획을 다시 불러온 뒤 시도해주세요."
         is ApiError.InvalidInput -> when {
+            error.message?.startsWith("NOT_ENOUGH_TIME") == true && kind == PlanEditKind.StudyTimes ->
+                "새 공부 시간에는 시험일 전까지 옮길 일정이 다 들어가지 않아요. 공부 시간을 더 넣거나 시험일을 바꿔 보세요."
             error.message?.startsWith("NOT_ENOUGH_TIME") == true -> "시험일 전까지 남은 공부를 배치할 시간이 부족해요."
             else -> error.message ?: error.userMessage()
         }
@@ -2511,11 +2590,7 @@ class PlanFormViewModel(
                 val error = outcome.error
                 val reason = (error as? ApiError.ManualMoveRejected)?.reason
                 finishTask(attempt, taskOutcome(error))
-                val recovery = when {
-                    error == ApiError.PlanNotFound -> PlanRecovery.Missing
-                    error.requiresReload() || error is ApiError.ServerFailure || error is ApiError.ServerUnavailable -> PlanRecovery.ReloadRequired
-                    else -> PlanRecovery.Ready
-                }
+                val recovery = error.recoveryAfterMutation(strictServerFailures = true)
                 updatePlan(ordinal) {
                     // A definitive answer means the request changed nothing, so its pending links go back.
                     val links = if (recovery == PlanRecovery.Ready) it.followUps.mapNotNull { (follower, link) ->
@@ -2814,11 +2889,23 @@ class PlanFormViewModel(
             when (val outcome = adjustmentRepository.reload(plan.scheduleCsvFile)) {
                 is ReloadOutcome.Loaded -> {
                     // The list has no CSV text or summary for these rows, so the old ones are dropped.
+                    val storedContext = outcome.availabilitySnapshot?.let { AvailabilityWire.context(it) }
+                    if (storedContext == null && plan.uncertainContextEdit) {
+                        // Without the stored date and times the outcome of the earlier edit cannot be told.
+                        _adjustment.update {
+                            it.copy(state = AdjustmentState.ReloadFailure(ApiError.InvalidInput(
+                                "저장된 시험일과 공부 시간을 확인할 수 없어요. 새 계획을 만들어 주세요.")))
+                        }
+                        return@launch
+                    }
                     updatePlan(ordinal) {
-                        it.withRows(it.current.copy(schedules = outcome.schedules, scheduleCsv = "", agentSummary = null)).copy(
+                        val reloaded = it.withRows(it.current.copy(schedules = outcome.schedules, scheduleCsv = "", agentSummary = null)).copy(
                             recovery = PlanRecovery.Ready,
                             recoveryScheduleId = null,
+                            uncertainContextEdit = false,
                         )
+                        if (storedContext == null || outcome.examDate == null) reloaded
+                        else reloaded.copy(original = reloaded.original.withWindows(storedContext).copy(examDate = outcome.examDate))
                     }
                     pendingAdjustment = null
                     _adjustment.update {
@@ -3769,12 +3856,8 @@ class PlanFormViewModel(
     }
 
     /** A live failure that leaves the server's copy unknown or gone blocks further adjustment of that plan. */
-    private fun recoveryAfter(error: ApiError, input: AdjustmentInput): PlanRecovery = when {
-        input.scheduleCsvFile == null -> PlanRecovery.Ready
-        error == ApiError.PlanNotFound -> PlanRecovery.Missing
-        error.requiresReload() -> PlanRecovery.ReloadRequired
-        else -> PlanRecovery.Ready
-    }
+    private fun recoveryAfter(error: ApiError, input: AdjustmentInput): PlanRecovery =
+        if (input.scheduleCsvFile == null) PlanRecovery.Ready else error.recoveryAfterMutation(strictServerFailures = false)
 
     /**
      * Form edits are ignored during generation and clear any earlier result, never the stored plans.
@@ -3880,6 +3963,13 @@ sealed interface ExamChangeImpact {
     data class Ready(val sources: Int, val kept: Int) : ExamChangeImpact
 }
 
+sealed interface StudyTimeImpact {
+    data object Unchanged : StudyTimeImpact
+    data class Invalid(val message: String) : StudyTimeImpact
+    /** The new [availability] needs [sources] to be placed again; none means it is saved at once. */
+    data class Ready(val availability: StudyAvailability, val sources: List<PlanEditSource>) : StudyTimeImpact
+}
+
 /** The sessions a preview places again ([sources], with their remaining minutes) and the rows left at their time ([keep]). */
 data class ExamSplit(val sources: List<PlanEditSource>, val keep: List<String>)
 
@@ -3896,6 +3986,8 @@ sealed interface ExamChangeState {
     data class Preview(
         override val ordinal: Int, override val examDate: LocalDate, val preview: PlanEditPreview, val moved: Set<String>,
         val split: ExamSplit, override val kind: PlanEditKind = PlanEditKind.ExamDate,
+        /** The weekly study times a [PlanEditKind.StudyTimes] preview was made for. */
+        val availability: StudyAvailability? = null,
     ) : ExamChangeState
     data class Saving(override val ordinal: Int, override val examDate: LocalDate, val preview: Preview?,
         override val kind: PlanEditKind = PlanEditKind.ExamDate) : ExamChangeState
@@ -3905,8 +3997,8 @@ sealed interface ExamChangeState {
         override val kind: PlanEditKind = PlanEditKind.ExamDate, val kept: Int = 0) : ExamChangeState
 }
 
-/** What a revisioned plan edit changes: the exam date, or only where the remaining study goes. */
-enum class PlanEditKind { ExamDate, Remaining }
+/** What a revisioned plan edit changes: the exam date, only where the remaining study goes, or the weekly study times. */
+enum class PlanEditKind { ExamDate, Remaining, StudyTimes }
 
 /** The remaining study a replan would place again, for the confirmation before its preview. */
 data class RemainingReplanSummary(val sources: Int, val minutes: Long, val unreportedPast: Int)
@@ -3939,3 +4031,10 @@ private sealed interface SessionEditResult {
     data class Consent(val outside: Boolean, val overlap: Boolean, val message: String) : SessionEditResult
     data class Failed(val message: String) : SessionEditResult
 }
+
+/** This request with its weekly study times and per-week replacements replaced by [availability]. */
+private fun StudyPlanRequest.withWindows(availability: StudyAvailability) = copy(
+    weeklyAvailability = AvailabilityWire.week(availability.base),
+    availabilityOverrides = AvailabilityWire.overrides(availability.overrides),
+    studyDaysPerWeek = availability.weekdaysWithWindows().size,
+)

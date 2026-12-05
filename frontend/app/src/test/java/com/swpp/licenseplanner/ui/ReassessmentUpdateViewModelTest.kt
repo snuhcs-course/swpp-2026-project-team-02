@@ -477,6 +477,39 @@ class ReassessmentUpdateViewModelTest {
         }
     }
 
+    @Test fun failedUpdateRecoveryFollowsTheStrictServerFailureRule() = runTest(dispatcher) {
+        val cases = listOf(
+            ApiError.ServerUnavailable("busy") to PlanRecovery.ReloadRequired,
+            ApiError.ServerFailure(500) to PlanRecovery.ReloadRequired,
+            ApiError.RequestTimeout("slow") to PlanRecovery.ReloadRequired,
+            ApiError.Connection to PlanRecovery.ReloadRequired,
+            ApiError.PlanConflict to PlanRecovery.ReloadRequired,
+            ApiError.PlanNotFound to PlanRecovery.Missing,
+            ApiError.Configuration to PlanRecovery.Ready,
+            ApiError.InvalidInput("rejected") to PlanRecovery.Ready,
+        )
+        for ((error, recovery) in cases) {
+            val o = open()
+            o.server.commitFailure = ReassessmentOutcome.Failure(error)
+            preview(o)
+            assertTrue(o.vm.confirmReassessment())
+            advanceUntilIdle()
+            val stopped = o.vm.reassessment.value as ReassessmentState.Stopped
+            assertEquals(error.toString(), ReassessmentStop.CommitFailed, stopped.reason)
+            assertEquals(error, stopped.error)
+            assertEquals(error.toString(), recovery, o.vm.plans.value[0].recovery)
+            assertEquals(error.toString(), recovery, restored(o).plans[0].recovery)
+            assertNull(o.vm.plans.value[0].recoveryScheduleId)
+            assertNull(restored(o).inFlightAdjustmentOrdinal)
+            assertEquals(a.current, o.vm.plans.value[0].current)
+            assertEquals(b, o.vm.plans.value[1])
+            assertNoRecords(o)
+            assertEquals(error.toString(), 1, o.server.previews.size)
+            assertEquals(error.toString(), 1, o.server.commits.size)
+            assertEquals(0, o.other.reloads)
+        }
+    }
+
     @Test fun failedSaveStaysUnsavedUntilLocalRetryAndAFreshProcessRestoresTheUpdate() = runTest(dispatcher) {
         val o = open()
         o.store.fail += 2

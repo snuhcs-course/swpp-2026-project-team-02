@@ -316,6 +316,14 @@ class ReassessmentApiTests(unittest.TestCase):
     def test_stale_client_rows(self):
         payload = self.payload()
         payload["schedules"][0]["topic"] = "changed"
+        payload["exam_date"] = "2026/12/11/00/00"
+        self.assert_invalid(payload, "PLAN_CONFLICT", 409)
+
+    def test_stale_client_rows_precede_missing_context(self):
+        legacy = self.store.create(self.csv, datetime(2026, 12, 10))
+        payload = self.payload(schedule_csv_file=legacy)
+        self.assert_invalid(payload)
+        payload["schedules"][0]["topic"] = "changed"
         self.assert_invalid(payload, "PLAN_CONFLICT", 409)
 
     def test_optimistic_storage_conflict(self):

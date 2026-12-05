@@ -10,9 +10,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
-import okio.BufferedSink
 
 class LiveRemainingStudyRepository(
     private val baseUrl: String,
@@ -48,12 +46,5 @@ class LiveRemainingStudyRepository(
                 if (problem == null) AdjustmentOutcome.Success(response) else AdjustmentOutcome.Failure(ApiError.InvalidResponse(problem))
             }
         }
-    }
-
-    private class OneShotBody(private val delegate: RequestBody) : RequestBody() {
-        override fun contentType() = delegate.contentType()
-        override fun contentLength() = delegate.contentLength()
-        override fun writeTo(sink: BufferedSink) = delegate.writeTo(sink)
-        override fun isOneShot() = true
     }
 }

@@ -19,9 +19,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
-import okio.BufferedSink
 import java.time.Duration
 import java.util.Locale
 
@@ -141,13 +139,6 @@ class LiveReassessmentRepository(
                 ?: throw InvalidQuestionDataException("$key is missing for id ${question.id}")
             ReassessmentQuestion(question, text("topic"), text("explanation"))
         }
-    }
-
-    private class OneShotBody(private val delegate: RequestBody) : RequestBody() {
-        override fun contentType() = delegate.contentType()
-        override fun contentLength() = delegate.contentLength()
-        override fun writeTo(sink: BufferedSink) = delegate.writeTo(sink)
-        override fun isOneShot() = true
     }
 }
 

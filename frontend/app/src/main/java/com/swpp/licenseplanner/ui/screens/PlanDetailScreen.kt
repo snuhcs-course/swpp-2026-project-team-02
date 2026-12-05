@@ -88,6 +88,9 @@ internal class PlanDetailActions(
     val onLocate: (PlanStudy) -> Unit,
     /** Opens the exam-date dialog; null where the exam cannot be changed. */
     val onEditExam: (() -> Unit)? = null,
+    /** Opens the study-time editor; null where the times cannot be changed. */
+    val onEditStudyTimes: (() -> Unit)? = null,
+    val studyTimeReason: String? = null,
     val onRename: (() -> Unit)? = null,
     val onDelete: (() -> Unit)? = null,
     val onRegenerate: (() -> Unit)? = null,
@@ -155,6 +158,13 @@ internal fun PlanDetailScreen(plan: SessionPlan, stats: PlanStatistics, today: L
             Spacer(Modifier.height(18.dp))
         }
         KeyDates(plan, overall, today, actions.onEditExam)
+        actions.onEditStudyTimes?.let { edit ->
+            Spacer(Modifier.height(12.dp))
+            OutlineAction("공부 시간 바꾸기", actions.studyTimeReason == null, edit)
+            actions.studyTimeReason?.let { reason ->
+                Text(reason, Modifier.padding(start = 8.dp, top = 6.dp), fontSize = 11.sp, color = Color(0xFF999999))
+            }
+        }
         Spacer(Modifier.height(22.dp))
         ReplanButton(overall.behind, actions.remainingStudyReason == null, actions.onRemainingStudy)
         Spacer(Modifier.height(10.dp))

@@ -49,10 +49,13 @@ class ExamChangeViewModelTest {
         val sources = mutableListOf<TaskSource?>()
         val applied = mutableListOf<Applied>()
         val edits = mutableListOf<List<String>>()
+        var previewFailure: ApiError? = null
+        var applyFailure: ApiError? = null
 
         override suspend fun previewExamChange(plan: SessionPlan, examDate: String?, sources: List<PlanEditSource>,
                                                replanFrom: LocalDateTime, busy: List<BusyInterval>): PlanEditOutcome<PlanEditPreview> {
             previews += sources
+            previewFailure?.let { return PlanEditOutcome.Failure(it) }
             this.sources += currentCoroutineContext()[RequestSource]?.source
             var next = highestReservedStudyId(plan)
             var start = LocalDateTime.of(2026, 11, 18, 18, 0)
@@ -77,16 +80,20 @@ class ExamChangeViewModelTest {
         override suspend fun applyExamChange(plan: SessionPlan, examDate: String?, preview: PlanEditPreview?,
                                              keepAfterExam: List<String>, busy: List<BusyInterval>): PlanEditOutcome<StudyPlanResponse> {
             applied += Applied(examDate, keepAfterExam, preview)
+            applyFailure?.let { return PlanEditOutcome.Failure(it) }
             return PlanEditOutcome.Success(StudyPlanResponse(preview?.rows ?: plan.current.schedules, scheduleCsvFile = plan.scheduleCsvFile))
         }
     }
 
     private class Server : AdjustmentRepository {
+        var reloaded: ReloadOutcome = ReloadOutcome.Loaded(emptyList())
+        var reloads = 0
         override suspend fun adjust(input: AdjustmentInput): AdjustmentOutcome = error("unexpected adjustment")
-        override suspend fun reload(scheduleCsvFile: String?): ReloadOutcome = ReloadOutcome.Loaded(emptyList())
+        override suspend fun reload(scheduleCsvFile: String?): ReloadOutcome { reloads++; return reloaded }
     }
 
-    private class Opened(val vm: PlanFormViewModel, val edits: Edits, val disk: MemoryPlanBytes, val saves: () -> Int)
+    private class Opened(val vm: PlanFormViewModel, val edits: Edits, val disk: MemoryPlanBytes, val saves: () -> Int,
+                         val server: Server, val failSaves: MutableSet<Int>, val saveCalls: () -> Int)
 
     @Before fun before() = Dispatchers.setMain(dispatcher)
     @After fun after() = Dispatchers.resetMain()
@@ -95,21 +102,27 @@ class ExamChangeViewModelTest {
         val disk = MemoryPlanBytes(PlanSnapshotCodec.encode(PlanSnapshot(listOf(plan), creationDraft = draft, nextOrdinal = 2), scope)
             .encodeToByteArray())
         var saves = 0
+        var calls = 0
+        val failSaves = mutableSetOf<Int>()
         val real = BytesPlanStore(disk, scope, dispatcher)
         val store = object : LocalPlanStore {
             override suspend fun load() = real.load()
-            override suspend fun save(snapshot: PlanSnapshot): Boolean = real.save(snapshot).also { if (it) saves++ }
+            override suspend fun save(snapshot: PlanSnapshot): Boolean {
+                if (++calls in failSaves) return false
+                return real.save(snapshot).also { if (it) saves++ }
+            }
         }
         val edits = Edits()
+        val server = Server()
         val vm = PlanFormViewModel(object : QuestionRepository {
             override suspend fun load(certificationId: String) = QuestionOutcome.Loaded(TestFixtures.publicQuestions())
         }, object : PlanningRepository {
             override suspend fun generate(request: StudyPlanRequest): PlanOutcome = error("unexpected generation")
-        }, Server(), today = today, planStore = store, planEditRepository = edits,
+        }, server, today = today, planStore = store, planEditRepository = edits,
             currentMinute = { now }, currentDate = { today }, telemetry = telemetry)
         advanceUntilIdle()
         assertEquals(PlanStorage.Ready, vm.storage.value)
-        return Opened(vm, edits, disk, { saves })
+        return Opened(vm, edits, disk, { saves }, server, failSaves, { calls })
     }
 
     private fun TestScope.preview(o: Opened): ExamChangeState.Preview {
@@ -302,5 +315,128 @@ class ExamChangeViewModelTest {
         // An exam-date change is not a remaining-study flow and carries no source.
         assertTrue(sink.named(TaskTelemetry.START).none { it.params["task"] == "exam_change" })
         assertAllowlisted(sink.events)
+    }
+    private suspend fun TestScope.savedPlan(o: Opened): SessionPlan =
+        ((BytesPlanStore(o.disk, scope, dispatcher).load()) as PlanStoreLoad.Loaded).snapshot.plans.single()
+
+    /** The three ways the apply request is reached: no preview, a previewed exam date and a previewed whole-plan replan. */
+    private enum class Flow { DateOnly, DatePreview, Replan }
+
+    private fun TestScope.openFlow(flow: Flow): Opened = when (flow) {
+        Flow.DateOnly -> open(plan(listOf(row(1, 22), row(2, 23), row(3, 18)), mapOf("study-1" to 100, "study-2" to 100)))
+        Flow.DatePreview -> open(plan(listOf(row(1, 22), row(2, 23)), mapOf("study-1" to 100)))
+        Flow.Replan -> open(plan(listOf(row(1, 22)), mapOf("study-1" to 25)))
+    }
+
+    /** Starts and confirms [flow]; the apply request is the one that follows any preview. */
+    private fun TestScope.confirm(o: Opened, flow: Flow) {
+        when (flow) {
+            Flow.DateOnly -> assertTrue(o.vm.startExamChange(1, newExam))
+            Flow.DatePreview -> { preview(o); assertTrue(o.vm.applyExamChange()) }
+            Flow.Replan -> {
+                assertTrue(o.vm.startRemainingReplan(1)); advanceUntilIdle()
+                assertTrue(o.vm.applyExamChange())
+            }
+        }
+        advanceUntilIdle()
+    }
+
+    @Test fun failedApplyRecoveryFollowsTheStrictServerFailureRuleInEveryFlow() = runTest(dispatcher) {
+        val cases = listOf(
+            ApiError.ServerUnavailable("busy") to PlanRecovery.ReloadRequired,
+            ApiError.ServerFailure(500) to PlanRecovery.ReloadRequired,
+            ApiError.RequestTimeout("slow") to PlanRecovery.ReloadRequired,
+            ApiError.Connection to PlanRecovery.ReloadRequired,
+            ApiError.PlanConflict to PlanRecovery.ReloadRequired,
+            ApiError.PlanNotFound to PlanRecovery.Missing,
+            ApiError.Configuration to PlanRecovery.Ready,
+            ApiError.InvalidInput("rejected") to PlanRecovery.Ready,
+        )
+        for (flow in Flow.values()) for ((error, recovery) in cases) {
+            val label = "$flow $error"
+            val o = openFlow(flow)
+            val before = o.vm.planOne()
+            o.edits.applyFailure = error
+            confirm(o, flow)
+            assertTrue(label, o.vm.examChange.value is ExamChangeState.Failed)
+            assertEquals(label, 1, o.edits.applied.size)
+            assertEquals(label, if (flow == Flow.DateOnly) 0 else 1, o.edits.previews.size)
+            // Only a request that changes the exam date marks the stored context as unknown.
+            val expected = before.copy(recovery = recovery,
+                uncertainContextEdit = recovery == PlanRecovery.ReloadRequired && flow != Flow.Replan)
+            assertEquals(label, expected, o.vm.planOne())
+            assertEquals(label, expected, savedPlan(o))
+            assertEquals(label, 0, o.server.reloads)
+        }
+    }
+
+    @Test fun failedPreviewIsReadOnlyForEveryError() = runTest(dispatcher) {
+        for (error in listOf(ApiError.ServerUnavailable("busy"), ApiError.ServerFailure(500), ApiError.PlanConflict, ApiError.PlanNotFound,
+            ApiError.Configuration, ApiError.Connection)) {
+            for (flow in listOf(Flow.DatePreview, Flow.Replan)) {
+                val o = openFlow(flow)
+                val before = o.vm.planOne()
+                val saves = o.saveCalls()
+                o.edits.previewFailure = error
+                if (flow == Flow.Replan) assertTrue(o.vm.startRemainingReplan(1)) else assertTrue(o.vm.startExamChange(1, newExam))
+                advanceUntilIdle()
+                assertTrue("$flow $error", o.vm.examChange.value is ExamChangeState.Failed)
+                assertEquals("$flow $error", 1, o.edits.previews.size)
+                assertTrue(o.edits.applied.isEmpty())
+                assertEquals(before, o.vm.planOne())
+                assertEquals(saves, o.saveCalls())
+            }
+        }
+    }
+
+    @Test fun lostApplyResponseKeepsTheRowsUntilReloadAdoptsWhatTheServerStored() = runTest(dispatcher) {
+        for (committed in listOf(true, false)) {
+            val o = open(plan(listOf(row(1, 22), row(2, 23)), mapOf("study-1" to 100)))
+            val shown = preview(o)
+            o.edits.applyFailure = ApiError.RequestTimeout("slow")
+            assertTrue(o.vm.applyExamChange())
+            advanceUntilIdle()
+            val uncertain = o.vm.planOne()
+            assertEquals(PlanRecovery.ReloadRequired, uncertain.recovery)
+            assertEquals(plan(listOf(row(1, 22), row(2, 23)), mapOf("study-1" to 100)).current, uncertain.current)
+            assertEquals(PlanRecovery.ReloadRequired, savedPlan(o).recovery)
+            assertEquals(1, o.edits.applied.size)
+
+            val original = uncertain.original
+            val storedExam = if (committed) shown.preview.examDate else original.examDate
+            o.server.reloaded = ReloadOutcome.Loaded(if (committed) shown.preview.rows else uncertain.current.schedules, storedExam,
+                AvailabilitySnapshot(original.weeklyAvailability, original.availabilityOverrides))
+            assertTrue(o.vm.selectPlan(1))
+            assertTrue(o.vm.reloadPlan(fromAdjustment = false))
+            advanceUntilIdle()
+            assertEquals(PlanRecovery.Ready, o.vm.planOne().recovery)
+            assertFalse(o.vm.planOne().uncertainContextEdit)
+            assertEquals(storedExam, o.vm.planOne().original.examDate)
+            assertEquals((o.server.reloaded as ReloadOutcome.Loaded).schedules, o.vm.planOne().current.schedules)
+            assertEquals(PlanRecovery.Ready, savedPlan(o).recovery)
+            assertEquals(1, o.server.reloads)
+            assertEquals(1, o.edits.applied.size)
+        }
+    }
+
+    @Test fun failedLocalSaveAfterASavedExamChangeRetriesOnlyTheLocalWrite() = runTest(dispatcher) {
+        val o = open(plan(listOf(row(1, 22), row(2, 23)), mapOf("study-1" to 100)))
+        preview(o)
+        // The marker is written before the request, the result after it.
+        o.failSaves += o.saveCalls() + 2
+        assertTrue(o.vm.applyExamChange())
+        advanceUntilIdle()
+        assertEquals(1, o.edits.applied.size)
+        assertEquals(PlanStorage.SaveFailure, o.vm.storage.value)
+        val shown = o.vm.planOne()
+        assertEquals(PlanRecovery.Ready, shown.recovery)
+        assertEquals(PlanRecovery.ReloadRequired, savedPlan(o).recovery)
+
+        o.vm.retrySave()
+        advanceUntilIdle()
+        assertEquals(PlanStorage.Ready, o.vm.storage.value)
+        assertEquals(1, o.edits.applied.size)
+        assertEquals(0, o.server.reloads)
+        assertEquals(shown, savedPlan(o))
     }
 }
