@@ -27,7 +27,7 @@ private fun sans(size: Int, weight: FontWeight, lineHeight: Double? = null) = Te
     lineHeight = lineHeight?.em ?: TextStyle.Default.lineHeight,
 )
 
-/** Figma sizes: 24 heading, 19 question, 17 card title, 15/16 body and buttons, 12–14 labels. */
+/** App type roles: 24sp headings, 19sp toolbars, 17sp sections, 14sp actions and 12–15sp body/labels. */
 val AppTypography = Typography(
     headlineSmall = sans(24, FontWeight.SemiBold, 1.3),
     titleLarge = sans(19, FontWeight.SemiBold, 1.45),
@@ -36,7 +36,7 @@ val AppTypography = Typography(
     bodyLarge = sans(15, FontWeight.Normal, 1.5),
     bodyMedium = sans(14, FontWeight.Normal, 1.45),
     bodySmall = sans(13, FontWeight.Normal, 1.5),
-    labelLarge = sans(16, FontWeight.SemiBold),
+    labelLarge = sans(14, FontWeight.SemiBold),
     labelMedium = sans(13, FontWeight.SemiBold),
     labelSmall = sans(12, FontWeight.Normal),
 )

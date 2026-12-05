@@ -78,6 +78,25 @@ class LivePlanEditRepositoryTest {
             .moveSession(plan, "study-2", java.time.LocalDateTime.of(2026, 11, 18, 8, 0), confirmOutside, confirmExternal, shortened)
     }
 
+    @Test fun multipleTimeEditsAreSentInOneRevisionedBatchAndValidateEveryReturnedRow() {
+        val changes = listOf(
+            com.swpp.licenseplanner.domain.CalendarTimeEdit(1, "study-1", java.time.LocalDateTime.of(2026, 11, 22, 19, 0)),
+            com.swpp.licenseplanner.domain.CalendarTimeEdit(1, "study-2", java.time.LocalDateTime.of(2026, 11, 18, 20, 0)))
+        val expected = com.swpp.licenseplanner.domain.plansAfterTimeEdits(listOf(plan), changes).single().current.schedules
+        enqueueRevision()
+        server.enqueue(MockResponse().setBody("""{"action":"edited_schedule","schedule_csv_file":"plans/a.csv","revision":"r2",
+            |"exam_date":"${plan.original.examDate}","schedules":${movedJson(expected)}}""".trimMargin()))
+        val result = runBlocking {
+            LivePlanEditRepository(server.url("/api/v1").toString()).moveSessions(plan, changes, true, true)
+        }
+        assertEquals(expected, (result as PlanEditOutcome.Success).value.schedules)
+        server.takeRequest()
+        val body = ApiJson.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+        assertEquals("batch", body.getValue("mode").jsonPrimitive.content)
+        assertEquals(2, body.getValue("moves").jsonArray.size)
+        assertEquals(2, server.requestCount)
+    }
+
     @Test fun pastMoveIsOneBatchRequestWithASingleMoveAndNoManualFields() {
         enqueueRevision()
         server.enqueue(MockResponse().setBody("""{"action":"edited_schedule","schedule_csv_file":"plans/a.csv","revision":"r2",

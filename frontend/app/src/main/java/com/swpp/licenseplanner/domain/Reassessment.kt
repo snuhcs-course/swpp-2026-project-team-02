@@ -32,7 +32,7 @@ data class ReassessmentRecordAnswer(
     val explanation: String,
 )
 
-/** A confirmed reassessment kept on its plan: the day, the score and every question as it was shown. */
+/** A completed reassessment kept on its plan: the day, the score and every question as it was shown. */
 data class ReassessmentRecord(
     val date: LocalDate,
     val correct: Int,

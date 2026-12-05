@@ -1,5 +1,10 @@
 package com.swpp.licenseplanner.ui.screens
 
+import com.swpp.licenseplanner.ui.theme.ButtonIntent
+import com.swpp.licenseplanner.ui.theme.UiButtonColors
+import com.swpp.licenseplanner.ui.theme.UiColors
+import com.swpp.licenseplanner.ui.theme.UiMetrics
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -44,9 +49,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-internal val CreationGreen = Color(0xFF2B8A57)
-internal val CreationInk = Color(0xFF292D30)
-internal val CreationMuted = Color(0xFF888888)
+internal val CreationGreen = UiColors.Action
+internal val CreationInk = UiColors.Ink
+internal val CreationMuted = UiColors.Muted
 
 /** The prototype's three creation stages; every input screen belongs to one of them. */
 internal enum class CreationStage(val label: String) { Certificate("자격증 선택"), Diagnosis("진단 평가"), Schedule("시간·날짜 설정") }
@@ -60,6 +65,8 @@ internal class CreationAction(
     val error: String? = null,
     val note: String? = "생성될 일정은 만든 뒤 달력에서 바로 확인할 수 있어요.",
     val secondary: Pair<String, () -> Unit>? = null,
+    val secondaryEnabled: Boolean = true,
+    val intent: ButtonIntent = ButtonIntent.Commit,
 )
 
 /**
@@ -84,32 +91,42 @@ internal fun CreationFrame(
     /** Shows the three-stage indicator and STEP 0N; [eyebrow] replaces STEP 0N when it is off. */
     showStages: Boolean = true,
     eyebrow: String? = null,
+    stageLabels: List<String> = CreationStage.entries.map { it.label },
+    stageIndex: Int = stage.ordinal,
+    /** A fixed control at the body's lower right, immediately above the action footer. */
+    aboveAction: (@Composable () -> Unit)? = null,
+    navigationEnabled: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(Modifier.fillMaxSize().background(Color(0xFFFAFAFA)).imePadding()) {
-        Column(Modifier.background(Color.White).statusBarsPadding()) {
-            Row(Modifier.fillMaxWidth().height(62.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
+    Column(Modifier.fillMaxSize().background(UiColors.Background).imePadding()) {
+        Column(Modifier.background(UiColors.Background).statusBarsPadding()) {
+            Row(Modifier.fillMaxWidth().height(UiMetrics.ToolbarHeight).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                Box(Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onBack)
+                Box(Modifier.size(UiMetrics.IconTarget).clip(CircleShape).clickable(enabled = navigationEnabled, role = Role.Button, onClick = onBack)
                     .semantics { contentDescription = if (!showStages) "뒤로" else if (stage == CreationStage.Certificate) "학습 계획 생성 취소" else "이전 단계" },
-                    contentAlignment = Alignment.Center) { CalendarIconGlyph(CalendarIcon.Back) }
-                Text(toolbarTitle, Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = CreationInk)
+                    contentAlignment = Alignment.Center) { CalendarIconGlyph(CalendarIcon.Back, if (navigationEnabled) CreationInk else UiColors.DisabledInk) }
+                Text(toolbarTitle, Modifier.weight(1f), fontSize = UiMetrics.ToolbarTitle, fontWeight = FontWeight.Medium, color = CreationInk,
+                    maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 trailing()
-                if (onClose != null) Box(Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClose)
+                if (onClose != null) Box(Modifier.size(UiMetrics.IconTarget).clip(CircleShape).clickable(enabled = navigationEnabled, role = Role.Button, onClick = onClose)
                     .semantics { contentDescription = closeLabel }, contentAlignment = Alignment.Center) {
-                    Text("×", fontSize = 28.sp, fontWeight = FontWeight.Light, color = CreationInk)
+                    CalendarIconGlyph(CalendarIcon.Close, if (navigationEnabled) CreationInk else UiColors.DisabledInk)
                 }
             }
-            if (showStages) StageIndicator(stage)
+            if (showStages) StageIndicator(stageLabels, stageIndex)
         }
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scrollState).padding(horizontal = 22.dp, vertical = 24.dp)) {
-            Text(if (showStages) "STEP 0${stage.ordinal + 1}" else eyebrow.orEmpty(), Modifier.padding(bottom = 10.dp), fontSize = 10.sp, fontWeight = FontWeight.Bold,
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+        Column(Modifier.fillMaxSize().verticalScroll(scrollState).padding(horizontal = UiMetrics.PageInset, vertical = 24.dp)
+            .padding(bottom = if (aboveAction != null) 56.dp else 0.dp)) {
+            Text(if (showStages) "STEP 0${stageIndex + 1}" else eyebrow.orEmpty(), Modifier.padding(bottom = 10.dp), fontSize = 10.sp, fontWeight = FontWeight.Bold,
                 letterSpacing = 1.5.sp, color = Color(0xFF42875C))
-            Text(title, Modifier.padding(bottom = 10.dp).semantics { heading() }, fontSize = 23.sp, fontWeight = FontWeight.SemiBold,
-                letterSpacing = (-0.8).sp, lineHeight = 30.sp, color = CreationInk)
+            Text(title, Modifier.padding(bottom = 10.dp).semantics { heading() }, fontSize = UiMetrics.PageTitle, fontWeight = FontWeight.SemiBold,
+                letterSpacing = (-0.8).sp, lineHeight = UiMetrics.PageTitleLine, color = CreationInk)
             if (description != null) Text(description, Modifier.padding(bottom = 25.dp), fontSize = 12.sp, lineHeight = 21.sp,
                 color = CreationMuted)
             content()
+        }
+        if (aboveAction != null) Box(Modifier.align(Alignment.BottomEnd).padding(end = 22.dp, bottom = 12.dp)) { aboveAction() }
         }
         if (action != null) Column(Modifier.fillMaxWidth().background(Color.White).navigationBarsPadding()) {
             HorizontalDivider(color = Color(0xFFEEEEEE))
@@ -118,10 +135,10 @@ internal fun CreationFrame(
                     color = Color(0xFFC23039))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     action.secondary?.let { (text, onClick) ->
-                        CreationButton(text, Modifier.weight(1f), Color(0xFFEEEEF1), CreationInk, enabled = true, onClick = onClick)
+                        CreationButton(text, Modifier.weight(1f), Color(0xFFEEEEF1), CreationInk, enabled = action.secondaryEnabled, onClick = onClick)
                     }
                     CreationButton(action.text, Modifier.weight(if (action.secondary != null) 1.4f else 1f), CreationGreen, Color.White,
-                        action.enabled, action.busy, action.onClick)
+                        action.enabled, action.busy, intent = action.intent, onClick = action.onClick)
                 }
                 if (action.note != null) Text(action.note, Modifier.fillMaxWidth().padding(top = 10.dp), fontSize = 10.sp,
                     color = Color(0xFFAAAAAA), textAlign = TextAlign.Center)
@@ -131,23 +148,23 @@ internal fun CreationFrame(
 }
 
 @Composable
-private fun StageIndicator(current: CreationStage) {
+private fun StageIndicator(labels: List<String>, current: Int) {
     Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 18.dp),
         horizontalArrangement = Arrangement.SpaceBetween) {
-        CreationStage.entries.forEach { stage ->
-            val reached = stage.ordinal <= current.ordinal
-            val active = stage == current
+        labels.forEachIndexed { index, label ->
+            val reached = index <= current
+            val active = index == current
             Row(Modifier.semantics(mergeDescendants = true) { if (active) stateDescription = "현재 단계" },
                 verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(22.dp).clip(CircleShape).background(when {
                     active -> CreationGreen
-                    reached -> Color(0xFFE5F1E9)
+                    reached -> Color.White
                     else -> Color(0xFFF0F0F2)
                 }), contentAlignment = Alignment.Center) {
-                    Text(if (stage.ordinal < current.ordinal) "✓" else "${stage.ordinal + 1}", fontSize = 10.sp,
+                    Text(if (index < current) "✓" else "${index + 1}", fontSize = 10.sp,
                         color = if (active) Color.White else if (reached) Color(0xFF2B8050) else Color(0xFFAAAAAA))
                 }
-                Text(stage.label, Modifier.padding(start = 6.dp), fontSize = 10.sp,
+                Text(label, Modifier.padding(start = 6.dp), fontSize = 10.sp,
                     color = if (reached) Color(0xFF2B8050) else Color(0xFFAAAAAA))
             }
         }
@@ -156,14 +173,19 @@ private fun StageIndicator(current: CreationStage) {
 
 @Composable
 internal fun CreationButton(
-    text: String, modifier: Modifier, fill: Color, content: Color, enabled: Boolean, busy: Boolean = false, onClick: () -> Unit,
+    text: String, modifier: Modifier, fill: Color, content: Color, enabled: Boolean, busy: Boolean = false, intent: ButtonIntent? = null, accentOverride: Color? = null, onClick: () -> Unit,
 ) {
-    Box(modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
-        .background(if (enabled || busy) fill else Color(0xFFE5E5E8))
+    val role = intent ?: if (fill == UiColors.Secondary) ButtonIntent.Dismiss else ButtonIntent.Commit
+    // A local surface may tint its own action without changing downstream screen intent.
+    val buttonFill = if (role == ButtonIntent.Dismiss) UiColors.Surface else accentOverride ?: UiButtonColors.background(role)
+    val buttonInk = UiButtonColors.foreground(role)
+    Box(modifier.heightIn(min = UiMetrics.ButtonHeight).clip(RoundedCornerShape(UiMetrics.ControlRadius))
+        .background(if (enabled || busy) buttonFill else UiColors.DisabledSurface)
+        .border(1.dp, if (enabled || busy) UiButtonColors.border(role) else Color.Transparent, RoundedCornerShape(UiMetrics.ControlRadius))
         .clickable(enabled = enabled && !busy, role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
         Row(Modifier.padding(horizontal = 10.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (busy) { CircularProgressIndicator(Modifier.size(15.dp), color = content, strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)) }
-            Text(text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (enabled || busy) content else Color(0xFFA0A0A6),
+            if (busy) { CircularProgressIndicator(Modifier.size(15.dp), color = buttonInk, strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)) }
+            Text(text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (enabled || busy) buttonInk else UiColors.DisabledInk,
                 textAlign = TextAlign.Center)
         }
     }
@@ -180,12 +202,12 @@ internal fun CreationChoice(
     symbol: String? = null,
 ) {
     val shape = RoundedCornerShape(16.dp)
-    Row(Modifier.padding(bottom = 10.dp).fillMaxWidth().clip(shape).background(if (selected) Color(0xFFF0F7F2) else Color.White)
-        .border(if (selected) 2.dp else 1.dp, if (selected) Color(0xFF67A27B) else Color(0xFFE8E8EB), shape)
+    Row(Modifier.padding(bottom = 10.dp).fillMaxWidth().clip(shape).background(Color.White)
+        .border(if (selected) 2.dp else 1.dp, if (selected) UiColors.Action else Color(0xFFE8E8EB), shape)
         .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
         .padding(horizontal = 13.dp, vertical = 17.dp), verticalAlignment = Alignment.CenterVertically) {
         if (symbol != null) {
-            Box(Modifier.size(38.dp, 44.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFFEEF2EE)),
+            Box(Modifier.size(38.dp, 44.dp).clip(RoundedCornerShape(10.dp)).background(Color.White),
                 contentAlignment = Alignment.Center) { Text(symbol, fontSize = 21.sp, color = Color(0xFF538066)) }
             Spacer(Modifier.width(12.dp))
         }
@@ -201,9 +223,9 @@ internal fun CreationChoice(
 /** A white rounded section with a title and an optional grey explanation. */
 @Composable
 internal fun CreationSection(title: String, body: String? = null, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier.padding(bottom = 16.dp).fillMaxWidth().clip(RoundedCornerShape(15.dp)).background(Color.White)
-        .border(1.dp, Color(0xFFE9E9EC), RoundedCornerShape(15.dp)).padding(horizontal = 15.dp, vertical = 18.dp)) {
-        Text(title, Modifier.padding(bottom = 9.dp).semantics { heading() }, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+    Column(modifier.padding(bottom = 16.dp).fillMaxWidth().clip(RoundedCornerShape(UiMetrics.CardRadius)).background(Color.White)
+        .padding(horizontal = 18.dp, vertical = 18.dp)) {
+        Text(title, Modifier.padding(bottom = 9.dp).semantics { heading() }, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
             color = CreationInk)
         if (body != null) Text(body, Modifier.padding(bottom = 12.dp), fontSize = 11.sp, lineHeight = 18.sp, color = Color(0xFF999999))
         content()
@@ -213,7 +235,7 @@ internal fun CreationSection(title: String, body: String? = null, modifier: Modi
 /** The green summary card of the diagnosis result. */
 @Composable
 internal fun DiagnosisSummary(caption: String, headline: String, body: String) {
-    Column(Modifier.padding(bottom = 24.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFFEDF5EF)).padding(17.dp)) {
+    Column(Modifier.padding(bottom = 24.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White).padding(17.dp)) {
         Text(caption, fontSize = 10.sp, color = Color(0xFF62836B))
         Text(headline, Modifier.padding(top = 9.dp), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF355C41))
         Text(body, Modifier.padding(top = 9.dp), fontSize = 11.sp, lineHeight = 18.sp, color = Color(0xFF78887A))
@@ -223,7 +245,7 @@ internal fun DiagnosisSummary(caption: String, headline: String, body: String) {
 /** The small green label naming the certificate above diagnosis questions. */
 @Composable
 internal fun CreationCertLabel(text: String) {
-    Text(text, Modifier.padding(bottom = 20.dp).clip(RoundedCornerShape(7.dp)).background(Color(0xFFEDF4EE))
+    Text(text, Modifier.padding(bottom = 20.dp).clip(RoundedCornerShape(7.dp)).background(Color.White)
         .padding(horizontal = 10.dp, vertical = 7.dp), fontSize = 11.sp, color = Color(0xFF4F775A))
 }
 
@@ -232,7 +254,7 @@ internal fun CreationCertLabel(text: String) {
 internal fun CreationDateField(label: String, date: java.time.LocalDate?, onClick: () -> Unit) {
     Column(Modifier.padding(top = 12.dp)) {
         Text(label, fontSize = 12.sp, color = Color(0xFF777777))
-        Row(Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Color(0xFFFAFAFA))
+        Row(Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(UiColors.Background)
             .border(1.dp, Color(0xFFE1E3E3), RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 12.dp).semantics(mergeDescendants = true) {},
             verticalAlignment = Alignment.CenterVertically) {

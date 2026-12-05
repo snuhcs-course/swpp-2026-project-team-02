@@ -12,6 +12,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.IconButton
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
+import com.swpp.licenseplanner.ui.theme.UiColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -66,7 +73,10 @@ internal fun CalendarSearchScreen(
         calendarSearchEntries(plans, hidden, notices, display, query)
     }
     val scope = rememberCoroutineScope()
-    AppScreen("일정 검색", onNav = onBack, scrollable = false) {
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focus = LocalFocusManager.current
+    fun finishInput() { keyboard?.hide(); focus.clearFocus() }
+    AppScreen("일정 검색", onNav = { finishInput(); onBack() }, scrollable = false) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(periodTitle(calendar.view, calendar.anchor), Modifier.weight(1f),
                 style = MaterialTheme.typography.titleSmall)
@@ -83,15 +93,28 @@ internal fun CalendarSearchScreen(
             },
             label = { Text("일정 검색어") },
             singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { finishInput() }),
+            trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = {
+                calendar.searchQuery = ""
+                scope.launch { calendar.searchScroll.scrollToItem(0) }
+            }, modifier = Modifier.semantics { contentDescription = "검색어 지우기" }) {
+                CalendarIconGlyph(CalendarIcon.Close, UiColors.Muted)
+            } },
             modifier = Modifier.fillMaxWidth().testTag("calendar-search-query"),
         )
+        Note("표시 중인 학습 계획의 전체 기간을 검색해요.")
         Note(display.searchNote())
-        if (query.isNotBlank() && results.isEmpty()) Note("검색 결과가 없어요.")
+        when {
+            query.isBlank() -> Note("찾을 일정의 제목을 입력해 주세요.")
+            results.isEmpty() -> Note("검색 결과가 없어요. 다른 검색어를 입력해 주세요.")
+            else -> Note("검색 결과 ${results.size}개")
+        }
         LazyColumn(state = calendar.searchScroll, modifier = Modifier.weight(1f)) {
             items(results, key = { "${it.planOrdinal}/${it.id}" }) { entry ->
                 Column(
                     Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        .clickable { onEntry(entry) }
+                        .clickable { finishInput(); onEntry(entry) }
                         .semantics { contentDescription = entry.accessibilityLabel() }
                         .padding(vertical = 9.dp),
                     verticalArrangement = Arrangement.spacedBy(3.dp),

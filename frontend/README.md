@@ -3,7 +3,103 @@
 Android app for the License Planner MVP (Kotlin, Jetpack Compose, single `:app`
 module, minSdk 26, target SDK 36).
 
-**Calendar home.** The app opens on today's month. The plan drawer switches
+**Shared visual style.** Information screens use a light gray background and
+white 20dp cards without decorative borders (the selected soft-card style).
+Selection, validation and conflict outlines retain their semantic roles. Shared
+brand/disabled colors and dimensions live in `ui/theme/UiStyle.kt`. Screen toolbars
+use 19sp titles, regular page headings 24sp, and regular action labels 14sp;
+calendar cells and compact move controls retain their denser sizing. Close actions
+use the same vector glyph as other navigation icons. Default Material controls
+use the app's green action color instead of black, while study-status colors
+remain independently configurable.
+Calendar previews share 18sp titles, 11sp supporting text, 13sp action labels,
+18dp horizontal insets, 40dp action buttons and 8dp spacing above and below actions.
+Outside-period shading rounds the exposed edges in year, month, week and day
+views. Drawer cards show D-N, D-DAY or 시험 종료; exact exam dates remain in details.
+
+**Interaction conventions.** Committing actions name their outcome: 이동하기 for
+moving a session, 적용하기 for reviewed changes, 저장하기 for reports and names,
+and 변경하기 for a direct exam-date change. Acknowledgements can still use 확인.
+The today dialog stages reports until 저장하기; detail reporting retains immediate
+save. Session creation locks its editable fields as well as its submit/dismiss
+actions while saving. Disabled action text inherits the button's disabled color.
+Search explicitly covers the full period of visible plans, reports its result
+count and phone-calendar read window, supports clearing its query, and dismisses
+the keyboard on search or result selection.
+Choosing a different calendar view explicitly (drawer or week/day zoom) abandons
+an uncommitted drag proposal. Paging within the current view and the guided
+month-to-day time-review action preserve their existing move flow.
+Expanded move sheets place destination restrictions, overlaps and request errors
+in one status slot immediately below the destination date, above the time
+comparison. The action footer stays fixed and contains no duplicate warning.
+
+**Plan-change review.** Remaining-study, exam-date and diagnostic revisions show
+topic allocation bars (before, after and signed difference) before opening the
+calendar preview in week view. The preview scrolls to the first revised session;
+only its final Apply action adopts the proposed rows. Demo remaining-study
+replanning uses the same review flow with local calculation and storage.
+The plan detail's 시험일 수정 action is available in both flavors. Demo changes
+save on this device; when unfinished study falls after an earlier exam, a local
+preview keeps other visible plans/phone intervals clear before final Apply.
+Cancelling that preview preserves the original exam and schedules. An infeasible
+placement explains the shortage without changing the plan.
+
+**Calendar home.** The app opens on today's month.
+Study chips use white backgrounds with status-colored text and borders. Their
+recorded percentage fills from the right in a 24%-opacity tint, animated over
+240 ms; done is full, missed/unreported are empty. Past records use darker ink.
+Phone-calendar entries retain their diagonal stripes and conflicts retain badges.
+Year, month, week and day calendars keep today through the latest visible plan's
+exam date in full color, inclusive. Other dates have a gray overlay and reduced
+saturation even outside move mode; the treatment does not block interaction.
+While a session move is open, all views instead use that session's plan exam
+date (including a proposed exam date in a plan-change preview). Confirming or
+cancelling the move restores the latest visible plan's exam as the boundary.
+Confirming a month-view date move always asks whether to adjust its time in day
+view. Overlaps (including the same plan) and outside-window conditions add context
+to that same prompt, without changing the flow.
+Accepting opens day view without submitting a move; finishing or cancelling
+that adjustment keeps the same date in normal day view. The prompt's 날짜만 이동
+action instead saves the selected date with the session's original time and stays
+in month view; Cancel or dismissing the backdrop keeps the unsaved date preview.
+The conflict day editor stages every draggable study session on that date,
+including other plans. Each drop updates its local draft and stays in day view;
+staged sessions blink in their normal lanes. Only the bottom Confirm applies the
+collection, while Cancel (or Back) discards it. Both leave the same date in day view. Same-plan
+overlaps must be resolved; outside-window and other-plan/calendar overlaps require
+explicit consent. Demo changes use one local write; live changes use one revisioned
+batch per affected plan and report any partially applied result on failure.
+Calendar bottom modes share one persistent surface, bottom inset and height
+transition. Its content is remeasured throughout resizing. Move previews have
+bottom-anchored actions and a frame-anchored handle with the same top inset in
+month, week and day views. The minimal dropped state shows just the handle and
+actions; expanding goes directly to details, with an extra tall stage in month
+view. The old intermediate heading-only stage is removed. A collision warning
+appears under the date; the old session/original-date subtitle and ordinary
+above-button guidance are hidden after dropping. Saving and error notices remain.
+The month day's detail sheet starts fully hidden. Tap a date or swipe upward on
+the calendar to open it; drag the detail sheet downward or tap empty calendar
+space to hide it again.
+The sheet has no separate handle. Its list scrolls normally, and pulling down
+after reaching the top dismisses the sheet.
+The combined overview also has no handle and closes with a downward drag and
+a smooth height/fade transition. While either sheet is open, swiping down on
+the month calendar closes it too.
+When the day sheet or combined overview opens, month entries fade their titles and
+shrink into thin colored bars. Each date reserves space for its exam label and
+the +N개 더 overflow message, then fits up to five bars (three normal chips) into
+the remaining height. Closing the sheet smoothly restores the normal chips.
+The bottom-right + rotates into X and expands quick-action icons to its left:
+plan creation, session creation, combined study overview and 오늘의 일정 (plus
+resume when a draft exists). X, Back or a tap outside the bar folds the menu.
+Today's schedule is a dedicated icon rather than a dropdown item.
+These actions are shown in month, week and day views; year view hides the whole
+action bar. The overview button opens the same animated bottom sheet in all
+three views, and dragging down on the calendar can dismiss it.
+Once plans finish loading, 오늘의 일정 opens automatically for the app session.
+Closing it keeps it closed across rotation and navigation; the + menu can reopen it.
+Starting the app again after ending its process opens it again, including on days without sessions.
+The plan drawer switches
 among year, month, week and day, opens a plan or 저장된 계획, and shows each
 plan's exam date with D-N or D-DAY until the exam passes. A plan's switch hides
 its sessions from the calendar and search, and its exam date from the calendar.
@@ -38,10 +134,15 @@ listed after the current topics. Deleting a session that has a report keeps its
 credited minutes and drops the unfinished rest; deleting an unreported or 못 했어요
 session drops its workload, since the learner chose not to study it.
 
-The detail also lists 재진단 기록, the newest five reassessments (1차 재진단,
-numbered from the oldest) with date and score such as 12/18 (67%), and
-전체 진단 기록 for every record, newest first. Each plan keeps its own records.
-A record is added when 이대로 바꾸기 succeeds, stored with the plan, and opens a
+Below the preparation/exam dates, the detail shows 최근 자가 진단 결과 as a
+line chart of the seven latest scores, oldest to newest. Each point opens its
+original numbered attempt; 자세히 보기 opens 전체 진단 기록, newest first.
+Empty histories show an explanation and disable that link. Each plan keeps its
+own records. Completing every quiz answer saves a record locally, independently
+of whether the learner previews, cancels or applies schedule changes. Saving
+blocks further actions; a failure offers a local retry, without adding another
+record or sending a schedule update. Applying a later revision retains that same
+record rather than adding it again. Every saved attempt opens a
 read-only page with the date and score, each topic as 처음 진단 N% → 이번 진단 M%
 (기록 없음 where the first diagnostic did not cover the topic), and every question
 as it was shown with its options, the chosen and correct answers and the
@@ -52,9 +153,9 @@ request and changes nothing.
 assigned and credited time, completed sessions and the status counts of the plans
 shown on the calendar (plans hidden by their switch are left out), above a
 time-ordered list of their sessions that a status narrows and a session opens in
-its week. On the month view a round button opens a sheet in place of the day
-agenda with the same combined progress and counts. The handle (tap or drag down),
-the button and Back close it, and 전체 학습 현황 열기 opens the page. With no plan
+its week. On month, week and day views a round button opens a sheet in place of the day
+agenda with the same combined progress and counts. Dragging the sheet or calendar
+down, the button and Back close it, and 전체 학습 현황 열기 opens the page. With no plan
 shown both say so.
 
 The detail's ✎ renames the plan (1–40 characters, kept only on this device;
@@ -92,12 +193,16 @@ minutes.
 (or 못 했어요 / 일부 / 다 했어요) records its progress on release through the same
 local save as 공부 기록하기.
 
-`+` → 학습 일정 추가 adds one study session to a live plan: plan, topic (one of
+`+` → 학습 일정 추가 adds one study session to a plan: plan, topic (one of
 the plan's or typed), date, start and length. A time outside the study windows or
 over another calendar entry asks first (그래도 추가). 이 학습 일정 삭제 on a
 session's detail hides it at once with 실행 취소 for 8 s; only after that is the
 deletion sent, so undo needs no request and keeps the session's ID and report.
 Both use the revisioned `batch` mode (`additions`, `deletions`).
+For UI review, demo plans also offer 학습 일정 추가. Demo additions are validated
+and saved on this device only, without calling the server or the live batch endpoint.
+Demo sessions can also be deleted locally, with the same 8-second 실행 취소 window
+that restores the unchanged session and its report. Demo follow-up creation remains unavailable.
 
 Long-press a study session of an adjustable plan and drag it to move it; an
 unreported session can be picked up only until it starts, a reported one (done,
@@ -124,8 +229,8 @@ is saved or sent; 옮기기 sends one `batch` with exactly that list as
 calendar suggests a time for a reported session only on its own date, including a
 time that has passed, and reads phone events from the day before so an event
 crossing midnight is respected. In month view,
-tap a date to see its sessions below the grid. Drag or tap the sheet handle to
-expand it and swipe across the sheet to page by day. Study entries show report
+tap a date or swipe up on the calendar to see its sessions below the grid.
+Drag the sheet or calendar down to close it, and swipe across the sheet to page by day. Study entries show report
 status, with `!` on sessions with a current calendar conflict notice. 시험일
 marks an exam date. Use `?` for the legend and gestures. Back from a detail
 keeps the calendar view, date, sheet and scroll position. A new app process
@@ -166,8 +271,8 @@ Calendar reviews can also lead to a single-session move, opened in 일정 조정
 above the current screen (Back returns there), or a confirmed
 replacement of the selected plan. See [Calendar conflict review](#calendar-conflict-review).
 A study session's page follows calendar-prototype: plan and topic with its
-status, a card with the date and time (날짜·시간 수정 opens the move on the
-calendar while the session can still move), the progress bar and 얼마나
+status, a card with the date and time (날짜·시간 수정 and 자동으로 옮기기 open
+a timed move in week view, scrolled to the selected or proposed time, while the session can still move), the progress bar and 얼마나
 학습했나요? choices, which save the report at once, and 🗑 in the toolbar.
 After 일부 했어요 or 못 했어요 on a live plan, 남은 N분 이어서 공부하기 opens
 학습 일정 추가 prefilled with the topic, the remaining minutes and the first free

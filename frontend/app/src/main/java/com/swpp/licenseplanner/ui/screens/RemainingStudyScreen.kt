@@ -1,5 +1,7 @@
 package com.swpp.licenseplanner.ui.screens
 
+import com.swpp.licenseplanner.ui.theme.ButtonIntent
+import com.swpp.licenseplanner.ui.theme.UiButtonColors
 import androidx.activity.compose.BackHandler
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -70,7 +72,7 @@ fun RemainingStudyScreen(
                         Text("다시 배치할 남은 공부가 없어요", style = MaterialTheme.typography.titleSmall, color = Ink)
                         Note("남은 시간 0분")
                     }
-                    PrimaryButton("계획으로 돌아가기", onClose)
+                    PrimaryButton("계획으로 돌아가기", onClose, intent = ButtonIntent.Dismiss)
                 } else {
                     Heading("남은 시간 ${state.input.work.totalMinutes}분")
                     for (contribution in state.input.work.contributions) {

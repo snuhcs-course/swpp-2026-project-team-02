@@ -127,7 +127,7 @@ private fun HistoryHeading(text: String) {
 
 @Composable
 private fun DemoTag() {
-    Text(REASSESSMENT_DEMO_RECORD, Modifier.clip(RoundedCornerShape(6.dp)).background(Color(0xFFEDF6F0))
+    Text(REASSESSMENT_DEMO_RECORD, Modifier.clip(RoundedCornerShape(6.dp)).background(Color.White)
         .padding(horizontal = 6.dp, vertical = 2.dp), fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF427651))
 }
 

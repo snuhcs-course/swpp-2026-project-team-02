@@ -1,5 +1,8 @@
 package com.swpp.licenseplanner.ui.screens
 
+import com.swpp.licenseplanner.ui.components.DialogDismissButton
+import com.swpp.licenseplanner.ui.theme.ButtonIntent
+import com.swpp.licenseplanner.ui.theme.UiButtonColors
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -61,7 +64,7 @@ internal const val REASSESSMENT_QUIZ_LABEL = "처음 진단과 다른 예시 문
     "공식·검증된 진단이 아니에요. 모르면 ‘잘 모르겠어요’를 골라 주세요. 0점으로 계산돼요."
 
 internal const val REASSESSMENT_RESULTS_LABEL = "처음 진단과 다른 예시 문항으로 낸 점수예요. 합격 가능성이나 실력을 " +
-    "예측하지 않아요. 이 화면을 떠나면 결과는 저장되지 않아요."
+    "예측하지 않아요. 완료한 결과는 일정 변경 여부와 관계없이 이 기기에 저장돼요."
 
 internal const val REASSESSMENT_SERVER_UPDATE = "이 서버는 아직 다시 진단하기를 지원하지 않아요. 서버가 업데이트된 뒤 " +
     "다시 시도해 주세요. 다른 문항으로 대신하지 않았고 계획은 그대로예요."
@@ -146,7 +149,7 @@ fun ReassessmentScreen(
     BackHandler(enabled = !locked, onBack = onClose)
     when (state) {
         is ReassessmentState.Quiz -> ReassessmentQuiz(state, onAnswer, onShowQuestion, onFinishQuiz, onClose)
-        is ReassessmentState.Results -> ReassessmentResults(state, requestPreview, onClose)
+        is ReassessmentState.Results -> ReassessmentResults(state, storage, onRetrySave, requestPreview, onClose)
         is ReassessmentState.Preview -> if (state.preview.hasChanges) {
             ReassessmentPreviewScreen(state, storage, onConfirm, onClose)
         } else ReassessmentShell(state, "남은 공부에 반영해 보기", onClose) {
@@ -154,7 +157,7 @@ fun ReassessmentScreen(
                 Text(REASSESSMENT_NO_CHANGE, style = MaterialTheme.typography.titleSmall, color = Ink)
                 Note("이번 진단 점수로 나눠도 남은 공부의 주제가 지금과 같아요. 계획은 그대로예요.")
             }
-            PrimaryButton("계획으로 돌아가기", onClose)
+            PrimaryButton("계획으로 돌아가기", onClose, intent = ButtonIntent.Dismiss)
         }
         is ReassessmentState.Previewing -> ReassessmentShell(state, "남은 공부에 반영해 보기", onClose) {
             LoadingBlock("바뀔 내용을 계산하는 중이에요", "아직 아무것도 바꾸지 않았어요.")
@@ -168,9 +171,9 @@ fun ReassessmentScreen(
             AlertCard(title, body)
             state.error?.let { ErrorDetails(it) }
             if (state.canPreviewAgain) {
-                PrimaryButton("다시 미리 보기", requestPreview, enabled = storage == PlanStorage.Ready)
+                PrimaryButton("다시 미리 보기", requestPreview, enabled = storage == PlanStorage.Ready, intent = ButtonIntent.Preview)
                 SecondaryButton("계획으로 돌아가기", onClose)
-            } else PrimaryButton("계획으로 돌아가기", onClose)
+            } else PrimaryButton("계획으로 돌아가기", onClose, intent = ButtonIntent.Dismiss)
         }
         is ReassessmentState.Done -> ReassessmentDone(state, onRetrySave, onShowPlan, onClose)
         is ReassessmentState.Invalid -> ReassessmentShell(state, "다시 진단하기", onClose) {
@@ -191,7 +194,7 @@ fun ReassessmentScreen(
                 }
                 is ReassessmentState.ServerNeedsUpdate -> {
                     AlertCard("서버 업데이트가 필요해요", REASSESSMENT_SERVER_UPDATE)
-                    PrimaryButton("계획으로 돌아가기", onClose)
+                    PrimaryButton("계획으로 돌아가기", onClose, intent = ButtonIntent.Dismiss)
                 }
                 else -> Unit
             }
@@ -213,7 +216,7 @@ fun ReassessmentScreen(
                 }) { Text("동의하고 미리 보기") }
             },
             dismissButton = {
-                TextButton(onClick = { showDataNotice = false }) { Text("취소") }
+                DialogDismissButton(onClick = { showDataNotice = false }) { Text("취소") }
             },
         )
     }
@@ -255,7 +258,7 @@ private fun ReassessmentQuiz(
 }
 
 @Composable
-private fun ReassessmentResults(state: ReassessmentState.Results, onApply: () -> Unit, onClose: () -> Unit) {
+private fun ReassessmentResults(state: ReassessmentState.Results, storage: PlanStorage, onRetrySave: () -> Unit, onApply: () -> Unit, onClose: () -> Unit) {
     val questions = state.questions.map { it.question }
     val correct = questions.count { Scoring.isCorrect(it, state.answers[it.id]) }
     CreationFrame(
@@ -268,8 +271,17 @@ private fun ReassessmentResults(state: ReassessmentState.Results, onApply: () ->
         description = "${questions.size}문항 중 ${correct}문항 정답. ‘잘 모르겠어요’는 0점이에요.",
         onBack = onClose,
         onClose = onClose,
-        action = CreationAction("남은 공부에 반영해 보기", onClick = onApply, note = null, secondary = "계획으로" to onClose),
+        navigationEnabled = state.save != MoveSave.Saving,
+        action = CreationAction("남은 공부에 반영해 보기", enabled = state.save == MoveSave.Saved && storage == PlanStorage.Ready,
+            busy = state.save == MoveSave.Saving, onClick = onApply, note = null, secondary = "계획으로" to onClose,
+            secondaryEnabled = state.save != MoveSave.Saving),
     ) {
+        StorageAlert(storage, onRetryLoad = {}, onRetrySave = onRetrySave)
+        Note(when (state.save) {
+            MoveSave.Saving -> "재진단 기록을 저장하고 있어요."
+            MoveSave.Unsaved -> "재진단 기록을 저장하지 못했어요. 다시 저장해 주세요."
+            MoveSave.Saved -> "재진단 기록을 저장했어요. 일정 변경은 선택할 수 있어요."
+        })
         DiagnosisSummary("진단 결과 · $correct / ${questions.size}",
             when {
                 questions.isNotEmpty() && correct == questions.size -> "실전 문제로 실력을 다져요"
@@ -311,7 +323,14 @@ private fun ReassessmentShell(
     onNav: (() -> Unit)?,
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
-    AppScreen(title, navIcon = if (onNav == null) null else NavIcon.Back, onNav = onNav ?: {}) {
+    val hasCommentStage = state is ReassessmentState.Previewing || state is ReassessmentState.Preview || state is ReassessmentState.Committing
+    val comment = when (state) {
+        is ReassessmentState.Preview -> state.preview.rationale
+        is ReassessmentState.Committing -> state.preview.rationale
+        else -> null
+    }
+    AppScreen(title, navIcon = if (onNav == null) null else NavIcon.Back, onNav = onNav ?: {},
+        aboveAction = if (hasCommentStage) ({ AgentCommentButton(comment, waiting = state is ReassessmentState.Previewing) }) else null) {
         Heading("${state.source.displayName} · $CERTIFICATION_NAME")
         if (state.source.isDemo) Note("로컬 시연 계산 · 서버나 AI를 사용하지 않아요.")
         content()
