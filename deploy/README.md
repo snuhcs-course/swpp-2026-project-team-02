@@ -184,20 +184,97 @@ relative value against the printed working directory. If the running value diffe
 configured one, a restart would switch directories: stop and resolve this with the owner before
 updating.
 
-Set `PLAN_DIR` to that explicit absolute path, back up the whole directory, and check that the
-archive holds every plan file, including those in owner directories. The two counts must match.
-Keep every `.csv`/`.meta.json` pair together, and never delete sidecars during an update or
-rollback; the only exception is the reviewed wipe in
-[Cutover with a legacy plan wipe](#cutover-with-a-legacy-plan-wipe):
+### Backup and restore
+
+Archive the complete resolved `PLAN_DIR`, including owner directories, `.csv`, `.meta.json`,
+`.commit.json`, and `.stage` files. Recovery can need the commit record and staged files from an
+interrupted write. Use a point-in-time filesystem snapshot of that directory or drain requests and
+stop the backend in an approved maintenance window before reading it. The backup command assumes
+the source is stable for the duration of the copy. Run the tools as the account that owns the
+plan storage. Use Python 3.10+ and a private backup directory outside the plan root.
 
 ```bash
 PLAN_DIR=/absolute/plan/directory   # "$REPO/backend/license_planner/output" only when not overridden
-test -d "${PLAN_DIR:?}"
-BACKUP="/home/swpp26-45/plan-backup-$(date +%Y%m%d%H%M%S).tgz"
-sudo -u swpp26-45 tar -C "$PLAN_DIR" -czf "$BACKUP" .
-sudo -u swpp26-45 find "$PLAN_DIR" -type f \( -name '*.csv' -o -name '*.meta.json' \) | wc -l
-sudo -u swpp26-45 tar -tzf "$BACKUP" | grep -cE '\.(csv|meta\.json)$'
+BACKUP=/absolute/private/backup/plan-backup-$(date -u +%Y%m%dT%H%M%SZ).tgz
+python3 deploy/plan_backup.py backup "$PLAN_DIR" "$BACKUP"
+sha256sum "$BACKUP"
 ```
+
+Record the SHA-256, snapshot time, and backend revision in the private backup log. The archive
+contains user data. Use encrypted transport and access-controlled encrypted storage for an
+approved off-site copy. Obtain authorization before sending any real data outside school infrastructure.
+Keep an earlier verified backup until the new copy passes verification.
+
+Compare the archive SHA-256 with the private backup log before restoring. Use a fresh directory
+on the destination host and point a stopped, compatible backend at it only after the restore
+command succeeds. For a drill, use a disposable backend and synthetic owner tokens.
+
+```bash
+RESTORED_PLAN_DIR=/absolute/private/restore/plan-root
+python3 deploy/plan_backup.py restore "$BACKUP" "$RESTORED_PLAN_DIR"
+```
+
+Verify the owner can read the expected plan and revision, a second owner cannot access it, and a
+recoverable interrupted publication opens with the expected rows and metadata. Record the backup
+age at the simulated failure and the elapsed time until users can read and write again.
+
+### External outage monitoring and recovery
+
+Run the following probe from a host independent of CPU B. It exits nonzero on a network or health
+contract failure. Use a probe runner with an overall execution deadline for scheduled checks.
+
+```bash
+python3 deploy/verify_public_api.py --health-only --timeout 5
+```
+
+For hosted monitoring, configure a public HTTPS uptime check for
+`team2.swpp-2026-b.snu.ac.kr/api/v1/health` with certificate verification, a one-minute cadence,
+HTTP 200 and a body match for the `ok` status. Connect a team notification channel and time a
+controlled failing probe on a disposable target through to alert receipt. The probe by itself
+checks reachability and backend health. Run the full public verifier and owner-scoped readback
+when deciding whether to resume traffic. See [Cloud Monitoring uptime checks](https://docs.cloud.google.com/monitoring/uptime-checks).
+
+Promotion requires a way to direct clients to the standby and positive confirmation that the old
+primary cannot accept writes, including if it restarts. Keep the standby fenced if the primary
+cannot be fenced. Restore the newest verified backup to a fresh directory, check its age and
+access as above, then enable standby traffic. Resolve a timed-out write by reading back its
+result before deciding whether to retry. For failback, fence the standby, capture its latest
+state, restore and verify that state on CPU B, then direct clients back to CPU B and keep the
+standby fenced. For a software rollback on either host, use a compatible owner-scoped revision
+and preserve the active plan root.
+
+### Hosted drill on December 4, 2026
+
+The `license-planner-standby` project monitors the school HTTPS endpoint and has an email alert
+channel. The controlled test intentionally failed a separate response matcher. Cloud Monitoring
+opened the test incident 2 minutes 21 seconds after the first recorded failed sample and 4 minutes
+16 seconds after check creation. The recipient confirmed delivery. The inbox delivery time was
+unavailable, and incident creation alone exceeded the proposed two-minute detection target. Public
+checks also recorded mixed reachability across regions, so confirm backend health before treating
+an external alert as a CPU B failure.
+
+A CPU B synthetic archive was uploaded to a private Seoul Cloud Storage bucket and restored on an
+IAP-only Seoul `e2-small` running the same backend revision (`3005d29`). The transfer and verified
+standby read/write took 15 seconds from the cloud download. The archive checksum matched, the
+interrupted update recovered, and cross-owner reads and writes were denied. A synthetic failback
+restored the standby's newer state and preserved its committed deletion. The drill used a
+preprovisioned VM and excluded traffic switching, APK behavior, and production recovery point
+measurement. Only synthetic files were transferred.
+
+A follow-up started with the Seoul VM stopped. Two synthetic checkpoints were captured one minute
+apart and uploaded in 3.8 and 3.5 seconds. The first checkpoint was 63.5 seconds old when the
+second upload completed. After the simulated source cutoff, the drill selected the newer archive
+from Cloud Storage, verified its checksum, and recovered owner-scoped reads and writes in 49.5
+seconds, including VM startup and SSH retries. This measured the private recovery path. It
+excluded outage detection, operator response, production write fencing, and switching the APK.
+
+The running CPU B plan directory is on ext4. The host had no `lvs`, `zfs`, or `btrfs` commands and
+no `gcloud` installation. A recurring production backup requires a consistent capture mechanism
+and authorized transfer to Cloud Storage. Check whether the school can provide a point-in-time
+snapshot of the plan volume before relying on filesystem snapshots. An application-side capture
+could stage the tree under the existing storage lock and release the lock before compression and
+upload. Measure capture time and alert on the age of the last verified off-site checkpoint before
+setting a production recovery point objective.
 
 ### Update
 
