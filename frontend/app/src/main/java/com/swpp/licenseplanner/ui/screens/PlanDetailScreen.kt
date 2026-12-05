@@ -24,6 +24,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -164,8 +167,8 @@ internal fun PlanDetailScreen(plan: SessionPlan, stats: PlanStatistics, today: L
     var expanded by rememberSaveable(plan.ordinal) { mutableStateOf(false) }
     val overall = stats.overall
     DetailPage("학습 계획 상세", actions.onBack, trailing = {
-        actions.onRename?.let { ToolbarIcon(CalendarIcon.Edit, "계획 이름 변경", it) }
-        actions.onDelete?.let { ToolbarIcon(CalendarIcon.Trash, "계획 삭제", it) }
+        actions.onRename?.let { ToolbarIcon(CalendarIcon.Edit, "계획 이름 변경", onClick = it) }
+        actions.onDelete?.let { ToolbarIcon(CalendarIcon.Trash, "계획 삭제", onClick = it) }
     }) {
         PlanHeading(plan, "${plan.displayName}", tag = "${overall.studies.size}개 학습 일정")
         actions.reload?.let { reload ->
@@ -174,12 +177,21 @@ internal fun PlanDetailScreen(plan: SessionPlan, stats: PlanStatistics, today: L
         }
         KeyDates(plan, overall, today, actions.onEditExam)
         ReassessmentScoreChart(plan.reassessments, plan.isDemo, actions.onReassessmentRecord, actions.onReassessmentHistory)
-        Spacer(Modifier.height(22.dp))
-        ReplanButton(overall.behind, actions.remainingStudyReason == null, actions.onRemainingStudy)
-        Spacer(Modifier.height(10.dp))
-        OutlineAction("자가 진단", actions.reassessmentReason == null, actions.onReassess)
-        Spacer(Modifier.height(10.dp))
-        OutlineAction("캘린더로 내보내기", actions.exportEnabled, actions.onExport, icon = CalendarIcon.Calendar)
+        SectionHeading("계획 관리")
+        Card {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                ReplanButton(overall.behind, actions.remainingStudyReason == null, actions.onRemainingStudy)
+                OutlineAction("자가 진단", actions.reassessmentReason == null, actions.onReassess)
+                OutlineAction("캘린더로 내보내기", actions.exportEnabled, actions.onExport, icon = CalendarIcon.Calendar)
+                actions.onRegenerate?.let { regenerate ->
+                    OutlineAction("이 계획 다시 만들기", actions.regenerationReason == null, regenerate)
+                    actions.regenerationReason?.let { reason ->
+                        Text(reason, fontSize = UiMetrics.Caption, lineHeight = 18.sp, color = NoteGray)
+                    }
+                }
+                actions.onEditInputs?.let { edit -> OutlineAction("입력 바꿔 새 계획 만들기", true, edit) }
+            }
+        }
         Spacer(Modifier.height(22.dp))
         Card {
             ProgressComparison(overall, "전체 학습 진행률")
@@ -194,17 +206,7 @@ internal fun PlanDetailScreen(plan: SessionPlan, stats: PlanStatistics, today: L
         Spacer(Modifier.height(18.dp))
         AllocationCard(stats.topics, overall.minutes, actions.onTopic, onDetails = actions.onTopics)
         ScheduleSection(overall.studies, null, expanded, onToggle = { expanded = !expanded }, onLocate = actions.onLocate)
-        if (actions.onRegenerate != null || actions.onEditInputs != null) {
-            SectionHeading("계획 관리")
-            Card {
-                actions.onRegenerate?.let {
-                    ManageRow("이 계획 다시 만들기", actions.regenerationReason ?: "같은 입력으로 계획을 새로 만들어 지금 계획을 바꿔요.",
-                        actions.regenerationReason == null, it)
-                }
-                if (actions.onRegenerate != null && actions.onEditInputs != null) HorizontalDivider(color = Color(0xFFEEEEEE))
-                actions.onEditInputs?.let { ManageRow("입력 바꿔 새 계획 만들기", "이 계획의 날짜와 공부 시간을 불러와 고친 뒤 새 계획을 만들어요.", true, it) }
-            }
-        }
+
     }
 }
 
@@ -283,7 +285,7 @@ internal fun PlanTopicScreen(plan: SessionPlan, topic: TopicProgress, onBack: ()
 internal fun DetailPage(
     title: String, onBack: () -> Unit, trailing: @Composable () -> Unit = {}, content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(Modifier.fillMaxSize().background(DetailBackground).statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().background(DetailBackground).windowInsetsPadding(WindowInsets.safeDrawing)) {
         Row(Modifier.fillMaxWidth().height(UiMetrics.ToolbarHeight).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(UiMetrics.IconTarget).clip(CircleShape).clickable(role = Role.Button, onClick = onBack)
                 .semantics { contentDescription = "뒤로 가기" }, contentAlignment = Alignment.Center) {
@@ -301,7 +303,7 @@ internal fun DetailPage(
 private fun PlanHeading(plan: SessionPlan, title: String?, overline: String? = null, tag: String? = null) {
     Column(Modifier.padding(start = 8.dp, end = 8.dp, top = 3.dp, bottom = 20.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            Box(Modifier.size(31.dp, 33.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFFE6F1E9)),
+            Box(Modifier.size(31.dp, 33.dp).clip(RoundedCornerShape(8.dp)).background(Color.White),
                 contentAlignment = Alignment.Center) { CertificateIcon() }
             Text(CERTIFICATION_NAME, fontSize = 12.sp, color = Color(0xFF7C8580))
         }
@@ -318,7 +320,7 @@ private fun KeyDates(plan: SessionPlan, overall: StudyProgress, today: LocalDate
     val first = WireDateTime.parseOrNull(plan.original.preparationStart)?.toLocalDate()
         ?: overall.studies.minOfOrNull { it.session.start.toLocalDate() }
     val exam = WireDateTime.parseOrNull(plan.original.examDate)?.toLocalDate()
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Color(0xFFF0F6F2))
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Color.White)
         .border(1.dp, Color(0xFFDDE8E0), RoundedCornerShape(20.dp)).padding(horizontal = 18.dp, vertical = 19.dp)
         .semantics { contentDescription = "학습 준비 기간" }) {
         DateColumn(Modifier.weight(1f), "준비 시작", first, null)
@@ -338,7 +340,7 @@ private fun DateColumn(modifier: Modifier, label: String, date: LocalDate?, badg
         Row(Modifier.height(24.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(label, fontSize = 12.sp, color = Color(0xFF728176))
             if (badge != null) Text(badge, Modifier.padding(start = 6.dp).clip(RoundedCornerShape(6.dp))
-                .background(Color(0xFFDEECE2)).padding(horizontal = 6.dp, vertical = 2.dp),
+                .background(Color.White).padding(horizontal = 6.dp, vertical = 2.dp),
                 fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF427651))
             Spacer(Modifier.weight(1f))
             if (onEdit != null) Text("수정", Modifier.clip(RoundedCornerShape(6.dp)).background(Color.White)
@@ -360,22 +362,22 @@ private fun ReplanButton(behind: Boolean, enabled: Boolean, onClick: () -> Unit)
     val shape = RoundedCornerShape(12.dp)
     val (bg, fg, border) = when {
         !enabled -> Triple(Color(0xFFF1F1F3), Color(0xFFAAAAAA), UiColors.DisabledSurface)
-        behind -> Triple(Color(0xFFFFF0F2), Color(0xFFAD2939), Color(0xFFCF4654))
-        else -> Triple(Color(0xFFEDF6F0), Color(0xFF317247), Color(0xFFBDD7C5))
+        behind -> Triple(UiColors.Error, Color.White, UiColors.Error)
+        else -> Triple(Color.White, UiColors.Action, UiColors.Action)
     }
-    Row(Modifier.fillMaxWidth().clip(shape).background(bg).border(if (behind && enabled) 2.dp else 1.dp, border, shape)
-        .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(vertical = 13.dp, horizontal = 10.dp)
-        .semantics(mergeDescendants = true) { if (behind) stateDescription = "예상보다 뒤처짐" },
+    Row(Modifier.fillMaxWidth().heightIn(min = UiMetrics.ButtonHeight).clip(shape).background(bg).border(if (behind && enabled) 2.dp else 1.dp, border, shape)
+        .semantics(mergeDescendants = true) { if (behind) stateDescription = "예상보다 뒤처짐" }
+        .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(vertical = 13.dp, horizontal = 10.dp),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-        if (behind && enabled) { CalendarIconGlyph(CalendarIcon.Alert, fg, 19.dp); Spacer(Modifier.width(8.dp)) }
-        Text("남은 진행도로 일정 다시 짜기", fontSize = 13.sp, fontWeight = if (behind) FontWeight.Bold else FontWeight.SemiBold, color = fg)
+        if (behind && enabled) { CalendarIconGlyph(CalendarIcon.Clock, fg, 19.dp); Spacer(Modifier.width(8.dp)) }
+        Text("남은 진행도로 일정 다시 짜기", fontSize = 14.sp, fontWeight = if (behind) FontWeight.Bold else FontWeight.SemiBold, color = fg)
     }
 }
 
 @Composable
 private fun OutlineAction(label: String, enabled: Boolean, onClick: () -> Unit, icon: CalendarIcon? = null) {
     val shape = RoundedCornerShape(UiMetrics.ControlRadius)
-    val fg = if (enabled) Color(0xFF52685A) else UiColors.DisabledInk
+    val fg = if (enabled) UiColors.Action else UiColors.DisabledInk
     Row(Modifier.fillMaxWidth().heightIn(min = UiMetrics.ButtonHeight).clip(shape).background(if (enabled) Color.White else Color(0xFFF1F1F3))
         .border(1.dp, UiColors.Border, shape).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
         .padding(vertical = 13.dp, horizontal = 10.dp),
@@ -392,7 +394,7 @@ internal fun DetailCard(vertical: Dp = 17.dp, content: @Composable ColumnScope.(
 @Composable
 private fun Card(vertical: Dp = 17.dp, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(UiMetrics.CardRadius)).background(Color.White)
-        .padding(horizontal = 18.dp, vertical = vertical), content = content)
+        .padding(horizontal = UiMetrics.CardInset, vertical = vertical), content = content)
 }
 
 /** Progress with the expected-progress reference line and the lead/lag message. */
@@ -530,7 +532,7 @@ internal fun StatusCard(title: String, progress: StudyProgress, filter: StudySta
                 StudyState.entries.forEach { state ->
                     val selected = filter == state
                     val shape = RoundedCornerShape(7.dp)
-                    Row(Modifier.fillMaxWidth().clip(shape).background(if (selected) Color(0xFFEDF6F0) else Color.Transparent)
+                    Row(Modifier.fillMaxWidth().clip(shape).background(Color.White)
                         .border(1.dp, if (selected) Color(0xFFC3DCCB) else Color.Transparent, shape)
                         .clickable(role = Role.Button) { onFilter(state) }.padding(horizontal = 5.dp, vertical = 8.dp)
                         .semantics(mergeDescendants = true) { stateDescription = if (selected) "선택됨" else "" },
@@ -730,19 +732,9 @@ private fun EmptyNote(text: String) {
 }
 
 @Composable
-internal fun ToolbarIcon(icon: CalendarIcon, label: String, onClick: () -> Unit) {
-    Box(Modifier.size(UiMetrics.IconTarget).clip(CircleShape).clickable(role = Role.Button, onClick = onClick)
-        .semantics { contentDescription = label }, contentAlignment = Alignment.Center) { CalendarIconGlyph(icon, size = 21.dp) }
-}
-
-@Composable
-private fun ManageRow(title: String, body: String, enabled: Boolean, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(vertical = 13.dp)
-        .semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (enabled) Color(0xFF202124) else Color(0xFFAAAAAA))
-            Text(body, Modifier.padding(top = 4.dp), fontSize = 11.sp, lineHeight = 17.sp, color = NoteGray)
-        }
-        Text("›", Modifier.padding(start = 10.dp), fontSize = 18.sp, color = Color(0xFFAAAAAA))
+internal fun ToolbarIcon(icon: CalendarIcon, label: String, enabled: Boolean = true, busy: Boolean = false, onClick: () -> Unit) {
+    Box(Modifier.size(UiMetrics.IconTarget).clip(CircleShape).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
+        CalendarIconGlyph(icon, color = if (enabled || busy) UiColors.Ink else UiColors.DisabledInk, size = 21.dp)
     }
 }

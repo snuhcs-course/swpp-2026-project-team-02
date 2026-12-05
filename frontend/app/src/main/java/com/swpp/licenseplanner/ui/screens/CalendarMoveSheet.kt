@@ -1,5 +1,7 @@
 package com.swpp.licenseplanner.ui.screens
 
+import com.swpp.licenseplanner.ui.theme.UiColors
+
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -240,7 +242,7 @@ private fun MoveDayEntries(draft: CalendarMoveDraft, entries: List<CalendarEntry
             val overlap = if (entry.preview) overlaps.isNotEmpty() else (entry.planOrdinal to entry.id) in overlapping
             val shape = RoundedCornerShape(11.dp)
             Row(Modifier.fillMaxWidth().clip(shape)
-                .background(when { entry.preview -> Color(0xFFF4FAF6); overlap -> Color(0xFFFFF3F4); else -> Color.Transparent })
+                .background(when { entry.preview -> Color.White; overlap -> Color.White; else -> Color.Transparent })
                 .then(when {
                     entry.preview -> Modifier.drawBehind {
                         drawRoundRect(Color(0xFF75A989), cornerRadius = CornerRadius(11.dp.toPx()),
@@ -257,7 +259,7 @@ private fun MoveDayEntries(draft: CalendarMoveDraft, entries: List<CalendarEntry
                         if (overlap) Text("! ", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = SheetWarning)
                         Text(entry.title, Modifier.weight(1f, fill = false), fontSize = 13.sp, fontWeight = FontWeight.Medium,
                             maxLines = 1, overflow = TextOverflow.Ellipsis, color = SheetInk)
-                        if (entry.preview) Text("이동 예정", Modifier.padding(start = 7.dp).background(Color(0xFFE7F1EB), RoundedCornerShape(4.dp))
+                        if (entry.preview) Text("이동 예정", Modifier.padding(start = 7.dp).background(Color.White, RoundedCornerShape(4.dp))
                             .padding(horizontal = 5.dp, vertical = 2.dp), fontSize = 9.sp, color = SheetGreen)
                     }
                     Text(if (entry.allDay) "종일" else "${calendarTimeLabel(entry.start)} – ${calendarTimeLabel(entry.end)}",
@@ -367,7 +369,9 @@ private fun MoveActions(
 @Composable
 private fun SheetButton(text: String, onClick: () -> Unit, modifier: Modifier, fontSize: androidx.compose.ui.unit.TextUnit,
                         fill: Color, content: Color, weight: FontWeight, enabled: Boolean = true) {
-    Box(modifier.clip(RoundedCornerShape(12.dp)).background(fill)
+    val secondary = fill == UiColors.Secondary
+    Box(modifier.clip(RoundedCornerShape(12.dp)).background(if (secondary) Color.White else fill)
+        .border(1.dp, if (secondary) Color(0xFFD0D2D6) else Color.Transparent, RoundedCornerShape(12.dp))
         .clickable(enabled = enabled, role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
         Text(text, fontSize = fontSize, fontWeight = weight, color = content, maxLines = 1, overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 8.dp))

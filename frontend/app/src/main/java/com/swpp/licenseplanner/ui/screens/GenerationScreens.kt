@@ -1,5 +1,7 @@
 package com.swpp.licenseplanner.ui.screens
 
+import com.swpp.licenseplanner.ui.theme.ButtonIntent
+import com.swpp.licenseplanner.ui.theme.UiButtonColors
 import androidx.activity.compose.BackHandler
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
@@ -103,7 +105,7 @@ fun GenerateScreen(
                 secondary = "입력 수정하기" to onEdit)
             unsaved -> CreationAction("다시 저장하기", onClick = onRetrySave, note = "저장하기 전에는 다른 계획을 만들거나 조정할 수 없어요.",
                 secondary = "저장 안 하고 보기" to onShowPlan)
-            state == GenerationState.Loading -> CreationAction("생성 취소", onClick = { showCancelDialog = true }, note = null)
+            state == GenerationState.Loading -> CreationAction("생성 취소", intent = ButtonIntent.Dismiss, onClick = { showCancelDialog = true }, note = null)
             else -> null
         },
     ) {
@@ -139,7 +141,7 @@ private fun GeneratingIllustration() {
         Spacer(Modifier.height(22.dp))
         for ((index, step) in listOf("진단 결과로 학습 순서 정하기", "공부 시간에 일정 배치하기", "시험일까지 복습 시간 확보하기").withIndex()) {
             Row(Modifier.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(18.dp).clip(CircleShape).background(Color(0xFFEDF6F0)), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(18.dp).clip(CircleShape).background(Color.White), contentAlignment = Alignment.Center) {
                     Text("${index + 1}", fontSize = 10.sp, color = Color(0xFF2B8050))
                 }
                 Text(step, Modifier.padding(start = 9.dp), fontSize = 12.sp, color = Color(0xFF555555))

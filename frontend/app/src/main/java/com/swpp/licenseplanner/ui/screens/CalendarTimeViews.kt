@@ -275,7 +275,9 @@ internal fun TimedCalendar(
                     zoomScroll?.cancel()
                     zoomScroll = scope.launch { withFrameNanos { }; scroll.scrollTo(position) }
                 }, onDay = onZoomToDay, onWeek = onZoomToWeek)
-            .verticalScroll(scroll, enabled = zoomTransition == null).padding(end = 9.dp, bottom = 30.dp)) {
+            // The viewport already has an 8dp gap above the action area, like month view.
+            // Extra scrollable bottom padding made that gap much larger at the end of day.
+            .verticalScroll(scroll, enabled = zoomTransition == null).padding(end = 9.dp)) {
             Box(Modifier.width(rail).height(hourHeight * 24)) {
                 repeat(24) { hour ->
                     Text(calendarHourLabel(hour),
@@ -284,7 +286,9 @@ internal fun TimedCalendar(
                         fontSize = 9.sp, lineHeight = 10.sp, color = TimeMuted, maxLines = 1)
                 }
             }
-            CalendarZoomColumns(displayDates, focus, zoomProgress, Modifier.weight(1f).height(hourHeight * 24)) { date ->
+            // Round the actual 24:00 content edge as well as the viewport cut-off.
+            CalendarZoomColumns(displayDates, focus, zoomProgress, Modifier.weight(1f).height(hourHeight * 24)
+                .studyPeriodViewportEdges(displayDates, focus, zoomProgress, today, periodEnd, 0.dp, 0.dp)) { date ->
                 val startOfDay = date.atStartOfDay()
                 val endOfDay = date.plusDays(1).atStartOfDay()
                 val onDate = datedEntries[date].orEmpty().filterNot(CalendarEntry::allDay)

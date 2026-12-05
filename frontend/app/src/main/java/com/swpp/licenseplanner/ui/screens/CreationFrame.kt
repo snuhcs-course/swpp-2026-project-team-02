@@ -1,5 +1,7 @@
 package com.swpp.licenseplanner.ui.screens
 
+import com.swpp.licenseplanner.ui.theme.ButtonIntent
+import com.swpp.licenseplanner.ui.theme.UiButtonColors
 import com.swpp.licenseplanner.ui.theme.UiColors
 import com.swpp.licenseplanner.ui.theme.UiMetrics
 
@@ -64,6 +66,7 @@ internal class CreationAction(
     val note: String? = "생성될 일정은 만든 뒤 달력에서 바로 확인할 수 있어요.",
     val secondary: Pair<String, () -> Unit>? = null,
     val secondaryEnabled: Boolean = true,
+    val intent: ButtonIntent = ButtonIntent.Commit,
 )
 
 /**
@@ -135,7 +138,7 @@ internal fun CreationFrame(
                         CreationButton(text, Modifier.weight(1f), Color(0xFFEEEEF1), CreationInk, enabled = action.secondaryEnabled, onClick = onClick)
                     }
                     CreationButton(action.text, Modifier.weight(if (action.secondary != null) 1.4f else 1f), CreationGreen, Color.White,
-                        action.enabled, action.busy, action.onClick)
+                        action.enabled, action.busy, intent = action.intent, onClick = action.onClick)
                 }
                 if (action.note != null) Text(action.note, Modifier.fillMaxWidth().padding(top = 10.dp), fontSize = 10.sp,
                     color = Color(0xFFAAAAAA), textAlign = TextAlign.Center)
@@ -155,7 +158,7 @@ private fun StageIndicator(labels: List<String>, current: Int) {
                 verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(22.dp).clip(CircleShape).background(when {
                     active -> CreationGreen
-                    reached -> Color(0xFFE5F1E9)
+                    reached -> Color.White
                     else -> Color(0xFFF0F0F2)
                 }), contentAlignment = Alignment.Center) {
                     Text(if (index < current) "✓" else "${index + 1}", fontSize = 10.sp,
@@ -170,14 +173,19 @@ private fun StageIndicator(labels: List<String>, current: Int) {
 
 @Composable
 internal fun CreationButton(
-    text: String, modifier: Modifier, fill: Color, content: Color, enabled: Boolean, busy: Boolean = false, onClick: () -> Unit,
+    text: String, modifier: Modifier, fill: Color, content: Color, enabled: Boolean, busy: Boolean = false, intent: ButtonIntent? = null, accentOverride: Color? = null, onClick: () -> Unit,
 ) {
+    val role = intent ?: if (fill == UiColors.Secondary) ButtonIntent.Dismiss else ButtonIntent.Commit
+    // A local surface may tint its own action without changing downstream screen intent.
+    val buttonFill = if (role == ButtonIntent.Dismiss) UiColors.Surface else accentOverride ?: UiButtonColors.background(role)
+    val buttonInk = UiButtonColors.foreground(role)
     Box(modifier.heightIn(min = UiMetrics.ButtonHeight).clip(RoundedCornerShape(UiMetrics.ControlRadius))
-        .background(if (enabled || busy) fill else UiColors.DisabledSurface)
+        .background(if (enabled || busy) buttonFill else UiColors.DisabledSurface)
+        .border(1.dp, if (enabled || busy) UiButtonColors.border(role) else Color.Transparent, RoundedCornerShape(UiMetrics.ControlRadius))
         .clickable(enabled = enabled && !busy, role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
         Row(Modifier.padding(horizontal = 10.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (busy) { CircularProgressIndicator(Modifier.size(15.dp), color = content, strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)) }
-            Text(text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (enabled || busy) content else UiColors.DisabledInk,
+            if (busy) { CircularProgressIndicator(Modifier.size(15.dp), color = buttonInk, strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)) }
+            Text(text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (enabled || busy) buttonInk else UiColors.DisabledInk,
                 textAlign = TextAlign.Center)
         }
     }
@@ -194,12 +202,12 @@ internal fun CreationChoice(
     symbol: String? = null,
 ) {
     val shape = RoundedCornerShape(16.dp)
-    Row(Modifier.padding(bottom = 10.dp).fillMaxWidth().clip(shape).background(if (selected) Color(0xFFF0F7F2) else Color.White)
-        .border(if (selected) 2.dp else 1.dp, if (selected) Color(0xFF67A27B) else Color(0xFFE8E8EB), shape)
+    Row(Modifier.padding(bottom = 10.dp).fillMaxWidth().clip(shape).background(Color.White)
+        .border(if (selected) 2.dp else 1.dp, if (selected) UiColors.Action else Color(0xFFE8E8EB), shape)
         .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
         .padding(horizontal = 13.dp, vertical = 17.dp), verticalAlignment = Alignment.CenterVertically) {
         if (symbol != null) {
-            Box(Modifier.size(38.dp, 44.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFFEEF2EE)),
+            Box(Modifier.size(38.dp, 44.dp).clip(RoundedCornerShape(10.dp)).background(Color.White),
                 contentAlignment = Alignment.Center) { Text(symbol, fontSize = 21.sp, color = Color(0xFF538066)) }
             Spacer(Modifier.width(12.dp))
         }
@@ -227,7 +235,7 @@ internal fun CreationSection(title: String, body: String? = null, modifier: Modi
 /** The green summary card of the diagnosis result. */
 @Composable
 internal fun DiagnosisSummary(caption: String, headline: String, body: String) {
-    Column(Modifier.padding(bottom = 24.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFFEDF5EF)).padding(17.dp)) {
+    Column(Modifier.padding(bottom = 24.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White).padding(17.dp)) {
         Text(caption, fontSize = 10.sp, color = Color(0xFF62836B))
         Text(headline, Modifier.padding(top = 9.dp), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF355C41))
         Text(body, Modifier.padding(top = 9.dp), fontSize = 11.sp, lineHeight = 18.sp, color = Color(0xFF78887A))
@@ -237,7 +245,7 @@ internal fun DiagnosisSummary(caption: String, headline: String, body: String) {
 /** The small green label naming the certificate above diagnosis questions. */
 @Composable
 internal fun CreationCertLabel(text: String) {
-    Text(text, Modifier.padding(bottom = 20.dp).clip(RoundedCornerShape(7.dp)).background(Color(0xFFEDF4EE))
+    Text(text, Modifier.padding(bottom = 20.dp).clip(RoundedCornerShape(7.dp)).background(Color.White)
         .padding(horizontal = 10.dp, vertical = 7.dp), fontSize = 11.sp, color = Color(0xFF4F775A))
 }
 

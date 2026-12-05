@@ -1,5 +1,6 @@
 package com.swpp.licenseplanner.ui.screens
 
+import com.swpp.licenseplanner.ui.components.DialogDismissButton
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.AnimatedContent
@@ -303,7 +304,7 @@ internal fun HomeScreen(
             title = { Text("30분보다 짧아지는 일정이 생겨요.") },
             text = { Column { shortenedAsk.forEach { Text(shortenedSessionLine(it)) } } },
             confirmButton = { TextButton(onClick = onMoveRecheck) { Text("이동하기") } },
-            dismissButton = { TextButton(onClick = onMoveCancel) { Text("취소") } },
+            dismissButton = { DialogDismissButton(onClick = onMoveCancel) { Text("취소") } },
         )
     }
     val previewing = examPreview != null || newPlan != null || move.active || dayEdit != null || conflictBatch != null
@@ -434,7 +435,7 @@ internal fun HomeScreen(
     dayEditConsent?.let { message -> AlertDialog(
         onDismissRequest = { dayEditConsent = null }, title = { Text("조정한 시간을 적용할까요?") }, text = { Text(message) },
         confirmButton = { TextButton(onClick = { dayEditConsent = null; applyDayEdit(true) }) { Text("적용하기") } },
-        dismissButton = { TextButton(onClick = { dayEditConsent = null }) { Text("계속 조정하기") } },
+        dismissButton = { DialogDismissButton(onClick = { dayEditConsent = null }) { Text("계속 조정하기") } },
     ) }
     if (askTimeReview && monthTimeReview != null) AlertDialog(
         onDismissRequest = { if (!dateOnlySaving) askTimeReview = false },
@@ -450,7 +451,7 @@ internal fun HomeScreen(
             onClick = { askTimeReview = false; adjustMoveTime() }) { Text("시간 조정하기") } },
         dismissButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(enabled = !dateOnlySaving, onClick = { askTimeReview = false }) { Text("취소") }
+                DialogDismissButton(enabled = !dateOnlySaving, onClick = { askTimeReview = false }) { Text("취소") }
                 TextButton(enabled = dateOnlyEnabled,
                     colors = ButtonDefaults.textButtonColors(disabledContainerColor = Color(0xFFE5E5E8), disabledContentColor = Color(0xFFAAAAAA)),
                     onClick = ::moveDateOnly) {
@@ -609,7 +610,7 @@ internal fun HomeScreen(
     conflictBatch?.confirmationMessage?.let { message -> AlertDialog(
         onDismissRequest = onBatchDismissConsent, title = { Text("선호 시간 밖의 변경을 적용할까요?") },
         text = { Text(message) }, confirmButton = { TextButton(onClick = onBatchConsent) { Text("확인") } },
-        dismissButton = { TextButton(onClick = onBatchDismissConsent) { Text("계속 조정하기") } }) }
+        dismissButton = { DialogDismissButton(onClick = onBatchDismissConsent) { Text("계속 조정하기") } }) }
     if (calendar.conflictListOpen) CalendarConflictList(conflicts, onLocate = calendar::locate,
         onClose = { calendar.conflictListOpen = false }, scrollState = calendar.conflictScroll,
         onAutoFix = if (conflictBatch == null) ({
@@ -623,6 +624,60 @@ internal fun HomeScreen(
         onConflicts = { calendar.conflictListOpen = true }, onOverview = onOverview, onEvaluator = onEvaluator,
         onSettings = onSettings, openRequested = calendar.settingsDrawerReturn,
         onOpenHandled = { calendar.settingsDrawerReturn = false }) { openList ->
+    val timeline = calendar.view == CalendarView.Week || calendar.view == CalendarView.Day
+    val batchShown = conflictBatch != null && conflictBatch.ready && !conflictBatch.completed && draft == null
+    val hasPreview = batchShown || dayEdit != null || examPreview != null || newPlan != null || draft != null
+    val calendarActions: @Composable (Boolean, Modifier) -> Unit = { floating, actionModifier ->
+        Row(actionModifier.fillMaxWidth().onGloballyPositioned { actionsBounds = it.boundsInRoot() }
+            .padding(start = 20.dp, end = 20.dp, top = if (floating) 0.dp else 20.dp, bottom = 12.dp),
+            horizontalArrangement = Arrangement.Start, verticalAlignment = Alignment.CenterVertically) {
+            Box(if (createMenuOpen) Modifier else Modifier.weight(1f)) {
+                PlanLoadFeedback(planLoadFeedback, createMenuOpen, floating)
+            }
+            AnimatedVisibility(createMenuOpen, modifier = Modifier.weight(1f),
+                enter = expandHorizontally(tween(260), expandFrom = Alignment.End) + fadeIn(tween(180)),
+                exit = shrinkHorizontally(tween(240), shrinkTowards = Alignment.End) + fadeOut(tween(180))) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(end = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+                    CalendarQuickAction(CalendarIcon.Edit, "학습 계획 생성", storage == PlanStorage.Ready) {
+                        createMenuOpen = false
+                        onCreate()
+                    }
+                    if (hasDraft) CalendarQuickAction(CalendarIcon.Clock, "이어서 만들기", storage == PlanStorage.Ready) {
+                        createMenuOpen = false
+                        onResume()
+                    }
+                    if (onAddSession != null) CalendarQuickAction(CalendarIcon.Calendar, "학습 일정 생성", storage == PlanStorage.Ready) {
+                        createMenuOpen = false
+                        onAddSession(calendar.selectedDate)
+                    }
+                    if (overviewOffered(calendar.view, previewing)) {
+                        QuickOverviewButton(overviewShown, onClick = calendar::toggleOverview)
+                    }
+                    if (onQuickReport != null) Surface(onClick = { calendar.todayOpen = true }, shape = CircleShape,
+                        color = if (calendar.todayOpen) CalendarActionStyle.selectedBackground else CalendarActionStyle.background,
+                        shadowElevation = CalendarActionStyle.elevation,
+                        modifier = Modifier.size(CalendarActionStyle.size).testTag("today-schedule-button")
+                            .semantics { contentDescription = "오늘의 일정" }) {
+                        Box(contentAlignment = Alignment.Center) { CalendarIconGlyph(CalendarIcon.CalendarCheck, if (calendar.todayOpen) CalendarActionStyle.selectedForeground else CalendarActionStyle.foreground) }
+                    }
+                }
+            }
+            Surface(onClick = { createMenuOpen = !createMenuOpen }, shape = CircleShape,
+                color = if (createMenuOpen) CalendarActionStyle.selectedBackground else CalendarActionStyle.background,
+                shadowElevation = CalendarActionStyle.elevation,
+                modifier = Modifier.size(CalendarActionStyle.toggleSize).testTag("calendar-actions-toggle").semantics {
+                    contentDescription = if (createMenuOpen) "빠른 메뉴 닫기" else "빠른 메뉴 열기"
+                    stateDescription = if (createMenuOpen) "펼쳐짐" else "접힘"
+                }) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text("+", Modifier.graphicsLayer { rotationZ = createMenuRotation }, fontSize = 32.sp,
+                        color = if (createMenuOpen) CalendarActionStyle.selectedForeground else CalendarActionStyle.foreground)
+                }
+            }
+        }
+    }
+    Box(Modifier.fillMaxSize()) {
     Scaffold(
         modifier = Modifier.testTag("calendar-home").pointerInput(calendar) {
             // Observe without consuming: dates, entries, scrolling and return buttons keep their gestures.
@@ -669,8 +724,6 @@ internal fun HomeScreen(
             }
         },
         bottomBar = {
-            val batchShown = conflictBatch != null && conflictBatch.ready && !conflictBatch.completed && draft == null
-            val hasPreview = batchShown || dayEdit != null || examPreview != null || newPlan != null || draft != null
             val mainContentKey = when {
                 batchShown -> "batch"
                 dayEdit != null -> "day-edit"
@@ -680,6 +733,7 @@ internal fun HomeScreen(
                 else -> "actions"
             }
             CalendarBottomContainer(visible = calendar.view != CalendarView.Year || hasPreview, preview = hasPreview,
+                navigationPadding = !timeline || hasPreview || overviewShown,
                 topOverlay = { if (draft != null) CalendarMoveHandle(move,
                     calendar.view == CalendarView.Week || calendar.view == CalendarView.Day) }) {
                 if (calendar.view != CalendarView.Year && (!hasPreview || monthMinimum)) {
@@ -696,9 +750,13 @@ internal fun HomeScreen(
                             .using(SizeTransform(clip = true, sizeAnimationSpec = { _, _ -> snap() }))
                     }, label = "calendar bottom sheet") { shown ->
                     when (shown) {
-                        CalendarBottomSheet.Overview -> QuickOverviewSheet(
-                            remember(plans, hidden, today) { quickOverviewProgress(plans, hidden, today) },
-                            onOpenPage = onOverview, onClose = calendar::closeOverview)
+                        CalendarBottomSheet.Overview -> Column {
+                            QuickOverviewSheet(
+                                remember(plans, hidden, today) { quickOverviewProgress(plans, hidden, today) },
+                                onOpenPage = onOverview, onClose = calendar::closeOverview)
+                            // Floating controls stay at the screen bottom, just like the month actions.
+                            if (timeline) Box(Modifier.fillMaxWidth().height(90.dp))
+                        }
                         // Keep the outgoing sheet's full layout until the shared transition finishes.
                         CalendarBottomSheet.Agenda -> CalendarAgenda(calendar, entries, plans.size, storage, openEntry,
                             expanded = true)
@@ -742,51 +800,7 @@ internal fun HomeScreen(
                         move.reopen()
                     },
                 )
-            } else if (calendar.view != CalendarView.Year) Row(Modifier.fillMaxWidth().onGloballyPositioned { actionsBounds = it.boundsInRoot() }
-                    .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 12.dp),
-                    horizontalArrangement = Arrangement.Start, verticalAlignment = Alignment.CenterVertically) {
-                    Box(if (createMenuOpen) Modifier else Modifier.weight(1f)) {
-                        PlanLoadFeedback(planLoadFeedback, createMenuOpen)
-                    }
-                    AnimatedVisibility(createMenuOpen, modifier = Modifier.weight(1f),
-                        enter = expandHorizontally(tween(260), expandFrom = Alignment.End) + fadeIn(tween(180)),
-                        exit = shrinkHorizontally(tween(240), shrinkTowards = Alignment.End) + fadeOut(tween(180))) {
-                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(end = 14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
-                            CalendarQuickAction(CalendarIcon.Edit, "학습 계획 생성", storage == PlanStorage.Ready) {
-                                createMenuOpen = false
-                                onCreate()
-                            }
-                            if (hasDraft) CalendarQuickAction(CalendarIcon.Clock, "이어서 만들기", storage == PlanStorage.Ready) {
-                                createMenuOpen = false
-                                onResume()
-                            }
-                            if (onAddSession != null) CalendarQuickAction(CalendarIcon.Calendar, "학습 일정 생성", storage == PlanStorage.Ready) {
-                                createMenuOpen = false
-                                onAddSession(calendar.selectedDate)
-                            }
-                            if (overviewOffered(calendar.view, previewing)) {
-                                QuickOverviewButton(overviewShown, onClick = calendar::toggleOverview)
-                            }
-                            if (onQuickReport != null) Surface(onClick = { calendar.todayOpen = true }, shape = CircleShape,
-                                color = if (calendar.todayOpen) Color(0xFFDDEBE1) else Color(0xFFF1F2F4),
-                                modifier = Modifier.size(48.dp).testTag("today-schedule-button")
-                                    .semantics { contentDescription = "오늘의 일정" }) {
-                                Box(contentAlignment = Alignment.Center) { CalendarIconGlyph(CalendarIcon.CalendarCheck) }
-                            }
-                        }
-                    }
-                    Surface(onClick = { createMenuOpen = !createMenuOpen }, shape = CircleShape,
-                        color = if (createMenuOpen) Color(0xFFDDEBE1) else Color(0xFFF1F2F4),
-                        modifier = Modifier.size(58.dp).testTag("calendar-actions-toggle").semantics {
-                            contentDescription = if (createMenuOpen) "빠른 메뉴 닫기" else "빠른 메뉴 열기"
-                            stateDescription = if (createMenuOpen) "펼쳐짐" else "접힘"
-                        }) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text("+", Modifier.graphicsLayer { rotationZ = createMenuRotation }, fontSize = 32.sp)
-                        }
-                    }
-                }
+            } else if (calendar.view == CalendarView.Month) calendarActions(false, Modifier)
                 }
             }
         },
@@ -862,19 +876,24 @@ internal fun HomeScreen(
             }
             if (move.dragging && dayEdit == null) CalendarEdgeZones(move.edge, edgeDwell.value, Modifier.matchParentSize())
             if (calendar.conflictReturn && !move.active) ConflictReturnNotice(
-                Modifier.align(Alignment.BottomCenter).padding(horizontal = 20.dp, vertical = 16.dp),
+                Modifier.align(Alignment.BottomCenter).padding(start = 20.dp, end = 20.dp, top = 16.dp,
+                    bottom = if (timeline && !hasPreview) 84.dp else 16.dp),
                 onReturn = { calendar.dismissLocation(); calendar.conflictListOpen = true },
                 onDismiss = calendar::dismissLocation)
             if (deletedPlan && !move.active) SessionUndoNotice(
-                Modifier.align(Alignment.BottomCenter).padding(horizontal = 20.dp, vertical = 16.dp), onUndoPlanDelete,
+                Modifier.align(Alignment.BottomCenter).padding(start = 20.dp, end = 20.dp, top = 16.dp,
+                    bottom = if (timeline && !hasPreview) 84.dp else 16.dp), onUndoPlanDelete,
                 "계획을 삭제했어요")
             else if (deletedSession != null && !move.active) SessionUndoNotice(
-                Modifier.align(Alignment.BottomCenter).padding(horizontal = 20.dp, vertical = 16.dp), onUndoDelete)
+                Modifier.align(Alignment.BottomCenter).padding(start = 20.dp, end = 20.dp, top = 16.dp,
+                    bottom = if (timeline && !hasPreview) 84.dp else 16.dp), onUndoDelete)
             else if (editNotice != null && !move.active) SessionEditNotice(
-                Modifier.align(Alignment.BottomCenter).padding(horizontal = 20.dp, vertical = 16.dp), editNotice, onDismissEditNotice)
+                Modifier.align(Alignment.BottomCenter).padding(start = 20.dp, end = 20.dp, top = 16.dp,
+                    bottom = if (timeline && !hasPreview) 84.dp else 16.dp), editNotice, onDismissEditNotice)
             val planReturn = calendar.planReturn
             if (planReturn != null && !calendar.conflictReturn && !move.active) ConflictReturnNotice(
-                Modifier.align(Alignment.BottomCenter).padding(horizontal = 20.dp, vertical = 16.dp),
+                Modifier.align(Alignment.BottomCenter).padding(start = 20.dp, end = 20.dp, top = 16.dp,
+                    bottom = if (timeline && !hasPreview) 84.dp else 16.dp),
                 label = "계획 상세로 돌아가기",
                 onReturn = { calendar.dismissLocation(); onReturnToPlan(planReturn) },
                 onDismiss = calendar::dismissLocation)
@@ -882,15 +901,20 @@ internal fun HomeScreen(
             // Evaluator builds show 테스트 참여 및 피드백 at the end of the side panel instead.
         }
     }
+    // Anchor to the whole screen, so opening the overview never lifts the action row.
+    if (timeline && !hasPreview) calendarActions(true,
+        Modifier.align(Alignment.BottomCenter).navigationBarsPadding().testTag("floating-calendar-actions"))
+    }
     }
 }
 
 @Composable
 private fun CalendarQuickAction(icon: CalendarIcon, label: String, enabled: Boolean, onClick: () -> Unit) {
-    Surface(onClick = onClick, enabled = enabled, shape = CircleShape, color = Color(0xFFF1F2F4),
-        modifier = Modifier.size(48.dp).semantics { contentDescription = label }) {
+    Surface(onClick = onClick, enabled = enabled, shape = CircleShape, color = CalendarActionStyle.background,
+        shadowElevation = CalendarActionStyle.elevation,
+        modifier = Modifier.size(CalendarActionStyle.size).semantics { contentDescription = label }) {
         Box(contentAlignment = Alignment.Center) {
-            CalendarIconGlyph(icon, color = if (enabled) Color(0xFF202124) else Color(0xFFAAAAAA))
+            CalendarIconGlyph(icon, color = if (enabled) CalendarActionStyle.foreground else Color(0xFFAAAAAA))
         }
     }
 }
@@ -915,7 +939,7 @@ internal fun CalendarIconButton(icon: CalendarIcon, label: String, dot: Boolean 
             contentDescription = label
             if (dot) stateDescription = "충돌 일정 있음"
         }, contentAlignment = Alignment.Center) {
-        CalendarIconGlyph(icon, color = if (enabled) Color(0xFF202124) else Color(0xFFBBBBBF))
+        CalendarIconGlyph(icon, color = if (enabled) CalendarActionStyle.foreground else Color(0xFFBBBBBF))
         if (dot) Box(Modifier.align(Alignment.Center).offset(10.dp, 9.dp).size(8.dp)
             .background(Color.White, CircleShape).padding(1.dp).background(Color(0xFFC94A55), CircleShape))
     }
@@ -926,8 +950,8 @@ internal fun CalendarIconButton(icon: CalendarIcon, label: String, dot: Boolean 
 private fun TodayButton(today: LocalDate, enabled: Boolean = true, onClick: () -> Unit) {
     Box(Modifier.size(32.dp, 44.dp).alpha(if (enabled) 1f else .35f).clip(CircleShape).clickable(enabled = enabled, onClick = onClick)
         .semantics { contentDescription = "오늘로 이동" }, contentAlignment = Alignment.Center) {
-        Box(Modifier.size(25.dp).drawBehind { todayBox(Color(0xFF202124)) }, contentAlignment = Alignment.Center) {
-            Text(today.dayOfMonth.toString(), fontSize = 11.sp, lineHeight = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF202124))
+        Box(Modifier.size(25.dp).drawBehind { todayBox(CalendarActionStyle.foreground) }, contentAlignment = Alignment.Center) {
+            Text(today.dayOfMonth.toString(), fontSize = 11.sp, lineHeight = 11.sp, fontWeight = FontWeight.SemiBold, color = CalendarActionStyle.foreground)
         }
     }
 }
@@ -1189,8 +1213,8 @@ private fun CalendarEdgeZones(edge: Int, progress: Float, modifier: Modifier) {
 }
 
 /**
- * The plan count under the home actions. Only a saved collection is called saved; before the
- * saved plans are read nothing is claimed, and after a failed save the shown and saved counts differ.
+ * Storage notices beneath the drawer actions. The saved count lives in the section heading;
+ * only in-progress saves and failed changes need an additional message.
  */
 internal fun planCountNote(storage: PlanStorage, shown: Int, saved: Int): String? = when (storage) {
     PlanStorage.Loading, PlanStorage.LoadFailure -> null
@@ -1198,7 +1222,7 @@ internal fun planCountNote(storage: PlanStorage, shown: Int, saved: Int): String
     PlanStorage.SaveFailure ->
         if (shown == saved) "계획 ${shown}개의 마지막 변경을 기기에 저장하지 못했어요."
         else "지금 화면에는 계획 ${shown}개가 있지만, 기기에 저장된 계획은 ${saved}개예요."
-    PlanStorage.Ready -> if (shown == 0) "아직 만든 계획이 없어요." else "저장된 계획 ${shown}개가 있어요."
+    PlanStorage.Ready -> null
 }
 
 /** Ordinals whose shown entry is not the saved one, e.g. a new plan or result whose save failed. */

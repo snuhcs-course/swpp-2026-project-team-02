@@ -1,5 +1,7 @@
 package com.swpp.licenseplanner.ui.screens
 
+import com.swpp.licenseplanner.ui.theme.ButtonIntent
+import com.swpp.licenseplanner.ui.theme.UiButtonColors
 import com.swpp.licenseplanner.ui.theme.UiColors
 import com.swpp.licenseplanner.ui.theme.UiMetrics
 
@@ -118,7 +120,8 @@ internal fun ExamDateDialog(
                     FlatButton("취소", Modifier.weight(1f), Color(0xFFEEEEF1), ExamInk, enabled = !busy, onClick = onCancel)
                     val ready = pick is ExamPick.Ready && !busy
                     FlatButton(if (busy) "확인하는 중…" else if ((pick as? ExamPick.Ready)?.beyond?.let { it > 0 } == true) "변경 예정 보기" else "변경하기",
-                        Modifier.weight(1f), ExamGreen, Color.White, enabled = ready, busy = busy) { picked?.let(onConfirm) }
+                        Modifier.weight(1f), ExamGreen, Color.White, enabled = ready, busy = busy,
+                        intent = if ((pick as? ExamPick.Ready)?.beyond?.let { it > 0 } == true) ButtonIntent.Preview else ButtonIntent.Commit) { picked?.let(onConfirm) }
                 }
             }
         }
@@ -129,14 +132,18 @@ internal fun ExamDateDialog(
 internal fun FlatButton(
     text: String, modifier: Modifier, fill: Color, content: Color, enabled: Boolean, busy: Boolean = false,
     minimumHeight: androidx.compose.ui.unit.Dp = UiMetrics.ButtonHeight,
-    labelSize: androidx.compose.ui.unit.TextUnit = 14.sp, onClick: () -> Unit,
+    labelSize: androidx.compose.ui.unit.TextUnit = 14.sp, intent: ButtonIntent? = null, onClick: () -> Unit,
 ) {
+    val role = intent ?: if (fill == UiColors.Secondary) ButtonIntent.Dismiss else ButtonIntent.Commit
+    val buttonFill = UiButtonColors.background(role)
+    val buttonInk = UiButtonColors.foreground(role)
     Box(modifier.heightIn(min = minimumHeight).clip(RoundedCornerShape(12.dp))
-        .background(if (enabled || busy) fill else UiColors.DisabledSurface)
+        .background(if (enabled || busy) buttonFill else UiColors.DisabledSurface)
+        .border(1.dp, if (enabled || busy) UiButtonColors.border(role) else Color.Transparent, RoundedCornerShape(UiMetrics.ControlRadius))
         .clickable(enabled = enabled && !busy, role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (busy) { CircularProgressIndicator(Modifier.size(15.dp), color = content, strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)) }
-            Text(text, fontSize = labelSize, fontWeight = FontWeight.SemiBold, color = if (enabled || busy) content else UiColors.DisabledInk)
+            if (busy) { CircularProgressIndicator(Modifier.size(15.dp), color = buttonInk, strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)) }
+            Text(text, fontSize = labelSize, fontWeight = FontWeight.SemiBold, color = if (enabled || busy) buttonInk else UiColors.DisabledInk)
         }
     }
 }
@@ -180,7 +187,7 @@ internal fun ExamPreviewSheet(preview: CalendarExamPreview) {
             if (!preview.remaining) Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 ExamDateBox("변경 전 시험일", preview.before, Modifier.weight(1f), Color(0xFFF5F5F7), Color(0xFFE8E8EB))
                 Text("→", Modifier.padding(horizontal = 10.dp), fontSize = 16.sp, color = ExamMuted)
-                ExamDateBox("변경 후 시험일", preview.after, Modifier.weight(1f), Color(0xFFEDF6F0), Color(0xFFBDD7C5))
+                ExamDateBox("변경 후 시험일", preview.after, Modifier.weight(1f), Color.White, Color(0xFFBDD7C5))
             } else Text("시험일 ${calendarLongDate(preview.after)}까지", Modifier.padding(top = 4.dp), fontSize = UiMetrics.PreviewTitle, lineHeight = UiMetrics.PreviewTitleLine, letterSpacing = (-0.5).sp,
                 fontWeight = FontWeight.SemiBold, color = ExamInk)
             val pieces = if (preview.placed.size != preview.moved) " 일정 ${preview.placed.size}개로" else ""
@@ -231,7 +238,7 @@ internal fun RemainingReplanDialog(
                     fontSize = 11.sp, lineHeight = 18.sp, color = Color(0xFF999999))
                 Row(Modifier.padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     FlatButton("취소", Modifier.weight(1f), Color(0xFFEEEEF1), ExamInk, enabled = !busy, onClick = onCancel)
-                    FlatButton(if (busy) "만드는 중…" else "변경 예정 보기", Modifier.weight(1f), ExamGreen, Color.White,
+                    FlatButton(if (busy) "만드는 중…" else "변경 예정 보기", Modifier.weight(1f), ExamGreen, Color.White, intent = ButtonIntent.Preview,
                         enabled = !busy, busy = busy, onClick = onConfirm)
                 }
             }

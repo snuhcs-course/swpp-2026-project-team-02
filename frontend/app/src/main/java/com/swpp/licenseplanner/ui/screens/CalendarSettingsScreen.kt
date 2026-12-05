@@ -24,20 +24,19 @@ internal fun CalendarSettingsScreen(display: CalendarDisplay, onBack: () -> Unit
     onRetrySync: () -> Unit = {}, onSyncPermission: () -> Unit = {},
     onColorChange: (com.swpp.licenseplanner.ui.theme.ScheduleColor, Long) -> Unit = { _, _ -> }, onResetColors: () -> Unit = {}) {
     BackHandler(onBack = onBack)
-    CreationFrame(CreationStage.Schedule, title = "캘린더", description = null,
-        onBack = onBack, action = null, toolbarTitle = "설정", showStages = false, eyebrow = "앱 설정") {
-        Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+    DetailPage("설정", onBack) {
+        Column(verticalArrangement = Arrangement.spacedBy(UiMetrics.SectionGap)) {
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(UiMetrics.CardRadius)).background(Color.White).padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text("캘린더 동기화", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = CreationInk)
-            Text("휴대폰 일정을 다시 불러오고 학습 일정과 겹치는지 확인해요.", fontSize = 12.sp,
+            Text("캘린더 동기화", fontSize = UiMetrics.SectionTitle, fontWeight = FontWeight.SemiBold, color = CreationInk)
+            Text("휴대폰 일정을 다시 불러오고 학습 일정과 겹치는지 확인해요.", fontSize = 13.sp,
                 lineHeight = 20.sp, color = CreationMuted)
             Text(when (display) {
                 CalendarDisplay.Loading -> "휴대폰 일정을 불러오는 중이에요."
                 CalendarDisplay.PermissionMissing -> "캘린더 읽기 권한이 필요해요."
                 CalendarDisplay.Unavailable -> "휴대폰 일정을 불러오지 못했어요. 다시 시도해 주세요."
                 is CalendarDisplay.Ready -> "현재 달력 범위의 휴대폰 일정 ${display.events.size}개를 표시하고 있어요."
-            }, fontSize = 12.sp, lineHeight = 20.sp, color = CreationMuted)
+            }, fontSize = 13.sp, lineHeight = 20.sp, color = CreationMuted)
             CreationButton(if (display == CalendarDisplay.Loading) "동기화 중…" else "캘린더 동기화",
                 Modifier.fillMaxWidth(), CreationGreen, Color.White, display != CalendarDisplay.Loading,
                 busy = display == CalendarDisplay.Loading, onClick = onRefresh)

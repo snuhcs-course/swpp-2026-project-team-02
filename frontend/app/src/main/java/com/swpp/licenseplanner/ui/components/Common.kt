@@ -1,5 +1,7 @@
 package com.swpp.licenseplanner.ui.components
 
+import com.swpp.licenseplanner.ui.theme.ButtonIntent
+import com.swpp.licenseplanner.ui.theme.UiButtonColors
 import com.swpp.licenseplanner.ui.theme.UiColors
 import com.swpp.licenseplanner.ui.theme.UiMetrics
 
@@ -193,13 +195,14 @@ fun Heading(title: String, subtitle: String? = null) {
 
 /** The prototype's green 12-radius button, with an optional second line. */
 @Composable
-fun PrimaryButton(text: String, onClick: () -> Unit, enabled: Boolean = true, subtitle: String? = null) {
+fun PrimaryButton(text: String, onClick: () -> Unit, enabled: Boolean = true, subtitle: String? = null, intent: ButtonIntent = ButtonIntent.Commit) {
     Surface(
         onClick = onClick,
         enabled = enabled,
         shape = RoundedCornerShape(UiMetrics.ControlRadius),
-        color = if (enabled) BrandGreen else UiColors.DisabledSurface,
-        contentColor = if (enabled) Color.White else UiColors.DisabledInk,
+        color = if (enabled) UiButtonColors.background(intent) else UiColors.DisabledSurface,
+        contentColor = if (enabled) UiButtonColors.foreground(intent) else UiColors.DisabledInk,
+        border = BorderStroke(1.dp, if (enabled) UiButtonColors.border(intent) else Color.Transparent),
         modifier = Modifier.fillMaxWidth().heightIn(min = UiMetrics.ButtonHeight),
     ) {
         Column(
@@ -225,9 +228,9 @@ fun SecondaryButton(text: String, onClick: () -> Unit, enabled: Boolean = true, 
         onClick = onClick,
         enabled = enabled,
         shape = RoundedCornerShape(UiMetrics.ControlRadius),
-        color = if (filled) Color(0xFFF0F7F2) else if (enabled) UiColors.Secondary else Color(0xFFF4F4F6),
-        contentColor = if (filled) Color(0xFF2B6E45) else if (enabled) BrandInk else UiColors.DisabledInk,
-        border = BorderStroke(1.5.dp, if (filled) Color(0xFF67A27B) else Color.Transparent),
+        color = if (!enabled) UiColors.DisabledSurface else if (filled) UiColors.Action else Color.White,
+        contentColor = if (!enabled) UiColors.DisabledInk else if (filled) Color.White else BrandInk,
+        border = BorderStroke(1.5.dp, if (!enabled) Color.Transparent else if (filled) UiColors.Action else Color(0xFFD0D2D6)),
         modifier = Modifier.fillMaxWidth().heightIn(min = UiMetrics.ButtonHeight),
     ) {
         Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
@@ -296,7 +299,7 @@ fun OutlinedCard(
 }
 
 /**
- * Selectable option card; the selected card gets a 2dp Ink border and a filled indicator.
+ * Selectable option card; the selected card keeps a white surface with a 2dp accent border and a filled indicator.
  * A non-null [choiceLabel] exposes it as a labeled radio option (assessment answers).
  * A disabled card turns to the muted fill and keeps showing its selection but ignores taps.
  */
@@ -314,8 +317,8 @@ fun ChoiceCard(
         onClick = onClick,
         enabled = enabled,
         shape = RoundedCornerShape(16.dp),
-        color = if (!enabled) Color(0xFFF4F4F6) else if (selected) Color(0xFFF0F7F2) else Paper,
-        border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) Color(0xFF67A27B) else Color(0xFFE8E8EB)),
+        color = if (!enabled) Color(0xFFF4F4F6) else Paper,
+        border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) UiColors.Action else Color(0xFFE8E8EB)),
         modifier = modifier.fillMaxWidth().heightIn(min = 52.dp),
     ) {
         Row(
@@ -364,7 +367,7 @@ fun Tag(text: String, mono: Boolean = false) {
         style = if (mono) MonoStyles.tag else MaterialTheme.typography.labelSmall.copy(fontSize = MonoStyles.tag.fontSize,
             fontWeight = FontWeight.Medium),
         color = Color(0xFF4F775A),
-        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(Color(0xFFEDF4EE)).padding(horizontal = 7.dp, vertical = 2.dp),
+        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(Color.White).padding(horizontal = 7.dp, vertical = 2.dp),
     )
 }
 
@@ -394,7 +397,7 @@ fun DashedBox(modifier: Modifier = Modifier, content: @Composable RowScope.() ->
 @Composable
 fun MutedBox(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Column(
-        modifier = modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFFF0F6F2)).padding(16.dp),
+        modifier = modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
         content = content,
     )
@@ -427,7 +430,7 @@ fun LoadingBlock(message: String, detail: String? = null) {
 /** The prototype's soft red notice with the alert glyph. */
 @Composable
 fun AlertCard(title: String, body: String) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFFFFF0F1))
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White)
         .border(1.dp, Color(0xFFF3D5D7), RoundedCornerShape(14.dp)).padding(14.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         com.swpp.licenseplanner.ui.screens.CalendarIconGlyph(com.swpp.licenseplanner.ui.screens.CalendarIcon.Alert, Color(0xFFCF3E49), 20.dp)
@@ -461,3 +464,15 @@ fun InputBox(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, h
 internal val ScreenBackground = UiColors.Background
 internal val BrandGreen = UiColors.Action
 internal val BrandInk = UiColors.Ink
+
+/** Neutral exit action shared by dialogs: closing never looks like saving. */
+@Composable
+fun DialogDismissButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
+                        content: @Composable RowScope.() -> Unit) {
+    androidx.compose.material3.OutlinedButton(onClick = onClick, modifier = modifier, enabled = enabled,
+        shape = RoundedCornerShape(UiMetrics.ControlRadius),
+        colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
+            containerColor = Color.White, contentColor = UiColors.Ink,
+            disabledContainerColor = UiColors.DisabledSurface, disabledContentColor = UiColors.DisabledInk),
+        border = BorderStroke(1.dp, if (enabled) Color(0xFFD0D2D6) else UiColors.DisabledSurface), content = content)
+}

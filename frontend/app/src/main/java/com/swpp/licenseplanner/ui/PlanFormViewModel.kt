@@ -2638,8 +2638,13 @@ class PlanFormViewModel(
     /** Plans that may receive a study session; demo additions are saved locally without a request. */
     fun sessionEditablePlans(): List<SessionPlan> = _plans.value.filter { it.canAdjust }
 
+    /** Keep the delete affordance present through a local progress save, but do not allow deletion yet. */
+    fun canOfferSessionDeletion(ordinal: Int, scheduleId: String): Boolean =
+        plan(ordinal)?.let { it.canAdjust && it.isStudy(scheduleId) } == true &&
+            (storageReady || _storage.value == PlanStorage.Saving) && !busy
+
     fun canDeleteSession(ordinal: Int, scheduleId: String): Boolean =
-        plan(ordinal)?.let { it.canAdjust && it.isStudy(scheduleId) } == true && storageReady && !busy
+        canOfferSessionDeletion(ordinal, scheduleId) && storageReady
 
     /**
      * Hides the session at once and offers undo for [SESSION_UNDO_MS]; only then is the deletion

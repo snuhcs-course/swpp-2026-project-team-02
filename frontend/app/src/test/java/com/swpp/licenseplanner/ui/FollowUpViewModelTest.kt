@@ -39,6 +39,20 @@ class FollowUpViewModelTest {
 
     private fun report(percent: Int) = StudyCheckIn(StudyCheckIn.statusFor(percent), percent)
 
+    @Test fun deletionRemainsOfferedButBlockedDuringLocalProgressSave() = runTest(dispatcher) {
+        val o = open(plan(listOf(source)))
+        assertTrue(o.vm.canOfferSessionDeletion(1, "study-1"))
+        assertTrue(o.vm.quickCheckIn(1, "study-1", 37))
+        assertEquals(PlanStorage.Saving, o.vm.storage.value)
+        assertTrue(o.vm.canOfferSessionDeletion(1, "study-1"))
+        assertFalse(o.vm.canDeleteSession(1, "study-1"))
+        assertFalse(o.vm.deleteSession(1, "study-1", "함수"))
+        assertNull(o.vm.sessionDeletion.value)
+        advanceUntilIdle()
+        assertTrue(o.vm.canDeleteSession(1, "study-1"))
+        assertEquals(37, saved(o).checkInFor("study-1")?.percent)
+    }
+
     @Test fun todayConfirmationSavesMultiplePlansTogether() = runTest(dispatcher) {
         val o = open(listOf(plan(listOf(source)), plan(listOf(source), ordinal = 2, file = "plans/b.csv")))
         val result = async { o.vm.confirmTodayCheckIns(mapOf((1 to "study-1") to 37, (2 to "study-1") to 64)) }

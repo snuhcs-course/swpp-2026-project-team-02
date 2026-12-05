@@ -1,5 +1,7 @@
 package com.swpp.licenseplanner.ui.screens
 
+import com.swpp.licenseplanner.ui.theme.ButtonIntent
+import com.swpp.licenseplanner.ui.theme.UiButtonColors
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -118,7 +120,7 @@ internal fun AvailabilityCalendarPage(
                     generating -> "계획을 만드는 중…"
                     inputEditSource != null -> "새 계획 만들기"
                     else -> "학습 계획 생성하기"
-                }, Modifier.fillMaxWidth(), Color(0xFF2B8A57), Color.White, enabled && error == null, generating, onGenerate)
+                }, Modifier.fillMaxWidth(), Color(0xFF2B8A57), Color.White, enabled && error == null, generating, intent = ButtonIntent.Preview, onClick = onGenerate)
             }
         }
     }

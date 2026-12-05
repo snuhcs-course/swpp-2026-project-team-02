@@ -1,5 +1,6 @@
 package com.swpp.licenseplanner.ui.screens
 
+import com.swpp.licenseplanner.ui.components.DialogDismissButton
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -68,6 +69,6 @@ internal fun ProgressPercentInput(percent: Int, enabled: Boolean, onSubmit: (Int
             }
         },
         confirmButton = { TextButton(onClick = ::confirm, enabled = parsed != null && enabled) { Text("적용하기") } },
-        dismissButton = { TextButton(onClick = { editing = false }) { Text("취소") } })
+        dismissButton = { DialogDismissButton(onClick = { editing = false }) { Text("취소") } })
     LaunchedEffect(Unit) { focus.requestFocus() }
 }

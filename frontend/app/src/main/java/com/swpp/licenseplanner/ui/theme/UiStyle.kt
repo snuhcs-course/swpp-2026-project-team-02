@@ -4,9 +4,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** App controls use stable brand colors; study-status colors remain separately customizable. */
+/**
+ * Active controls use white with a foreground color, or a filled background with white content.
+ * Black and gray are valid foreground colors; neutral actions must not be forced to brand green.
+ * Multi-line choices keep white cards with accent outlines/checks. Disabled overlays,
+ * calendar study-status fills, preference blocks, period shades and charts retain their semantics.
+ */
 internal object UiColors {
     val Action = Color(0xFF2B8A57)
+    val Preview = Color(0xFF326AC4)
+    val Surface = Color.White
+    val ActionSelected = Action
     val Ink = Color(0xFF202124)
     val Muted = Color(0xFF888888)
     val Background = Color(0xFFF7F7F8)
@@ -23,6 +31,11 @@ internal object UiMetrics {
     val PageTitle = 24.sp
     val PageTitleLine = 32.sp
     val DialogTitle = 20.sp
+    val SectionTitle = 17.sp
+    val Body = 14.sp
+    val Caption = 12.sp
+    val CardInset = 18.dp
+    val SectionGap = 18.dp
     val ToolbarHeight = 62.dp
     val ToolbarTitle = 19.sp
     val IconTarget = 44.dp
@@ -39,4 +52,17 @@ internal object UiMetrics {
     val PreviewBody = 11.sp
     val PreviewBodyLine = 17.sp
     val PreviewActionLabel = 13.sp
+}
+
+/** Color describes the action's outcome, independently of its label or placement. */
+enum class ButtonIntent { Commit, Preview, Dismiss }
+
+internal object UiButtonColors {
+    fun background(intent: ButtonIntent) = when (intent) {
+        ButtonIntent.Commit -> UiColors.Action
+        ButtonIntent.Preview -> UiColors.Preview
+        ButtonIntent.Dismiss -> UiColors.Surface
+    }
+    fun foreground(intent: ButtonIntent) = if (intent == ButtonIntent.Dismiss) UiColors.Ink else UiColors.Surface
+    fun border(intent: ButtonIntent) = if (intent == ButtonIntent.Dismiss) Color(0xFFD0D2D6) else Color.Transparent
 }

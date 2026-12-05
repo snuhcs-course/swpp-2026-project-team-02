@@ -1,5 +1,8 @@
 package com.swpp.licenseplanner.ui.screens
 
+import com.swpp.licenseplanner.ui.components.DialogDismissButton
+import com.swpp.licenseplanner.ui.theme.ButtonIntent
+import com.swpp.licenseplanner.ui.theme.UiButtonColors
 import androidx.compose.foundation.background
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
@@ -57,7 +60,7 @@ internal fun GeneratedPlanSummaryScreen(plan: SessionPlan, onBack: () -> Unit, o
         stageLabels = listOf("선호 시간 설정", "학습 계획 요약", "일정 미리보기"), stageIndex = 1, title = plan.displayName,
         description = null, onBack = requestBack, scrollState = scrollState,
         aboveAction = { AgentCommentButton(plan.current.agentSummary, enabled = !deleting) }, navigationEnabled = !deleting,
-        action = CreationAction("일정 미리보기", enabled = !deleting, onClick = onPreview, secondary = "이전 단계" to requestBack, secondaryEnabled = !deleting,
+        action = CreationAction("일정 미리보기", intent = ButtonIntent.Preview, enabled = !deleting, onClick = onPreview, secondary = "이전 단계" to requestBack, secondaryEnabled = !deleting,
             note = null)) {
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             SummaryCard {
@@ -95,7 +98,7 @@ internal fun GeneratedPlanSummaryScreen(plan: SessionPlan, onBack: () -> Unit, o
                 Text(if (deleting) "삭제하는 중…" else "삭제하고 돌아가기", Modifier.padding(start = if (deleting) 8.dp else 0.dp))
             }
         },
-        dismissButton = { TextButton(onClick = { confirmReturn = false }, enabled = !deleting) { Text("취소") } },
+        dismissButton = { DialogDismissButton(onClick = { confirmReturn = false }, enabled = !deleting) { Text("취소") } },
     )
 }
 

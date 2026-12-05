@@ -1,5 +1,7 @@
 package com.swpp.licenseplanner.ui.screens
 
+import com.swpp.licenseplanner.ui.theme.UiColors
+
 import com.swpp.licenseplanner.ui.theme.UiMetrics
 
 import androidx.compose.foundation.background
@@ -35,6 +37,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -131,12 +134,22 @@ internal fun TodaySessionsDialog(
                         modifier = Modifier.semantics { contentDescription = "${entry.title} 진행률" },
                         accent = Color(0xFF518967))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for ((label, target) in listOf("못 했어요" to 0, "일부" to 50, "다 했어요" to 100)) {
+                        for ((label, target) in listOf("못 했어요" to 0, "일부 했어요" to 50, "다 했어요" to 100)) {
+                            val chosen = status != null && when (target) {
+                                0 -> percent == 0
+                                100 -> percent == 100
+                                else -> percent in 1..99
+                            }
+                            val accent = studyResultAccent(StudyCheckIn.statusFor(target))
+                            val filled = chosen
                             Text(label, Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
-                                .background(if (status != null && percent == target) Color(0xFFEDF6F0) else Color.White)
-                                .border(1.dp, Color(0xFFE4EAE6), RoundedCornerShape(8.dp))
+                                .background(if (!enabled) UiColors.DisabledSurface else if (filled) accent else Color.White)
+                                .border(if (chosen) 2.dp else 1.dp, if (!enabled) UiColors.DisabledSurface else accent.copy(alpha = if (chosen) 1f else .55f), RoundedCornerShape(8.dp))
                                 .clickable(enabled = enabled, role = Role.Button) { value = target.toFloat(); edits[key] = target }
-                                .padding(vertical = 8.dp), fontSize = 11.sp, color = Color(0xFF4F6B57),
+                                .semantics { selected = chosen }
+                                .padding(vertical = 8.dp), fontSize = 11.sp,
+                                fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (!enabled) UiColors.DisabledInk else if (filled) Color.White else accent,
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                         }
                     }
@@ -175,6 +188,6 @@ internal fun TodaySessionsDialog(
 
 @Composable
 private fun TodayCard(modifier: Modifier = Modifier, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
-    Column(modifier.padding(top = 12.dp).fillMaxWidth().clip(RoundedCornerShape(13.dp)).background(Color(0xFFFAFCFB))
+    Column(modifier.padding(top = 12.dp).fillMaxWidth().clip(RoundedCornerShape(13.dp)).background(Color.White)
         .border(1.dp, Color(0xFFE4EAE6), RoundedCornerShape(13.dp)).padding(15.dp), content = content)
 }

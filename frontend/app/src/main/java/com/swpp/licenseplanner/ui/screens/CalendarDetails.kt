@@ -1,5 +1,6 @@
 package com.swpp.licenseplanner.ui.screens
 
+import com.swpp.licenseplanner.ui.theme.UiColors
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -91,24 +92,28 @@ internal fun SessionDetailScreen(
 ) {
     val editsEnabled = !autoMoving && storage == PlanStorage.Ready
     val followUpEnabled = storage == PlanStorage.Ready
+    // Saving is a transient busy state; keep action colors stable while blocking repeat input.
+    val editsAppearanceEnabled = !autoMoving && (editsEnabled || storage == PlanStorage.Saving)
+    val followUpAppearanceEnabled = followUpEnabled || storage == PlanStorage.Saving
     val disabledInk = Color(0xFFAAAAAA)
     val disabledFill = Color(0xFFF1F1F3)
     var confirmDelete by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
     if (confirmDelete && session != null && onDelete != null) DeleteSessionDialog(session.topic.ifBlank { "학습 일정" },
         onCancel = { confirmDelete = false }, onDelete = { confirmDelete = false; onDelete() })
     DetailPage("학습 일정", onBack, trailing = {
-        if (onDelete != null && session != null) ToolbarIcon(CalendarIcon.Trash, "학습 일정 삭제") { confirmDelete = true }
+        if (onDelete != null && session != null) ToolbarIcon(CalendarIcon.Trash, "학습 일정 삭제",
+            enabled = storage == PlanStorage.Ready, busy = storage == PlanStorage.Saving) { confirmDelete = true }
     }) {
         StorageAlert(storage, onRetryLoad, onRetrySave)
         when {
             storage == PlanStorage.Loading -> LoadingBlock("저장된 계획을 불러오는 중이에요.")
             session == null -> Note("학습 일정을 더 이상 찾을 수 없어요.")
             else -> {
-                if (conflict != null) { ConflictBanner(conflict, conflictFix.copy(enabled = storage == PlanStorage.Ready)); androidx.compose.foundation.layout.Spacer(Modifier.height(16.dp)) }
+                if (conflict != null) { ConflictBanner(conflict, conflictFix.copy(enabled = conflictFix.enabled && storage == PlanStorage.Ready), saving = storage == PlanStorage.Saving); androidx.compose.foundation.layout.Spacer(Modifier.height(16.dp)) }
                 val title = session.topic.ifBlank { "학습 일정" }
                 Column(Modifier.padding(start = 8.dp, end = 8.dp, top = 3.dp, bottom = 20.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                        Box(Modifier.size(31.dp, 33.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFFE6F1E9)),
+                        Box(Modifier.size(31.dp, 33.dp).clip(RoundedCornerShape(8.dp)).background(Color.White),
                             contentAlignment = Alignment.Center) { CertificateIcon() }
                         Text("${planName ?: "계획 $ordinal"} · $CERTIFICATION_NAME", fontSize = 12.sp, color = Color(0xFF7C8580))
                     }
@@ -117,9 +122,13 @@ internal fun SessionDetailScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(if (replacement != null) "보충 학습 있음" else "학습 계획 일정", fontSize = 12.sp, color = Color(0xFF777777))
                         val status = report?.status
+                        val partial = status == com.swpp.licenseplanner.domain.StudyCheckInStatus.Partly
+                        val amber = Color(0xFF856000)
                         Text(status?.let(::checkInStatusLabel) ?: "기록 없음", Modifier.padding(start = 7.dp).clip(RoundedCornerShape(5.dp))
-                            .background(statusColor(status)).padding(horizontal = 8.dp, vertical = 2.dp), fontSize = 11.sp,
-                            color = if (status == com.swpp.licenseplanner.domain.StudyCheckInStatus.Partly) Color(0xFF473900) else Color.White)
+                            .background(if (partial) Color.White else statusColor(status))
+                            .border(1.dp, if (partial) amber else Color.Transparent, RoundedCornerShape(5.dp))
+                            .padding(horizontal = 8.dp, vertical = 2.dp), fontSize = 11.sp,
+                            color = if (partial) amber else Color.White)
                     }
                 }
                 DetailCard {
@@ -135,14 +144,14 @@ internal fun SessionDetailScreen(
                     if (onEditTime != null) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("날짜·시간 수정", Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
-                                .background(if (editsEnabled) Color.White else disabledFill).border(1.dp, Color(0xFFDCE3DE), RoundedCornerShape(10.dp)).clickable(enabled = editsEnabled, role = Role.Button, onClick = onEditTime)
-                                .padding(vertical = 11.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (editsEnabled) Color(0xFF52685A) else disabledInk,
+                                .background(if (editsAppearanceEnabled) Color.White else disabledFill).border(1.dp, Color(0xFFDCE3DE), RoundedCornerShape(10.dp)).clickable(enabled = editsEnabled, role = Role.Button, onClick = onEditTime)
+                                .padding(vertical = 11.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (editsAppearanceEnabled) Color(0xFF52685A) else disabledInk,
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                             if (onAutoMove != null) Box(Modifier.weight(1f)
-                                .clip(RoundedCornerShape(10.dp)).background(if (editsEnabled) Color.White else disabledFill).border(1.dp, Color(0xFFDCE3DE), RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(10.dp)).background(if (editsAppearanceEnabled) Color.White else disabledFill).border(1.dp, Color(0xFFDCE3DE), RoundedCornerShape(10.dp))
                                 .clickable(enabled = editsEnabled, role = Role.Button, onClick = onAutoMove)
                                 .padding(vertical = 11.dp), contentAlignment = Alignment.Center) {
-                                BusyLabel("자동으로 옮기기", autoMoving, if (editsEnabled) Color(0xFF52685A) else disabledInk)
+                                BusyLabel("자동으로 옮기기", autoMoving, if (editsAppearanceEnabled) Color(0xFF52685A) else disabledInk)
                             }
                         }
                         if (autoMessage != null) Text(autoMessage, Modifier.padding(top = 8.dp), fontSize = 12.sp, color = Color(0xFFC23039))
@@ -158,17 +167,17 @@ internal fun SessionDetailScreen(
                 } else {
                     SessionResults(report, storage == PlanStorage.Ready, storage == PlanStorage.Saving, onRecord)
                     if (followUpMinutes != null && onFollowUp != null) Row(Modifier.padding(top = 16.dp).fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp)).background(if (followUpEnabled) Color(0xFFEDF6F0) else disabledFill).border(1.dp, Color(0xFFBDD7C5), RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(14.dp)).background(if (followUpAppearanceEnabled) Color.White else disabledFill).border(1.dp, Color(0xFFBDD7C5), RoundedCornerShape(14.dp))
                         .clickable(enabled = followUpEnabled, role = Role.Button, onClick = onFollowUp)
                         .semantics { contentDescription = "남은 공부 이어서 계획하기" }
                         .padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("남은 ${PlanGrouping.formatDuration(followUpMinutes.toLong())} 이어서 공부하기", fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold, color = if (!followUpEnabled) disabledInk else Color(0xFF317247))
+                                fontWeight = FontWeight.SemiBold, color = if (!followUpAppearanceEnabled) disabledInk else Color(0xFF317247))
                             Text("빈 시간을 찾아 새 학습 일정으로 추가해요.", Modifier.padding(top = 3.dp), fontSize = 11.sp,
-                                color = if (!followUpEnabled) disabledInk else Color(0xFF5F7A66))
+                                color = if (!followUpAppearanceEnabled) disabledInk else Color(0xFF5F7A66))
                         }
-                        Text("›", fontSize = 20.sp, color = if (!followUpEnabled) disabledInk else Color(0xFF6E9A7B))
+                        Text("›", fontSize = 20.sp, color = if (!followUpAppearanceEnabled) disabledInk else Color(0xFF6E9A7B))
                     }
                 }
             }
@@ -224,20 +233,24 @@ private fun SessionResults(report: StudyCheckIn?, enabled: Boolean, saving: Bool
         Modifier.padding(start = 8.dp, bottom = 15.dp), fontSize = 12.sp, color = Color(0xFF777777))
     Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
         for (status in com.swpp.licenseplanner.domain.StudyCheckInStatus.entries) {
-            val selected = report?.status == status
-            val accent = statusColor(status)
-            Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).clip(RoundedCornerShape(16.dp)).background(Color.White)
-                .border(1.5.dp, if (selected) accent else Color.Transparent, RoundedCornerShape(16.dp))
+            val selected = (report != null || percent > 0) && StudyCheckIn.statusFor(percent) == status
+            val appearanceEnabled = enabled || saving
+            val accent = studyResultAccent(status)
+            val foreground = if (!appearanceEnabled) UiColors.DisabledInk else if (selected) Color.White else accent
+            val outline = if (!appearanceEnabled) UiColors.DisabledSurface else accent.copy(alpha = if (selected) 1f else .55f)
+            Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).clip(RoundedCornerShape(16.dp))
+                .background(if (!appearanceEnabled) UiColors.DisabledSurface else if (selected) accent else Color.White)
+                .border(if (selected) 2.dp else 1.dp, outline, RoundedCornerShape(16.dp))
                 .selectable(selected, enabled = enabled, role = Role.RadioButton) {
                     val target = StudyCheckIn.onStatus(status, percent)
                     value = target.toFloat()
                     onRecord(target)
                 }.padding(horizontal = 17.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(22.dp).clip(CircleShape).border(1.5.dp, accent, CircleShape), contentAlignment = Alignment.Center) {
-                    if (selected) Box(Modifier.size(12.dp).clip(CircleShape).background(accent))
+                Box(Modifier.size(22.dp).clip(CircleShape).border(1.5.dp, foreground, CircleShape), contentAlignment = Alignment.Center) {
+                    if (selected) Box(Modifier.size(12.dp).clip(CircleShape).background(foreground))
                 }
                 Text(checkInStatusLabel(status), Modifier.padding(start = 18.dp), fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFF202124))
+                    color = foreground)
             }
         }
     }
@@ -275,12 +288,13 @@ internal data class ConflictFixUi(
  * 직접 수정하기 and 자동 수정하기 when the session can still be moved. X keeps the current time.
  */
 @Composable
-internal fun ConflictBanner(conflict: CalendarConflict, fix: ConflictFixUi) {
+internal fun ConflictBanner(conflict: CalendarConflict, fix: ConflictFixUi, saving: Boolean = false) {
     val buttonsEnabled = fix.enabled && !fix.searching
+    val appearanceEnabled = buttonsEnabled || (saving && !fix.searching)
     val disabledInk = Color(0xFFAAAAAA)
     val disabledFill = Color(0xFFE5E5E8)
     val shape = RoundedCornerShape(18.dp)
-    Box(Modifier.fillMaxWidth().clip(shape).background(Color(0xFFFFF0F1)).border(1.dp, Color(0xFFF3D5D7), shape)
+    Box(Modifier.fillMaxWidth().clip(shape).background(Color.White).border(1.dp, Color(0xFFF3D5D7), shape)
         .testTag("session-conflict-banner")) {
         Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 19.dp, bottom = 17.dp)) {
             Row(Modifier.padding(end = 32.dp, bottom = 10.dp),
@@ -300,20 +314,20 @@ internal fun ConflictBanner(conflict: CalendarConflict, fix: ConflictFixUi) {
                 fontWeight = FontWeight.SemiBold, color = Color(0xFFA82B35)) }
             if (fix.canMove) Row(Modifier.fillMaxWidth().padding(top = 15.dp), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 val button = RoundedCornerShape(11.dp)
-                Box(Modifier.weight(1f).height(44.dp).clip(button).background(if (buttonsEnabled) Color.White else disabledFill).border(1.dp, if (buttonsEnabled) Color(0xFFE6B7BD) else Color(0xFFD5D5D8), button)
+                Box(Modifier.weight(1f).height(44.dp).clip(button).background(if (appearanceEnabled) Color.White else disabledFill).border(1.dp, if (appearanceEnabled) UiColors.Error else Color(0xFFD5D5D8), button)
                     .clickable(enabled = buttonsEnabled, role = Role.Button, onClick = fix.onManual), contentAlignment = Alignment.Center) {
-                    Text("직접 수정하기", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (buttonsEnabled) Color(0xFFA02F39) else disabledInk)
+                    Text("직접 수정하기", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (appearanceEnabled) UiColors.Error else disabledInk)
                 }
-                Box(Modifier.weight(1f).height(44.dp).clip(button).background(if (buttonsEnabled) Color(0xFFA93944) else disabledFill)
+                Box(Modifier.weight(1f).height(44.dp).clip(button).background(if (appearanceEnabled) UiColors.Error else disabledFill)
                     .clickable(enabled = buttonsEnabled, role = Role.Button, onClick = fix.onAuto), contentAlignment = Alignment.Center) {
-                    BusyLabel("자동 수정하기", fix.searching, if (buttonsEnabled) Color.White else disabledInk)
+                    BusyLabel("자동 수정하기", fix.searching, if (appearanceEnabled) Color.White else disabledInk)
                 }
             }
         }
         fix.onKeep?.let { keep ->
             Box(Modifier.align(Alignment.TopEnd).padding(8.dp).size(36.dp).clip(CircleShape).clickable(enabled = fix.enabled, onClick = keep)
                 .semantics { contentDescription = "현재 일정 유지하고 충돌 해제" }, contentAlignment = Alignment.Center) {
-                CalendarIconGlyph(CalendarIcon.Close, if (fix.enabled) Color(0xFF99686D) else disabledInk)
+                CalendarIconGlyph(CalendarIcon.Close, if (fix.enabled || saving) Color(0xFF99686D) else disabledInk)
             }
         }
     }

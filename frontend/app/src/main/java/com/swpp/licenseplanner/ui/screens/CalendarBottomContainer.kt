@@ -23,7 +23,7 @@ internal val LocalCalendarBottomDirectResize = staticCompositionLocalOf<(Boolean
 
 /** One surface owns the background, system inset and height for every calendar bottom mode. */
 @Composable
-internal fun CalendarBottomContainer(visible: Boolean, preview: Boolean, topOverlay: (@Composable () -> Unit)? = null,
+internal fun CalendarBottomContainer(visible: Boolean, preview: Boolean, navigationPadding: Boolean = true, topOverlay: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit) {
     var directResize by remember { mutableStateOf(false) }
     val motion = calendarAnimationsEnabled(LocalContext.current.contentResolver)
@@ -40,7 +40,7 @@ internal fun CalendarBottomContainer(visible: Boolean, preview: Boolean, topOver
                 Column(Modifier.fillMaxWidth().animateBounds(this, boundsTransform = { _, _ ->
                     if (motion && !directResize) tween(280) else snap()
                 }), verticalArrangement = Arrangement.Bottom) {
-                    if (visible) Column(Modifier.fillMaxWidth().navigationBarsPadding(), content = content)
+                    if (visible) Column(Modifier.fillMaxWidth().then(if (navigationPadding) Modifier.navigationBarsPadding() else Modifier), content = content)
                 }
             }
         }

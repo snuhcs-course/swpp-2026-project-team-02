@@ -1,5 +1,7 @@
 package com.swpp.licenseplanner.ui.screens
 
+import com.swpp.licenseplanner.ui.theme.ButtonIntent
+import com.swpp.licenseplanner.ui.theme.UiButtonColors
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
@@ -37,7 +39,7 @@ internal fun AllocationComparisonScreen(name: String, changes: List<AllocationCh
     val afterColor = Color(0xFF518967)
     val maximum = changes.maxOfOrNull { maxOf(it.before, it.after) }?.coerceAtLeast(1) ?: 1L
     AppScreen("주제별 배정 시간 비교", onNav = onBack, aboveAction = { AgentCommentButton(agentSummary) }, footer = {
-        PrimaryButton("달력에서 변경 예정 일정 보기", onPreview)
+        PrimaryButton("달력에서 변경 예정 일정 보기", onPreview, intent = ButtonIntent.Preview)
         Note("마지막 적용 전까지 실제 일정은 바뀌지 않아요.")
     }) {
         Heading(name)

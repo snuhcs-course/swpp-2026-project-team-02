@@ -1,5 +1,6 @@
 package com.swpp.licenseplanner.ui.screens
 
+import com.swpp.licenseplanner.ui.components.DialogDismissButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -86,7 +87,7 @@ internal fun DeleteSessionDialog(title: String, onCancel: () -> Unit, onDelete: 
         title = { Text("학습 일정을 삭제할까요?") },
         text = { Text("‘$title’ 일정과 기록한 학습 결과가 삭제됩니다. 삭제 후 8초 동안 실행 취소할 수 있어요.") },
         confirmButton = { TextButton(onClick = onDelete) { Text("삭제하기", color = Color(0xFFC23039)) } },
-        dismissButton = { TextButton(onClick = onCancel) { Text("취소") } },
+        dismissButton = { DialogDismissButton(onClick = onCancel) { Text("취소") } },
     )
 }
 
@@ -220,10 +221,10 @@ private fun ValueBox(text: String, enabled: Boolean = true, onClick: () -> Unit)
 
 @Composable
 private fun Chip(text: String, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
-    Text(text, Modifier.clip(RoundedCornerShape(8.dp)).background(if (selected) Color(0xFFEDF6F0) else Color.White)
+    Text(text, Modifier.clip(RoundedCornerShape(8.dp)).background(if (!enabled) UiColors.DisabledSurface else if (selected) UiColors.Action else Color.White)
         .border(1.dp, if (selected) Color(0xFF84A88C) else Color(0xFFE5E5E8), RoundedCornerShape(8.dp))
         .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick).padding(horizontal = 10.dp, vertical = 7.dp),
-        fontSize = 12.sp, color = if (!enabled) UiColors.DisabledInk else if (selected) Color(0xFF356E46) else Color(0xFF555555), maxLines = 1)
+        fontSize = 12.sp, color = if (!enabled) UiColors.DisabledInk else if (selected) Color.White else Color(0xFF555555), maxLines = 1)
 }
 
 @Composable
@@ -252,7 +253,7 @@ internal fun RenamePlanDialog(current: String, onCancel: () -> Unit, onSave: (St
             }
         },
         confirmButton = { TextButton(onClick = { onSave(name) }, enabled = !tooLong) { Text("저장하기") } },
-        dismissButton = { TextButton(onClick = onCancel) { Text("취소") } },
+        dismissButton = { DialogDismissButton(onClick = onCancel) { Text("취소") } },
     )
 }
 
@@ -267,6 +268,6 @@ internal fun DeletePlanDialog(name: String, sessions: Int, blocked: String?, onC
         },
         confirmButton = { TextButton(onClick = onDelete, enabled = blocked == null,
             colors = ButtonDefaults.textButtonColors(contentColor = UiColors.Error)) { Text("삭제하기") } },
-        dismissButton = { TextButton(onClick = onCancel) { Text("취소") } },
+        dismissButton = { DialogDismissButton(onClick = onCancel) { Text("취소") } },
     )
 }

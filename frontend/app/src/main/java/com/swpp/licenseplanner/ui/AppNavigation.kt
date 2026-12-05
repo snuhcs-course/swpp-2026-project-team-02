@@ -1014,7 +1014,7 @@ fun AppNavigation(
                             }
                         }
                     },
-                    onDelete = if (viewModel.canDeleteSession(ordinal, scheduleId)) ({
+                    onDelete = if (viewModel.canOfferSessionDeletion(ordinal, scheduleId)) ({
                         val title = sessions.firstOrNull { it.scheduleId == scheduleId }?.topic?.ifBlank { null } ?: "학습 일정"
                         if (viewModel.deleteSession(ordinal, scheduleId, title)) nav.goBack(entry)
                     }) else null,

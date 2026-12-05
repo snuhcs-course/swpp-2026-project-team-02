@@ -1,7 +1,10 @@
 package com.swpp.licenseplanner.ui.screens
 
+import com.swpp.licenseplanner.ui.theme.UiColors
+import com.swpp.licenseplanner.ui.theme.UiMetrics
+import androidx.compose.ui.draw.rotate
+
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
@@ -80,15 +83,15 @@ internal fun CalendarPlanDrawer(
         val width = (LocalConfiguration.current.screenWidthDp * 0.86f).coerceAtMost(350f).dp
         ModalDrawerSheet(
             modifier = (if (drawer.isOpen) Modifier else Modifier.clearAndSetSemantics {}).width(width),
-            drawerContainerColor = Color(0xFFFAFAFB),
+            drawerContainerColor = UiColors.Background,
             drawerShape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp),
             windowInsets = WindowInsets(0, 0, 0, 0),
         ) {
             var listOpen by rememberSaveable { mutableStateOf(true) }
-            Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 23.dp, end = 12.dp, top = 30.dp, bottom = 19.dp),
+            Row(Modifier.fillMaxWidth().statusBarsPadding().height(UiMetrics.ToolbarHeight).padding(start = UiMetrics.PageInset, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Text("계획 목록", Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
-                    letterSpacing = (-0.7).sp, color = Color(0xFF202124))
+                Text("계획 목록", Modifier.weight(1f), fontSize = UiMetrics.ToolbarTitle, fontWeight = FontWeight.Medium,
+                    color = UiColors.Ink)
                 IconButton(onClick = { close(onSettings) }, modifier = Modifier.size(44.dp)
                     .semantics { contentDescription = "설정" }) {
                     CalendarIconGlyph(CalendarIcon.Settings)
@@ -99,20 +102,18 @@ internal fun CalendarPlanDrawer(
                     CalendarIconGlyph(CalendarIcon.Close)
                 }
             }
-            LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 30.dp)) {
+            LazyColumn(contentPadding = PaddingValues(start = UiMetrics.PageInset, end = UiMetrics.PageInset, bottom = 30.dp)) {
                 item {
                     Column(Modifier.padding(bottom = 16.dp)) {
                         DrawerSectionLabel("달력 보기")
                         // One segmented row, so the view choice takes a single line.
-                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFFEFF1F0)).padding(3.dp),
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(UiColors.Surface).padding(3.dp),
                             horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                             CalendarView.entries.forEach { option ->
                                 ViewChoice(option, selected = view == option) { close { onView(option) } }
                             }
                         }
                     }
-                    HorizontalDivider(color = Color(0xFFE6E7E9))
-                    Spacer(Modifier.height(16.dp))
                 }
                 item {
                     DrawerOverviewButton { close(onOverview) }
@@ -124,35 +125,31 @@ internal fun CalendarPlanDrawer(
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { listOpen = !listOpen }
                         .padding(vertical = 8.dp).semantics { contentDescription = if (listOpen) "학습 계획 접기" else "학습 계획 펼치기" },
                         verticalAlignment = Alignment.CenterVertically) {
-                        Text("학습 계획", Modifier.weight(1f), fontSize = 12.sp, color = Color(0xFF888888), fontWeight = FontWeight.Medium)
-                        Text(if (listOpen) "⌃" else "⌄", fontSize = 20.sp, color = Color(0xFF78867C))
+                        val label = if (storage == PlanStorage.Loading || storage == PlanStorage.LoadFailure) "학습 계획"
+                            else "학습 계획 $savedPlanCount"
+                        Text(label, Modifier.weight(1f), fontSize = 13.sp, color = UiColors.Muted, fontWeight = FontWeight.Medium)
+                        CalendarIconGlyph(CalendarIcon.Next, UiColors.Muted, 18.dp, Modifier.rotate(if (listOpen) -90f else 90f))
                     }
                 }
                 if (listOpen) {
                     item {
                         Row(Modifier.padding(top = 14.dp, bottom = 6.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                            .background(if (storage == PlanStorage.Ready) Color(0xFFEDF6F0) else Color(0xFFF1F1F3))
-                            .border(1.dp, if (storage == PlanStorage.Ready) Color(0xFFC7DECE) else Color(0xFFE5E5E8), RoundedCornerShape(12.dp))
-                            .clickable(enabled = storage == PlanStorage.Ready) { close(onCreate) }.padding(vertical = 13.dp),
+                            .background(if (storage == PlanStorage.Ready) UiColors.Surface else Color(0xFFF1F1F3))
+                            .heightIn(min = UiMetrics.ButtonHeight).clickable(enabled = storage == PlanStorage.Ready) { close(onCreate) }.padding(vertical = 12.dp),
                             horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                            val tint = if (storage == PlanStorage.Ready) Color(0xFF287347) else Color(0xFFAAAAAA)
-                            Text("＋", fontSize = 18.sp, color = tint)
-                            Text("학습 계획 생성하기", Modifier.padding(start = 5.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = tint)
+                            val tint = if (storage == PlanStorage.Ready) UiColors.Action else Color(0xFFAAAAAA)
+                            Text("+", fontSize = 22.sp, color = tint)
+                            Text("학습 계획 생성하기", Modifier.padding(start = 5.dp), fontSize = UiMetrics.Body, fontWeight = FontWeight.SemiBold, color = tint)
                         }
                         val note = planCountNote(storage, plans.size, savedPlanCount)
-                        if (note != null && plans.isNotEmpty()) Text(note, Modifier.padding(top = 8.dp), fontSize = 11.sp, color = Color(0xFF888888))
+                        if (note != null) Text(note, Modifier.padding(top = 8.dp), fontSize = 11.sp, color = UiColors.Muted)
                         if (phoneNote != null) Text(phoneNote, Modifier.padding(top = 8.dp), fontSize = 11.sp, lineHeight = 18.sp,
-                            color = Color(0xFF888888))
+                            color = UiColors.Muted)
                     }
                     items(plans, key = { it.ordinal }) { plan ->
                         DrawerPlanRow(plan, visible = plan.ordinal !in hidden, today = displayDate,
                             onOpen = { close { onOpen(plan.ordinal) } }, onToggle = { onToggle(plan.ordinal, it) },
                             reload = reload(plan), onReload = { onReload(plan.ordinal) })
-                    }
-                    item {
-                        Text("스위치를 끄면 달력에서 숨겨져요.",
-                            Modifier.padding(top = 4.dp), fontSize = 12.sp, lineHeight = 21.sp, color = Color(0xFF888888))
-
                     }
                 }
                 onEvaluator?.let { open ->
@@ -178,35 +175,34 @@ internal fun CalendarPlanDrawer(
     }
 }
 
-/** The prototype's conflict button: red with the count while a shown session conflicts. */
+/** Navigation rows share the calendar glyphs and the detail pages' soft surfaces. */
 @Composable
 private fun DrawerOverviewButton(onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFFEDF6F0))
-        .border(1.dp, Color(0xFFC7DECE), RoundedCornerShape(12.dp))
-        .clickable(role = Role.Button, onClick = onClick)
-        .padding(horizontal = 12.dp, vertical = 13.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Text("전체 학습 현황", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF287347))
-        Spacer(Modifier.weight(1f))
-        Text("›", fontSize = 18.sp, color = Color(0xFF287347))
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(UiMetrics.ControlRadius)).background(UiColors.Surface)
+        .clickable(role = Role.Button, onClick = onClick).heightIn(min = UiMetrics.ButtonHeight)
+        .padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        CalendarOverviewGlyph(color = UiColors.Action)
+        Text("전체 학습 현황", Modifier.weight(1f), fontSize = UiMetrics.Body, fontWeight = FontWeight.Medium, color = UiColors.Ink)
+        CalendarIconGlyph(CalendarIcon.Next, UiColors.Muted, 18.dp)
     }
 }
 
 @Composable
 private fun DrawerConflictButton(count: Int, onClick: () -> Unit) {
     val active = count > 0
-    val tint = if (active) com.swpp.licenseplanner.ui.theme.CalendarWarning else Color(0xFFC7C9CE)
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-        .background(if (active) Color(0xFFFFF0F1) else Color(0xFFF7F7F8))
-        .border(1.dp, if (active) Color(0xFFF3D5D7) else Color(0xFFEEEEEE), RoundedCornerShape(12.dp))
-        .clickable(enabled = active, onClick = onClick)
+    val tint = if (active) Color.White else UiColors.DisabledInk
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(UiMetrics.ControlRadius))
+        .background(if (active) UiColors.Error else UiColors.Secondary)
+        .clickable(enabled = active, role = Role.Button, onClick = onClick)
         .semantics { contentDescription = if (active) "충돌 일정 ${count}개 확인" else "충돌 일정 없음" }
-        .padding(horizontal = 12.dp, vertical = 13.dp),
+        .heightIn(min = UiMetrics.ButtonHeight).padding(horizontal = 12.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        CalendarIconGlyph(CalendarIcon.Alert, tint, 21.dp)
-        Text("충돌 일정", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (active) tint else Color(0xFF9A9DA2))
-        Spacer(Modifier.weight(1f))
-        Text(if (active) "${count}개" else "없음", fontSize = 11.sp, color = if (active) tint else Color(0xFF9A9DA2))
+        CalendarIconGlyph(CalendarIcon.Alert, tint)
+        Text("충돌 일정", Modifier.weight(1f), fontSize = UiMetrics.Body, fontWeight = FontWeight.Medium,
+            color = tint)
+        Text(if (active) "${count}개" else "없음", fontSize = UiMetrics.Caption, color = tint)
+        CalendarIconGlyph(CalendarIcon.Next, tint, 18.dp)
     }
 }
 
@@ -234,14 +230,14 @@ internal fun CertificateIcon() {
 
 @Composable
 private fun DrawerSectionLabel(text: String) {
-    Text(text, Modifier.padding(bottom = 10.dp), fontSize = 12.sp, color = Color(0xFF888888), fontWeight = FontWeight.Medium)
+    Text(text, Modifier.padding(bottom = 10.dp), fontSize = 13.sp, color = UiColors.Muted, fontWeight = FontWeight.Medium)
 }
 
 /** One segment of the view choice: a small grid glyph above its label, green when selected. */
 @Composable
 private fun RowScope.ViewChoice(view: CalendarView, selected: Boolean, onClick: () -> Unit) {
-    val tint = if (selected) Color(0xFF267348) else Color(0xFF5F6368)
-    Column(Modifier.weight(1f).clip(RoundedCornerShape(9.dp)).background(if (selected) Color.White else Color.Transparent)
+    val tint = if (selected) UiColors.Surface else Color(0xFF5F6368)
+    Column(Modifier.weight(1f).clip(RoundedCornerShape(9.dp)).background(if (selected) UiColors.ActionSelected else Color.Transparent)
         .clickable(onClick = onClick).padding(vertical = 7.dp)
         .semantics { contentDescription = "${view.label} 보기" + if (selected) ", 선택됨" else "" },
         horizontalAlignment = Alignment.CenterHorizontally) {
@@ -275,7 +271,7 @@ private fun RowScope.ViewChoice(view: CalendarView, selected: Boolean, onClick: 
     }
 }
 
-/** A plan card: certificate badge, name, progress against the expected line, exam date and the visibility switch. */
+/** A plan card: certificate badge, name, progress against the expected line, exam countdown and the visibility switch. */
 @Composable
 private fun DrawerPlanRow(
     plan: SessionPlan, visible: Boolean, today: LocalDate, onOpen: () -> Unit, onToggle: (Boolean) -> Unit,
@@ -289,20 +285,20 @@ private fun DrawerPlanRow(
     }
     val exam = WireDateTime.parseOrNull(plan.original.examDate)?.toLocalDate()
     Box(Modifier.padding(vertical = 10.dp).fillMaxWidth()
-        .background(if (visible) Color.White else Color(0xFFF7F7F8), RoundedCornerShape(18.dp)).border(1.dp, Color(0xFFE8E9EB), RoundedCornerShape(18.dp))
+        .clip(RoundedCornerShape(UiMetrics.CardRadius)).background(UiColors.Surface)
         .clickable(onClick = onOpen).semantics { contentDescription = "${plan.displayName} 열기" }) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 17.dp).then(if (visible) Modifier else Modifier.alpha(0.5f))) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 17.dp).then(if (visible) Modifier else Modifier.alpha(0.5f))) {
             Row(Modifier.padding(end = 58.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(27.dp, 29.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFFE6F1E9)),
+                Box(Modifier.size(27.dp, 29.dp).clip(RoundedCornerShape(8.dp)).background(Color.White),
                     contentAlignment = Alignment.Center) { CertificateIcon() }
                 Column(Modifier.padding(start = 8.dp).weight(1f)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text(CERTIFICATION_NAME, Modifier.weight(1f, fill = false), fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold, color = Color(0xFF202124), maxLines = 1)
+                        Text(CERTIFICATION_NAME, Modifier.weight(1f, fill = false), fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold, color = UiColors.Ink, maxLines = 1)
                         CalendarIconGlyph(CalendarIcon.Next, color = Color(0xFF999999), size = 16.dp)
                     }
-                    Text("${plan.displayName}", fontSize = 11.sp, color = Color(0xFF888888))
+                    Text("${plan.displayName}", fontSize = UiMetrics.Caption, color = UiColors.Muted)
                 }
             }
             Canvas(Modifier.padding(top = 20.dp, bottom = 17.dp).fillMaxWidth().height(20.dp)) {
@@ -321,15 +317,15 @@ private fun DrawerPlanRow(
                     val countdown = exam?.let { examCountdown(it, today) }
                     val ended = exam?.isBefore(today) == true
                     if (countdown != null) Text(countdown, Modifier.clip(RoundedCornerShape(6.dp))
-                        .background(if (ended) Color(0xFFEEEEF1) else Color(0xFFDEECE2)).padding(horizontal = 5.dp, vertical = 2.dp),
+                        .background(if (ended) Color(0xFFEEEEF1) else Color.White).padding(horizontal = 5.dp, vertical = 2.dp),
                         fontSize = 10.sp, fontWeight = FontWeight.Bold,
                         color = if (ended) Color(0xFF777777) else Color(0xFF427651))
                 }
                 if (progress.behind) Box(Modifier.size(21.dp)
-                    .background(Color(0xFFFFF4F4), CircleShape).border(1.dp, Color(0xFFEDC4C8), CircleShape)
+                    .background(UiColors.Error, CircleShape)
                     .semantics { contentDescription = "학습 진도 지연, 예상 학습 진행률보다 뒤처져 있어요" },
                     contentAlignment = Alignment.Center) {
-                    CalendarIconGlyph(CalendarIcon.Clock, color = Color(0xFFC44F5B), size = 14.dp)
+                    CalendarIconGlyph(CalendarIcon.Clock, color = Color.White, size = 14.dp)
                 }
             }
             if (reload != null) {
@@ -344,7 +340,7 @@ private fun DrawerPlanRow(
         Switch(checked = visible, onCheckedChange = onToggle,
             modifier = Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 14.dp)
                 .semantics { contentDescription = "${plan.displayName} 달력에 표시" },
-            colors = SwitchDefaults.colors(checkedTrackColor = Color(0xFF2B8A57), checkedThumbColor = Color.White,
+            colors = SwitchDefaults.colors(checkedTrackColor = UiColors.Action, checkedThumbColor = Color.White,
                 uncheckedTrackColor = Color(0xFFD0D2D6), uncheckedThumbColor = Color.White, uncheckedBorderColor = Color.Transparent))
     }
 }

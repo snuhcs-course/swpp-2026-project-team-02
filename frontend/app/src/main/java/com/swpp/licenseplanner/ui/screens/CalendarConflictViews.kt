@@ -1,5 +1,9 @@
 package com.swpp.licenseplanner.ui.screens
 
+import com.swpp.licenseplanner.ui.theme.UiColors
+import com.swpp.licenseplanner.ui.components.DialogDismissButton
+import com.swpp.licenseplanner.ui.theme.ButtonIntent
+import com.swpp.licenseplanner.ui.theme.UiButtonColors
 import com.swpp.licenseplanner.ui.theme.UiMetrics
 
 import androidx.compose.animation.AnimatedVisibility
@@ -92,12 +96,9 @@ internal fun CalendarConflictList(conflicts: List<CalendarConflict>, onLocate: (
                     }
                 }
                 if (onAutoFix != null && conflicts.isNotEmpty()) CreationButton("한 번에 자동 수정하기",
-                    Modifier.fillMaxWidth().padding(top = 12.dp), Color(0xFF2B8A57), Color.White, true, onClick = onAutoFix)
-                Box(Modifier.fillMaxWidth().padding(top = 12.dp).height(46.dp).clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFF2B8A57)).clickable(role = Role.Button, onClick = onClose),
-                    contentAlignment = Alignment.Center) {
-                    Text("닫기", color = Color.White, fontWeight = FontWeight.SemiBold)
-                }
+                    Modifier.fillMaxWidth().padding(top = 12.dp), Color(0xFF2B8A57), Color.White, true, intent = ButtonIntent.Preview, accentOverride = UiColors.Error, onClick = onAutoFix)
+                CreationButton("닫기", Modifier.fillMaxWidth().padding(top = 12.dp), Color.White, Color(0xFF202124),
+                    enabled = true, intent = ButtonIntent.Dismiss, onClick = onClose)
             }
         }
     }
@@ -121,11 +122,12 @@ internal fun ConflictBatchDialog(state: com.swpp.licenseplanner.ui.ConflictBatch
             }
             Text(state.error ?: if (state.applying) "확인한 변경 내용을 저장하고 있어요." else "모든 계획의 선호 시간과 시험일을 확인해요. 실제 일정은 아직 바뀌지 않아요.",
                 fontSize = 13.sp, lineHeight = 21.sp)
-            if (!state.loading && !state.applying && state.needsPermission) TextButton(onClick = onPermission) { Text("캘린더 권한 확인") }
+            if (!state.loading && !state.applying && state.needsPermission) TextButton(onClick = onPermission, colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = UiColors.Error)) { Text("캘린더 권한 확인") }
         }
     }, confirmButton = {
-        if (!state.loading && !state.applying) TextButton(onClick = onRetry) { Text("다시 계산") }
-    }, dismissButton = { if (!state.applying) TextButton(onClick = onClose) { Text("취소") } })
+        if (!state.loading && !state.applying) CreationButton("다시 계산", Modifier, UiColors.Preview, Color.White,
+            enabled = true, intent = ButtonIntent.Preview, accentOverride = UiColors.Error, onClick = onRetry)
+    }, dismissButton = { if (!state.applying) DialogDismissButton(onClick = onClose) { Text("취소") } })
 }
 
 @Composable
@@ -206,7 +208,7 @@ internal fun ConflictReturnNotice(
     onReturn: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFFEAF5ED))
+    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White)
         .border(1.dp, Color(0xFFC9DECF), RoundedCornerShape(14.dp)).testTag("calendar-conflict-return"),
         verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).clickable(role = Role.Button, onClick = onReturn).padding(vertical = 14.dp, horizontal = 12.dp),
@@ -234,7 +236,7 @@ internal fun HomeCalendarNotice(failure: com.swpp.licenseplanner.data.CalendarRe
     }
     if (dismissed) return
     Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp))
-        .background(Color(0xFFF0F6F2)).border(1.dp, Color(0xFFDDE8E0), RoundedCornerShape(12.dp))
+        .background(Color.White).border(1.dp, Color(0xFFDDE8E0), RoundedCornerShape(12.dp))
         .padding(start = 12.dp).testTag("calendar-permission-notice"), verticalAlignment = Alignment.CenterVertically) {
         CalendarIconGlyph(CalendarIcon.Calendar, Color(0xFF52685A), 17.dp)
         Text(text, Modifier.weight(1f).padding(horizontal = 9.dp, vertical = 10.dp), fontSize = 12.sp, lineHeight = 17.sp,

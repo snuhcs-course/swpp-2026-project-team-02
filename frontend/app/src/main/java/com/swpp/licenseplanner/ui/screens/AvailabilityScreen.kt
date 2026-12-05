@@ -1,5 +1,6 @@
 package com.swpp.licenseplanner.ui.screens
 
+import com.swpp.licenseplanner.ui.components.DialogDismissButton
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -276,7 +277,7 @@ internal fun StartTimeDialog(initial: LocalTime, onDismiss: () -> Unit, title: S
                 enabled = !typing || typed != null,
             ) { Text("확인") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
+        dismissButton = { DialogDismissButton(onClick = onDismiss) { Text("취소") } },
     ) {
         if (typing) {
             TypedTimeFields(hourText, minuteText, onHour = { editTyped(it, minuteText) }, onMinute = { editTyped(hourText, it) })
@@ -398,7 +399,7 @@ private fun StudyWindowDialog(
                 enabled = minutes != null,
             ) { Text("확인") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
+        dismissButton = { DialogDismissButton(onClick = onDismiss) { Text("취소") } },
     )
     pickingStart?.let { isStart ->
         StartTimeDialog(

@@ -1,5 +1,6 @@
 package com.swpp.licenseplanner.ui.screens
 
+import com.swpp.licenseplanner.ui.components.DialogDismissButton
 import com.swpp.licenseplanner.ui.theme.UiMetrics
 
 import androidx.compose.foundation.background
@@ -63,7 +64,7 @@ internal fun CalendarSyncDialog(state: CalendarSyncSelection, onToggle: (Long) -
                 if (state.applying) CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 2.dp)
                 Text(if (state.applying) "동기화 중…" else "동기화", Modifier.padding(start = if (state.applying) 8.dp else 0.dp))
             }
-        }, dismissButton = { TextButton(onClick = onCancel, enabled = !state.applying) { Text("취소") } })
+        }, dismissButton = { DialogDismissButton(onClick = onCancel, enabled = !state.applying) { Text("취소") } })
 }
 
 @Composable
@@ -72,7 +73,7 @@ internal fun ScheduleColorSettings(onChange: (ScheduleColor, Long) -> Unit, onRe
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(UiMetrics.CardRadius)).background(Color.White).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("일정 색상", Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = CreationInk)
+            Text("일정 색상", Modifier.weight(1f), fontSize = UiMetrics.SectionTitle, fontWeight = FontWeight.SemiBold, color = CreationInk)
             TextButton(onClick = onReset) { Text("기본값으로", fontSize = 12.sp) }
         }
         Text("상태별 색상을 선택해 변경하세요.",
@@ -124,5 +125,5 @@ private fun ScheduleColorDialog(key: ScheduleColor, onCancel: () -> Unit, onAppl
             TextButton(onClick = { hex = "#%06X".format(key.defaultArgb and 0xFFFFFF) }) { Text("이 색상 기본값") }
         }
     }, confirmButton = { TextButton(onClick = { parsed?.let(onApply) }, enabled = parsed != null) { Text("적용하기") } },
-        dismissButton = { TextButton(onClick = onCancel) { Text("취소") } })
+        dismissButton = { DialogDismissButton(onClick = onCancel) { Text("취소") } })
 }

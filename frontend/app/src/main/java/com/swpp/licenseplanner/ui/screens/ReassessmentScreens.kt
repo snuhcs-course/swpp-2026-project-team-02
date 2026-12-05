@@ -1,5 +1,8 @@
 package com.swpp.licenseplanner.ui.screens
 
+import com.swpp.licenseplanner.ui.components.DialogDismissButton
+import com.swpp.licenseplanner.ui.theme.ButtonIntent
+import com.swpp.licenseplanner.ui.theme.UiButtonColors
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -154,7 +157,7 @@ fun ReassessmentScreen(
                 Text(REASSESSMENT_NO_CHANGE, style = MaterialTheme.typography.titleSmall, color = Ink)
                 Note("이번 진단 점수로 나눠도 남은 공부의 주제가 지금과 같아요. 계획은 그대로예요.")
             }
-            PrimaryButton("계획으로 돌아가기", onClose)
+            PrimaryButton("계획으로 돌아가기", onClose, intent = ButtonIntent.Dismiss)
         }
         is ReassessmentState.Previewing -> ReassessmentShell(state, "남은 공부에 반영해 보기", onClose) {
             LoadingBlock("바뀔 내용을 계산하는 중이에요", "아직 아무것도 바꾸지 않았어요.")
@@ -168,9 +171,9 @@ fun ReassessmentScreen(
             AlertCard(title, body)
             state.error?.let { ErrorDetails(it) }
             if (state.canPreviewAgain) {
-                PrimaryButton("다시 미리 보기", requestPreview, enabled = storage == PlanStorage.Ready)
+                PrimaryButton("다시 미리 보기", requestPreview, enabled = storage == PlanStorage.Ready, intent = ButtonIntent.Preview)
                 SecondaryButton("계획으로 돌아가기", onClose)
-            } else PrimaryButton("계획으로 돌아가기", onClose)
+            } else PrimaryButton("계획으로 돌아가기", onClose, intent = ButtonIntent.Dismiss)
         }
         is ReassessmentState.Done -> ReassessmentDone(state, onRetrySave, onShowPlan, onClose)
         is ReassessmentState.Invalid -> ReassessmentShell(state, "다시 진단하기", onClose) {
@@ -191,7 +194,7 @@ fun ReassessmentScreen(
                 }
                 is ReassessmentState.ServerNeedsUpdate -> {
                     AlertCard("서버 업데이트가 필요해요", REASSESSMENT_SERVER_UPDATE)
-                    PrimaryButton("계획으로 돌아가기", onClose)
+                    PrimaryButton("계획으로 돌아가기", onClose, intent = ButtonIntent.Dismiss)
                 }
                 else -> Unit
             }
@@ -213,7 +216,7 @@ fun ReassessmentScreen(
                 }) { Text("동의하고 미리 보기") }
             },
             dismissButton = {
-                TextButton(onClick = { showDataNotice = false }) { Text("취소") }
+                DialogDismissButton(onClick = { showDataNotice = false }) { Text("취소") }
             },
         )
     }

@@ -6,11 +6,24 @@ import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
 import androidx.navigation.compose.NavHost
@@ -125,6 +138,9 @@ class LoadingScreensCaptureTest {
             } }
             fun assertIsEnabled() { check(enabledPath().all { it.isEnabled }) { "Expected enabled: $text" } }
             fun bounds(preferClickable: Boolean = false) = android.graphics.Rect().also { find(preferClickable = preferClickable).getBoundsInScreen(it) }
+            fun buttonBounds() = android.graphics.Rect().also { rect ->
+                (enabledPath().firstOrNull { it.isClickable } ?: find()).getBoundsInScreen(rect)
+            }
             fun performClick(wait: Boolean = true) {
                 val rect = android.graphics.Rect().also { find(preferClickable = true).getBoundsInScreen(it) }
                 val time = SystemClock.uptimeMillis()
@@ -336,6 +352,97 @@ class LoadingScreensCaptureTest {
         capture("69-conflict-location-cleared")
     }
 
+    /** Presentation fixture only: compares proposed floating controls without changing HomeScreen. */
+    @Test fun floatingTimelineFeedbackExamples() {
+        compose.setContent { LicensePlannerTheme {
+            val green = Color(0xFF2B8A57)
+            @Composable fun action(icon: CalendarIcon, large: Boolean = false) {
+                Surface(Modifier.size(if (large) 56.dp else 40.dp), shape = CircleShape,
+                    color = Color.White, shadowElevation = 2.dp) {
+                    Box(contentAlignment = Alignment.Center) { CalendarIconGlyph(icon) }
+                }
+            }
+            @Composable fun example(title: String, caption: String, complete: Boolean = false, expanded: Boolean = false) {
+                Column {
+                    Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF202124))
+                    Spacer(Modifier.height(8.dp))
+                    Box(Modifier.fillMaxWidth().height(142.dp).clip(RoundedCornerShape(12.dp)).background(Color.White)) {
+                        Canvas(Modifier.fillMaxSize()) {
+                            val rail = 34.dp.toPx()
+                            drawRoundRect(Color(0xFFE2E3E6), topLeft = androidx.compose.ui.geometry.Offset(rail, 0f),
+                                size = androidx.compose.ui.geometry.Size((size.width - rail) * .57f, size.height),
+                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(12.dp.toPx()))
+                            repeat(4) { index ->
+                                val y = 18.dp.toPx() + index * 42.dp.toPx()
+                                drawLine(Color(0xFFD8DADE), androidx.compose.ui.geometry.Offset(rail, y),
+                                    androidx.compose.ui.geometry.Offset(size.width, y), 1.dp.toPx())
+                            }
+                            repeat(6) { index ->
+                                val x = rail + (size.width - rail) * index / 5
+                                drawLine(Color(0xFFE6E7E9), androidx.compose.ui.geometry.Offset(x, 0f),
+                                    androidx.compose.ui.geometry.Offset(x, size.height), 1.dp.toPx())
+                            }
+                        }
+                        Text("6", Modifier.offset(x = 12.dp, y = 10.dp), fontSize = 10.sp, color = Color(0xFF999999))
+                        Text("7", Modifier.offset(x = 12.dp, y = 52.dp), fontSize = 10.sp, color = Color(0xFF999999))
+                        Text("8", Modifier.offset(x = 12.dp, y = 94.dp), fontSize = 10.sp, color = Color(0xFF999999))
+                        Box(Modifier.offset(x = 145.dp, y = 20.dp).size(90.dp, 31.dp).clip(RoundedCornerShape(5.dp))
+                            .background(Color.White).border(1.dp, Color(0xFF6E7379), RoundedCornerShape(5.dp)), contentAlignment = Alignment.CenterStart) {
+                            Text("기출 풀이", Modifier.padding(start = 7.dp), fontSize = 11.sp, color = Color(0xFF55585F))
+                        }
+                        Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Surface(shape = CircleShape, color = Color.White, shadowElevation = 2.dp) {
+                                Row(Modifier.height(40.dp).padding(horizontal = 10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    if (!complete) CircularProgressIndicator(Modifier.size(20.dp), color = green, strokeWidth = 2.dp)
+                                    else Canvas(Modifier.size(20.dp)) {
+                                        drawCircle(green.copy(alpha = .12f))
+                                        drawLine(green, androidx.compose.ui.geometry.Offset(size.width * .26f, size.height * .51f),
+                                            androidx.compose.ui.geometry.Offset(size.width * .43f, size.height * .68f), 2.dp.toPx(), StrokeCap.Round)
+                                        drawLine(green, androidx.compose.ui.geometry.Offset(size.width * .43f, size.height * .68f),
+                                            androidx.compose.ui.geometry.Offset(size.width * .76f, size.height * .33f), 2.dp.toPx(), StrokeCap.Round)
+                                    }
+                                    if (!complete && !expanded) Text("계획 불러오는 중", fontSize = 12.sp, color = Color(0xFF68766D))
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                if (expanded) {
+                                    action(CalendarIcon.Edit)
+                                    action(CalendarIcon.Calendar)
+                                    Surface(Modifier.size(40.dp), shape = CircleShape, color = Color.White, shadowElevation = 2.dp) {
+                                        QuickOverviewButton(false, Modifier.size(40.dp)) {}
+                                    }
+                                    action(CalendarIcon.CalendarCheck)
+                                }
+                                Surface(Modifier.size(56.dp), shape = CircleShape, color = if (expanded) Color(0xFFDDEBE1) else Color.White,
+                                    shadowElevation = 2.dp) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        if (expanded) CalendarIconGlyph(CalendarIcon.Close)
+                                        else Text("+", fontSize = 31.sp, color = Color(0xFF202124))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(caption, fontSize = 11.sp, lineHeight = 17.sp, color = Color(0xFF777E79))
+                }
+            }
+            Column(Modifier.fillMaxSize().background(Color(0xFFF7F7F8)).statusBarsPadding().navigationBarsPadding()
+                .padding(horizontal = 18.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                Column {
+                    Text("시간표 위의 아이콘", fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF202124))
+                    Text("주·일 보기 공통 · 적용 전 예시", Modifier.padding(top = 5.dp), fontSize = 12.sp, color = Color(0xFF888888))
+                }
+                example("불러오는 중", "왼쪽에 회전 아이콘과 짧은 문구를 표시해요.")
+                example("불러오기 완료", "문구는 사라지고, 같은 위치에 체크가 잠깐 나타나요.", complete = true)
+                example("생성 메뉴를 펼쳤을 때", "로딩은 아이콘만 유지하고, 다른 아이콘은 + 옆에 펼쳐져요.", expanded = true)
+            }
+        } }
+        capture("130-floating-timeline-feedback-examples")
+    }
+
     @Test fun designConsistencyCardOptions() {
         compose.setContent { LicensePlannerTheme {
             CreationFrame(CreationStage.Schedule, title = "정보 카드 스타일 비교", description = "내용과 여백은 같고, 모서리와 테두리만 비교하는 예시예요.",
@@ -363,6 +470,43 @@ class LoadingScreensCaptureTest {
             }
         } }
         capture("106-design-card-style-options")
+    }
+
+    @Test fun planManagementActionsAreGroupedBeforeProgress() {
+        var replans = 0
+        var regenerated = 0
+        var edited = 0
+        compose.setContent { LicensePlannerTheme {
+            PlanDetailScreen(plan, PlanStats.of(plan, today), today,
+                PlanDetailActions({}, {}, { replans++ }, null, {}, null, {}, true, {}, {}, {}, {}, {},
+                    onRegenerate = { regenerated++ }, onEditInputs = { edited++ }))
+        } }
+        compose.scrollToText("입력 바꿔 새 계획 만들기")
+        // Reveal the whole section, including the last button below the initial viewport.
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        val down = SystemClock.uptimeMillis()
+        fun drag(action: Int, y: Float) {
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, 540f, y, 0)
+            check(automation.injectInputEvent(event, true)); event.recycle()
+        }
+        drag(MotionEvent.ACTION_DOWN, 1500f)
+        repeat(12) { step -> drag(MotionEvent.ACTION_MOVE, 1500f - (step + 1) * 37.5f); SystemClock.sleep(16) }
+        drag(MotionEvent.ACTION_UP, 1050f)
+        SystemClock.sleep(350)
+        val replan = compose.onNodeWithText("남은 진행도로 일정 다시 짜기").buttonBounds()
+        val regenerate = compose.onNodeWithText("이 계획 다시 만들기").buttonBounds()
+        val edit = compose.onNodeWithText("입력 바꿔 새 계획 만들기").buttonBounds()
+        check(replan.top < regenerate.top && regenerate.top < edit.top)
+        capture("167-plan-management-group")
+        check(replan.height() == regenerate.height() && regenerate.height() == edit.height()) {
+            "Management action bounds: replan=$replan regenerate=$regenerate edit=$edit"
+        }
+        compose.onNodeWithText("이 계획 다시 만들기").performClick()
+        compose.onNodeWithText("입력 바꿔 새 계획 만들기").performClick()
+        compose.onNodeWithText("남은 진행도로 일정 다시 짜기").performClick()
+        check(replans == 1 && regenerated == 1 && edited == 1)
+        compose.scrollToText("전체 학습 진행률")
+        compose.onNodeWithText("전체 학습 진행률").assertIsDisplayed()
     }
 
     @Test fun planDetailExamEditOpensCancelsAndUpdatesTheDateCard() {
@@ -582,6 +726,114 @@ class LoadingScreensCaptureTest {
         check(clicks == 1)
     }
 
+    @Test fun sessionProgressSavingKeepsActionAppearanceAndBlocksRepeatedInput() {
+        var storage by mutableStateOf<PlanStorage>(PlanStorage.Ready)
+        var report by mutableStateOf(StudyCheckIn(StudyCheckInStatus.Partly, 35))
+        var records = 0
+        var edits = 0
+        val session = PlanGrouping.sessions(plan.current.schedules).first()
+        compose.setContent { LicensePlannerTheme {
+            SessionDetailScreen(1, session, report, true, false, null, storage, {}, {}, {}, {},
+                onRecord = { percent ->
+                    records++
+                    report = StudyCheckIn(StudyCheckIn.statusFor(percent), percent)
+                    storage = PlanStorage.Saving
+                    true
+                }, onEditTime = { edits++ }, onAutoMove = { edits++ })
+        } }
+        compose.scrollToText("날짜·시간 수정")
+        fun actionSample(): Int {
+            val bounds = compose.onNodeWithText("날짜·시간 수정").buttonBounds()
+            val bitmap = requireNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+            return bitmap.getPixel(bounds.left + 24, bounds.top + 24).also { bitmap.recycle() }
+        }
+        val readyColor = actionSample()
+        compose.runOnIdle { storage = PlanStorage.Saving }
+        compose.onNodeWithText("날짜·시간 수정").assertIsNotEnabled()
+        compose.onNodeWithText("자동으로 옮기기").assertIsNotEnabled()
+        check(actionSample() == readyColor) { "Saving changed the action background" }
+        compose.onNodeWithText("날짜·시간 수정").performClick()
+        check(edits == 0)
+        compose.runOnIdle { storage = PlanStorage.Ready }
+        check(actionSample() == readyColor)
+        compose.scrollToText("다 했어요")
+        compose.onNodeWithText("다 했어요").performClick()
+        check(records == 1 && report.percent == 100)
+        compose.onNodeWithText("다 했어요").assertIsNotEnabled()
+        compose.onNodeWithText("일부 했어요").performClick()
+        check(records == 1)
+        capture("171-session-progress-saving-stable-actions")
+        compose.runOnIdle { storage = PlanStorage.Ready }
+        compose.onNodeWithText("일부 했어요").performClick()
+        check(records == 2 && report.percent == 50)
+        capture("172-session-progress-partly-saving")
+    }
+
+    @Test fun sessionConflictAndDeleteKeepTheirAppearanceThroughSaving() {
+        var storage by mutableStateOf<PlanStorage>(PlanStorage.Ready)
+        var actions = 0
+        val entry = calendarEntries(listOf(plan)).first()
+        val session = PlanGrouping.sessions(plan.current.schedules).first()
+        compose.setContent { LicensePlannerTheme {
+            SessionDetailScreen(1, session, StudyCheckIn(StudyCheckInStatus.Partly, 35), true, false,
+                null, storage, {}, {}, {}, {}, onRecord = { true }, onDelete = { actions++ },
+                conflict = com.swpp.licenseplanner.ui.screens.CalendarConflict(entry, emptyList()),
+                conflictFix = ConflictFixUi(canMove = true, onManual = { actions++ },
+                    onAuto = { actions++ }, onKeep = { actions++ }))
+        } }
+        val labels = listOf("학습 일정 삭제", "직접 수정하기", "자동 수정하기", "현재 일정 유지하고 충돌 해제")
+        val bounds = labels.map { compose.onNodeWithText(it).buttonBounds() }
+        fun pixels(): List<IntArray> {
+            val bitmap = requireNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+            return bounds.map { b -> IntArray(b.width() * b.height()).also {
+                bitmap.getPixels(it, 0, b.width(), b.left, b.top, b.width(), b.height())
+            } }.also { bitmap.recycle() }
+        }
+        val before = pixels()
+        compose.runOnIdle { storage = PlanStorage.Saving }
+        labels.forEach { compose.onNodeWithText(it).assertIsNotEnabled() }
+        val saving = pixels()
+        check(before.zip(saving).all { (a, b) -> a.contentEquals(b) }) { "Conflict/delete appearance changed while saving" }
+        capture("175-session-conflict-delete-saving")
+        labels.forEach { compose.onNodeWithText(it).performClick() }
+        check(actions == 0)
+        check(!compose.hasVisibleText("학습 일정 삭제할까요?"))
+        compose.runOnIdle { storage = PlanStorage.Ready }
+        labels.forEach { compose.onNodeWithText(it).assertIsEnabled() }
+        check(before.zip(pixels()).all { (a, b) -> a.contentEquals(b) })
+    }
+
+    @Test fun sessionResultColorsMatchTodayWhileSaving() {
+        var storage by mutableStateOf<PlanStorage>(PlanStorage.Ready)
+        var report by mutableStateOf(StudyCheckIn(StudyCheckInStatus.Partly, 35))
+        val session = PlanGrouping.sessions(plan.current.schedules).first()
+        compose.setContent { LicensePlannerTheme {
+            SessionDetailScreen(1, session, report, true, false, null, storage, {}, {}, {}, {},
+                onRecord = { percent ->
+                    report = StudyCheckIn(StudyCheckIn.statusFor(percent), percent)
+                    storage = PlanStorage.Saving
+                    true
+                })
+        } }
+        compose.scrollToText("못 했어요")
+        for ((index, status) in listOf(StudyCheckInStatus.Missed, StudyCheckInStatus.Partly, StudyCheckInStatus.Done).withIndex()) {
+            compose.runOnIdle { storage = PlanStorage.Ready }
+            val node = compose.onNodeWithText(checkInStatusLabel(status))
+            val bounds = node.buttonBounds()
+            node.performClick()
+            SystemClock.sleep(500)
+            node.assertIsNotEnabled()
+            fun background(): Int {
+                val bitmap = requireNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+                return bitmap.getPixel(bounds.right - 24, bounds.centerY()).also { bitmap.recycle() }
+            }
+            check(background() == studyResultAccent(status).toArgb()) { "Wrong result color for $status" }
+            capture("${176 + index}-session-result-${status.name.lowercase()}")
+            compose.runOnIdle { storage = PlanStorage.Ready }
+            check(background() == studyResultAccent(status).toArgb()) { "Result color changed after saving" }
+        }
+    }
+
     @Test fun conflictFixButtonsDisableDuringSearchAndBlockedStorage() {
         val entry = calendarEntries(listOf(plan)).first()
         val conflict = com.swpp.licenseplanner.ui.screens.CalendarConflict(entry, emptyList())
@@ -726,7 +978,7 @@ class LoadingScreensCaptureTest {
             compose.onNodeWithText("적용하기").performClick()
             SystemClock.sleep(250)
             check(StudyState.Unknown.color == androidx.compose.ui.graphics.Color(0xFF7B61B5))
-            compose.onNodeWithText("뒤로").performClick()
+            compose.onNodeWithText("뒤로 가기").performClick()
             SystemClock.sleep(350)
             capture("65-calendar-custom-schedule-colors")
             compose.runOnIdle { settings = true }
@@ -766,7 +1018,7 @@ class LoadingScreensCaptureTest {
         compose.onNodeWithText("계획 목록 닫기").assertIsDisplayed()
         compose.onNodeWithText("설정").performClick()
         compose.onNodeWithText("캘린더 권한 설정").assertIsDisplayed()
-        compose.onNodeWithText("뒤로").performClick()
+        compose.onNodeWithText("뒤로 가기").performClick()
         SystemClock.sleep(800)
         compose.onNodeWithText("계획 목록 닫기").assertIsDisplayed()
     }
@@ -965,32 +1217,87 @@ class LoadingScreensCaptureTest {
         capture("01-initial-loading")
     }
 
-    @Test fun planLoadFeedbackLifecycle() {
+    @Test fun bottomActionButtonsMatchAcrossCalendarViews() {
         val state = state()
+        compose.setContent { LicensePlannerTheme { Calendar(state) } }
+        var expected: List<android.graphics.Rect>? = null
+        val labels = listOf("학습 계획 생성", QUICK_OVERVIEW_LABEL, "오늘의 일정", "빠른 메뉴 닫기")
+        fun bounds() = labels.map { compose.onNodeWithText(it).bounds(preferClickable = true) }
+        for (view in listOf(CalendarView.Month, CalendarView.Week, CalendarView.Day)) {
+            compose.runOnIdle { state.show(view, today) }
+            SystemClock.sleep(450)
+            if (compose.hasVisibleLabel("빠른 메뉴 열기")) compose.onNodeWithText("빠른 메뉴 열기").performClick()
+            SystemClock.sleep(350)
+            val positions = bounds()
+            println("Action bounds in $view: $positions")
+            check(expected == null || expected == positions) { "Bottom action positions differ in $view: $positions vs $expected" }
+            expected = positions
+            capture("${view.name}-unified-action-style")
+            compose.onNodeWithText(QUICK_OVERVIEW_LABEL).performClick()
+            SystemClock.sleep(450)
+            check(bounds() == positions) { "Overview changes button positions in $view: ${bounds()} vs $positions" }
+            compose.onNodeWithText(QUICK_OVERVIEW_LABEL).performClick()
+            SystemClock.sleep(450)
+            check(bounds() == positions)
+            compose.onNodeWithText("빠른 메뉴 닫기").performClick()
+            SystemClock.sleep(350)
+            check(compose.onNodeWithText("빠른 메뉴 열기").bounds(preferClickable = true) == positions.last()) {
+                "Collapsing the menu moves its toggle in $view"
+            }
+        }
+        compose.runOnIdle { state.show(CalendarView.Year, today) }
+        SystemClock.sleep(450)
+        check(!compose.hasVisibleLabel("빠른 메뉴 열기") && !compose.hasVisibleLabel("빠른 메뉴 닫기"))
+        check(!compose.hasVisibleLabel(QUICK_OVERVIEW_LABEL) && !compose.hasVisibleLabel("오늘의 일정"))
+        capture("Year-hidden-actions")
+    }
+
+    @Test fun planLoadFeedbackLifecycle() = verifyPlanLoadFeedback(CalendarView.Month)
+
+    @Test fun weekFloatingActionsAndFeedback() = verifyPlanLoadFeedback(CalendarView.Week)
+
+    @Test fun dayFloatingActionsAndFeedback() = verifyPlanLoadFeedback(CalendarView.Day)
+
+    private fun verifyPlanLoadFeedback(view: CalendarView) {
+        val state = state().apply { show(view, today) }
+        val loadingText = if (view == CalendarView.Month) LOADING_SAVED_PLANS else "계획 불러오는 중"
         var storage by mutableStateOf(PlanStorage.Ready)
         compose.setContent { LicensePlannerTheme { Calendar(state, storage) } }
         check(!compose.hasVisibleLabel("저장된 계획 불러오기 완료"))
         compose.runOnIdle { storage = PlanStorage.Loading }
         SystemClock.sleep(350)
-        check(compose.hasVisibleText(LOADING_SAVED_PLANS))
+        check(compose.hasVisibleText(loadingText))
         val loadingLeft = compose.onNodeWithText(LOADING_SAVED_PLANS).bounds().left
         val plusBounds = compose.onNodeWithText("빠른 메뉴 열기").bounds(preferClickable = true)
-        capture("12-load-bar-collapsed")
+        capture("${view.name}-floating-loading")
         compose.onNodeWithText("빠른 메뉴 열기").performClick()
         SystemClock.sleep(400)
-        check(!compose.hasVisibleText(LOADING_SAVED_PLANS))
+        check(!compose.hasVisibleText(loadingText))
         check(compose.hasVisibleLabel(LOADING_SAVED_PLANS))
         check(compose.onNodeWithText(LOADING_SAVED_PLANS).bounds().left == loadingLeft)
         check(compose.onNodeWithText("빠른 메뉴 닫기").bounds(preferClickable = true) == plusBounds)
-        capture("13-load-bar-expanded")
+        capture("${view.name}-floating-expanded")
         compose.runNow { storage = PlanStorage.Ready }
         SystemClock.sleep(350)
         check(compose.onNodeWithText("저장된 계획 불러오기 완료").bounds().left == loadingLeft)
-        capture("14-load-bar-complete", settle = false)
+        capture("${view.name}-floating-complete", settle = false)
         SystemClock.sleep(1_900)
-        capture("15-load-bar-hidden", settle = false)
+        capture("${view.name}-floating-hidden", settle = false)
         check(!compose.hasVisibleLabel("저장된 계획 불러오기 완료"))
         check(!compose.hasVisibleLabel(LOADING_SAVED_PLANS))
+        compose.onNodeWithText(QUICK_OVERVIEW_LABEL).performClick()
+        compose.onNodeWithText("전체 학습 현황").assertIsDisplayed()
+        SystemClock.sleep(450)
+        check(compose.onNodeWithText("빠른 메뉴 닫기").bounds(preferClickable = true) == plusBounds) {
+            "Opening overview must keep the action row anchored in $view"
+        }
+        capture("${view.name}-floating-overview")
+        compose.onNodeWithText(QUICK_OVERVIEW_LABEL).performClick()
+        SystemClock.sleep(450)
+        check(compose.onNodeWithText("빠른 메뉴 닫기").bounds(preferClickable = true) == plusBounds)
+        compose.onNodeWithText("오늘의 일정").performClick()
+        compose.onNodeWithText("오늘의 일정 닫기").performClick()
+        check(compose.hasVisibleLabel("빠른 메뉴 닫기"))
         compose.runOnIdle { storage = PlanStorage.Loading }
         compose.runOnIdle { storage = PlanStorage.LoadFailure }
         SystemClock.sleep(500)
@@ -1192,7 +1499,12 @@ class LoadingScreensCaptureTest {
                 percentFor = { _, _ -> null }, onReport = { edits -> saved.putAll(edits); finish.await() },
                 onOpen = {}, onClose = { open = false })
         } }
-        compose.onNodeWithText("일부").performClick()
+        compose.onNodeWithText("못 했어요").performClick()
+        capture("168-today-missed-colors")
+        compose.onNodeWithText("다 했어요").performClick()
+        capture("169-today-done-colors")
+        compose.onNodeWithText("일부 했어요").performClick()
+        capture("170-today-partly-colors")
         check(saved.isEmpty())
         compose.onNodeWithText("저장하기").performClick()
         compose.onNodeWithText("학습 진행률 저장 중").assertIsDisplayed()
@@ -1469,15 +1781,19 @@ class LoadingScreensCaptureTest {
         check(after.height() > before.height() * 1.6f)
         capture(if (view == CalendarView.Week) "29-week-pinch-zoom" else "30-day-pinch-zoom")
         if (view == CalendarView.Week) {
+            // A taller floating-control viewport clamps the initial scroll earlier. Keep this
+            // coordinate test away from the edge auto-scroll zone after the zoom settles.
+            compose.runOnIdle { state.weekScroll.dispatchRawDelta(120 * density * state.timeScale) }
+            val dragBounds = compose.onNodeWithText(entry.accessibilityLabel()).bounds()
             val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
             val down = SystemClock.uptimeMillis()
             fun send(action: Int, y: Float) {
-                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, after.exactCenterX(), y, 0)
+                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, dragBounds.exactCenterX(), y, 0)
                 check(automation.injectInputEvent(event, true)); event.recycle()
             }
-            send(MotionEvent.ACTION_DOWN, after.exactCenterY())
+            send(MotionEvent.ACTION_DOWN, dragBounds.exactCenterY())
             SystemClock.sleep(650)
-            val targetY = after.exactCenterY() + 30 * density * state.timeScale
+            val targetY = dragBounds.exactCenterY() + 30 * density * state.timeScale
             send(MotionEvent.ACTION_MOVE, targetY)
             SystemClock.sleep(150)
             send(MotionEvent.ACTION_UP, targetY)

@@ -1,6 +1,9 @@
 package com.swpp.licenseplanner.ui.screens
 
+import com.swpp.licenseplanner.ui.theme.ButtonIntent
+import com.swpp.licenseplanner.ui.theme.UiButtonColors
 import com.swpp.licenseplanner.ui.theme.UiMetrics
+import com.swpp.licenseplanner.ui.theme.UiColors
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -39,9 +42,9 @@ internal fun AgentCommentButton(summary: String?, enabled: Boolean = true, waiti
     // Also animate a ready comment on first appearance after navigating from a loading screen.
     var visualAvailable by remember { mutableStateOf(false) }
     LaunchedEffect(available) { visualAvailable = available }
-    val background by animateColorAsState(if (visualAvailable) Color(0xFFEAF5ED) else Color(0xFFF1F2F4),
+    val background by animateColorAsState(if (visualAvailable) UiColors.Action else Color(0xFFF1F2F4),
         tween(300), label = "comment background")
-    val foreground by animateColorAsState(if (visualAvailable) Color(0xFF357548) else Color(0xFFB8BCC0),
+    val foreground by animateColorAsState(if (visualAvailable) Color.White else Color(0xFFB8BCC0),
         tween(300), label = "comment icon")
     var showing by rememberSaveable(summary) { mutableStateOf(false) }
     Box(Modifier.size(44.dp).clip(CircleShape)
@@ -81,7 +84,7 @@ internal fun AgentCommentButton(summary: String?, enabled: Boolean = true, waiti
                         }
                     }
                 }
-                FlatButton("닫기", Modifier.fillMaxWidth(), Color(0xFF2B8A57), Color.White, enabled = true) { showing = false }
+                FlatButton("닫기", Modifier.fillMaxWidth(), Color(0xFF2B8A57), Color.White, enabled = true, intent = ButtonIntent.Dismiss) { showing = false }
             }
         }
     }
