@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -50,15 +51,15 @@ class SmokeFlowUiTest {
 
     @Test fun exitingCreationSavesADraftThatHomeOffersToResume() = withApp { host ->
         openCalendarMenu()
-        compose.onAllNodesWithText("이어서 만들기").assertCountEquals(0)
-        pressBack()
+        compose.onAllNodesWithContentDescription("이어서 만들기").assertCountEquals(0)
+        clickDescription("빠른 메뉴 닫기")
         createFromCalendar()
         click(CERTIFICATION_NAME)
         pressBack()
         click("임시 저장하고 나가기")
         awaitCalendarHome()
         openCalendarMenu()
-        click("이어서 만들기")
+        clickDescription("이어서 만들기")
         compose.onNodeWithText(CERTIFICATION_NAME).assertIsDisplayed()
         assertEquals(CERTIFICATION_ID, host.viewModel.form.value.certificationId)
     }
@@ -108,11 +109,11 @@ class SmokeFlowUiTest {
         compose.onAllNodesWithTag("calendar-home").fetchSemanticsNodes().isNotEmpty()
     }
 
-    private fun openCalendarMenu() = clickDescription("계획 또는 일정 생성")
+    private fun openCalendarMenu() = clickDescription("빠른 메뉴 열기")
 
     private fun createFromCalendar() {
         openCalendarMenu()
-        click("학습 계획 생성")
+        clickDescription("학습 계획 생성")
     }
 
     private fun pressBack() {
