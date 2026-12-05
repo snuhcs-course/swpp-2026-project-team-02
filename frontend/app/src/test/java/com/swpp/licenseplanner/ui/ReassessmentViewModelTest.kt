@@ -49,8 +49,14 @@ class ReassessmentViewModelTest {
 
     private class Store(var snapshot: PlanSnapshot) : LocalPlanStore {
         var saves = 0
+        var failNext = false
         override suspend fun load() = PlanStoreLoad.Loaded(snapshot)
-        override suspend fun save(snapshot: PlanSnapshot): Boolean { saves++; this.snapshot = snapshot; return true }
+        override suspend fun save(snapshot: PlanSnapshot): Boolean {
+            saves++
+            if (failNext) { failNext = false; return false }
+            this.snapshot = snapshot
+            return true
+        }
     }
 
     private inner class Questions : ReassessmentRepository {
@@ -118,9 +124,9 @@ class ReassessmentViewModelTest {
     }
 
     private fun assertUnchanged(o: Opened, savesBefore: Int) {
-        assertEquals(listOf(a, b), o.vm.plans.value)
-        assertEquals(listOf(a, b), o.store.snapshot.plans)
-        assertEquals(savesBefore, o.store.saves)
+        assertEquals(listOf(a, b), o.vm.plans.value.map { it.copy(reassessments = emptyList()) })
+        assertEquals(o.vm.plans.value, o.store.snapshot.plans)
+        assertEquals(savesBefore + o.vm.plans.value.sumOf { it.reassessments.size }, o.store.saves)
         assertEquals(0, o.questions.mutations)
     }
 
@@ -199,6 +205,45 @@ class ReassessmentViewModelTest {
         assertEquals(1, open.questions.loads)
     }
 
+    @Test fun completingPersistsOneRecordWithoutAnyPreviewAndRestoresAfterRecreation() = runTest(dispatcher) {
+        val o = open()
+        quiz(o); answer(o)
+        assertTrue(o.vm.finishReassessmentQuiz())
+        assertFalse(o.vm.finishReassessmentQuiz())
+        assertFalse(o.vm.closeReassessment())
+        advanceUntilIdle()
+        assertEquals(MoveSave.Saved, (o.vm.reassessment.value as ReassessmentState.Results).save)
+        assertEquals(a.current, o.vm.plans.value[0].current)
+        assertEquals(a.checkIns, o.vm.plans.value[0].checkIns)
+        val record = o.store.snapshot.plans[0].reassessments.single()
+        assertEquals(12, record.correct)
+        assertEquals(18, record.total)
+        assertEquals(0, o.questions.mutations)
+        assertTrue(o.vm.closeReassessment())
+        val fresh = open(o.store.snapshot)
+        assertEquals(listOf(record), fresh.vm.plans.value[0].reassessments)
+        quiz(fresh); answer(fresh)
+        assertTrue(fresh.vm.finishReassessmentQuiz()); advanceUntilIdle()
+        assertEquals(2, fresh.store.snapshot.plans[0].reassessments.size)
+    }
+
+    @Test fun failedCompletionSaveRetriesLocallyWithoutAddingAnotherRecordOrRequest() = runTest(dispatcher) {
+        val o = open()
+        quiz(o); answer(o)
+        o.store.failNext = true
+        assertTrue(o.vm.finishReassessmentQuiz()); advanceUntilIdle()
+        assertEquals(MoveSave.Unsaved, (o.vm.reassessment.value as ReassessmentState.Results).save)
+        assertTrue(o.store.snapshot.plans[0].reassessments.isEmpty())
+        assertFalse(o.vm.previewReassessment())
+        assertEquals(0, o.questions.mutations)
+        o.vm.retrySave(); advanceUntilIdle()
+        assertEquals(MoveSave.Saved, (o.vm.reassessment.value as ReassessmentState.Results).save)
+        assertEquals(1, o.store.snapshot.plans[0].reassessments.size)
+        assertEquals(1, o.vm.plans.value[0].reassessments.size)
+        assertEquals(a.current, o.store.snapshot.plans[0].current)
+        assertEquals(0, o.questions.mutations)
+    }
+
     @Test fun leavingFromQuizOrResultsReturnsWithThePlanUnchanged() = runTest(dispatcher) {
         val o = open()
         val saves = o.store.saves
@@ -219,6 +264,7 @@ class ReassessmentViewModelTest {
         quiz(o)
         answer(o)
         assertTrue(o.vm.finishReassessmentQuiz())
+        advanceUntilIdle()
         assertTrue(o.vm.reassessment.value is ReassessmentState.Results)
         assertTrue(o.vm.closeReassessment())
         assertNull(o.vm.reassessment.value)
@@ -240,6 +286,7 @@ class ReassessmentViewModelTest {
         assertTrue(answered.allAnswered)
         assertEquals(UNKNOWN_KEY, answered.answers[19])
         assertTrue(o.vm.finishReassessmentQuiz())
+        advanceUntilIdle()
         val results = o.vm.reassessment.value as ReassessmentState.Results
         assertEquals(items, results.questions)
         assertEquals(0, o.questions.mutations)
@@ -305,6 +352,7 @@ class ReassessmentViewModelTest {
         quiz(o)
         answer(o)
         assertTrue(o.vm.finishReassessmentQuiz())
+        advanceUntilIdle()
         val results = o.vm.reassessment.value as ReassessmentState.Results
         val outcomes = results.questions.map { Scoring.questionResult(it.question, results.answers.getValue(it.question.id)) }
         assertEquals(12, outcomes.count { it == QuestionResult.Correct })
@@ -328,12 +376,13 @@ class ReassessmentViewModelTest {
         assertEquals(listOf(4.0, 4.0, 3.0, 1.0, 0.0, 0.0, 0.0, 0.0), comparisons.map { it.earned })
     }
 
-    @Test fun leavingResultsWithoutApplyingKeepsThePlanAndDiscardsTheResults() = runTest(dispatcher) {
+    @Test fun leavingResultsWithoutApplyingKeepsSchedulesAndTheCompletedRecord() = runTest(dispatcher) {
         val o = open()
         val saves = o.store.saves
         quiz(o)
         answer(o)
         assertTrue(o.vm.finishReassessmentQuiz())
+        advanceUntilIdle()
         assertTrue(o.vm.reassessment.value is ReassessmentState.Results)
         assertTrue(o.vm.closeReassessment())
         assertUnchanged(o, saves)
@@ -342,6 +391,6 @@ class ReassessmentViewModelTest {
         val reopened = quiz(o)
         assertTrue(reopened.answers.isEmpty())
         assertEquals(0, reopened.index)
-        assertEquals(listOf(a, b), o.vm.plans.value)
+        assertEquals(listOf(a, b), o.vm.plans.value.map { it.copy(reassessments = emptyList()) })
     }
 }

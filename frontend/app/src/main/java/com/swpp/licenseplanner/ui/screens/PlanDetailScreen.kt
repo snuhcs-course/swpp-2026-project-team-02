@@ -169,6 +169,7 @@ internal fun PlanDetailScreen(plan: SessionPlan, stats: PlanStatistics, today: L
             Spacer(Modifier.height(18.dp))
         }
         KeyDates(plan, overall, today, actions.onEditExam)
+        ReassessmentScoreChart(plan.reassessments, plan.isDemo, actions.onReassessmentRecord, actions.onReassessmentHistory)
         Spacer(Modifier.height(22.dp))
         ReplanButton(overall.behind, actions.remainingStudyReason == null, actions.onRemainingStudy)
         Spacer(Modifier.height(10.dp))
@@ -188,7 +189,6 @@ internal fun PlanDetailScreen(plan: SessionPlan, stats: PlanStatistics, today: L
             onDetails = { actions.onStatuses(null) }, onFilter = actions.onStatuses)
         Spacer(Modifier.height(18.dp))
         AllocationCard(stats.topics, overall.minutes, actions.onTopic, onDetails = actions.onTopics)
-        ReassessmentHistorySection(plan.reassessments, plan.isDemo, actions.onReassessmentRecord, actions.onReassessmentHistory)
         ScheduleSection(overall.studies, null, expanded, onToggle = { expanded = !expanded }, onLocate = actions.onLocate,
             note = "일정을 누르면 해당 주 보기로 이동해요.")
         if (actions.onRegenerate != null || actions.onEditInputs != null) {

@@ -1288,7 +1288,7 @@ fun AppNavigation(
                     onReassessmentRecord = { nav.go(Routes.reassessmentRecord(plan.ordinal, it)) },
                     onReassessmentHistory = { nav.go(Routes.reassessmentHistory(plan.ordinal)) },
                     onLocate = { locateFromPlan(plan.ordinal, it, listOf(route)) },
-                    onEditExam = if (plan.isDemo) null else ({ examDialog = true }),
+                    onEditExam = { examDialog = true },
                     onRegenerate = { viewModel.startRegeneration(plan.ordinal) },
                     regenerationReason = viewModel.regenerationBlockReason(plan.ordinal),
                     onEditInputs = if (generatedPlan == plan.ordinal) ({

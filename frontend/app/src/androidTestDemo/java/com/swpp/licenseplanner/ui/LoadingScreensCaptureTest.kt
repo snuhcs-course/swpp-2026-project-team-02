@@ -63,6 +63,30 @@ class LoadingScreensCaptureTest {
         fun hasPreferredTimeBackground() = nodes(freshRoot()).any {
             it.isVisibleToUser && it.stateDescription?.toString()?.contains("공부 선호 시간: 18:00–22:00") == true
         }
+        fun tapCalendarDate(date: LocalDate) {
+            val english = date.format(java.time.format.DateTimeFormatter.ofPattern("MMMM d, yyyy", java.util.Locale.US))
+                .replace(" ", "")
+            val korean = "${date.year}년${date.monthValue}월${date.dayOfMonth}일"
+            val deadline = SystemClock.uptimeMillis() + 8_000
+            var picked: AccessibilityNodeInfo? = null
+            while (picked == null && SystemClock.uptimeMillis() < deadline) {
+                picked = nodes(freshRoot()).firstOrNull {
+                    val label = (it.contentDescription?.toString().orEmpty() + it.text?.toString().orEmpty()).replace(" ", "")
+                    it.isVisibleToUser && (label.contains(english) || label.contains(korean) || it.text?.toString() == date.dayOfMonth.toString())
+                }
+                if (picked == null) SystemClock.sleep(100)
+            }
+            val node = picked ?: error("Calendar date unavailable: $date; labels=" + nodes(freshRoot()).map {
+                it.text?.toString().orEmpty() + "/" + it.contentDescription?.toString().orEmpty()
+            }.joinToString())
+            val rect = android.graphics.Rect().also { node.getBoundsInScreen(it) }
+            val time = SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val event = MotionEvent.obtain(time, SystemClock.uptimeMillis(), action, rect.exactCenterX(), rect.exactCenterY(), 0)
+                check(instrumentation.uiAutomation.injectInputEvent(event, true)); event.recycle()
+            }
+            waitForIdle()
+        }
         fun scrollToText(text: String) {
             repeat(8) {
                 val all = nodes(freshRoot())
@@ -301,6 +325,98 @@ class LoadingScreensCaptureTest {
         SystemClock.sleep(250)
         check(state.spotlight == null && !state.conflictReturn)
         capture("69-conflict-location-cleared")
+    }
+
+    @Test fun planDetailExamEditOpensCancelsAndUpdatesTheDateCard() {
+        var shown by mutableStateOf(plan.copy(name = "시험일 수정 확인"))
+        var editing by mutableStateOf(false)
+        compose.setContent { LicensePlannerTheme {
+            PlanDetailScreen(shown, PlanStats.of(shown, today), today,
+                PlanDetailActions({}, {}, {}, null, {}, null, {}, true, {}, {}, {}, {}, {},
+                    onEditExam = { editing = true }))
+            if (editing) ExamDateDialog(WireDateTime.parseOrNull(shown.original.examDate)!!.toLocalDate(), today,
+                impact = { date -> if (date == WireDateTime.parseOrNull(shown.original.examDate)!!.toLocalDate())
+                    ExamPick.Unchanged else ExamPick.Ready(0) }, busy = false,
+                onCancel = { editing = false }, onConfirm = { date ->
+                    shown = shown.copy(original = shown.original.copy(examDate = WireDateTime.format(date.atStartOfDay())))
+                    editing = false
+                })
+        } }
+        compose.onNodeWithText("시험일 수정").performClick()
+        compose.onNodeWithText("시험일 변경").assertIsDisplayed()
+        SystemClock.sleep(450)
+        capture("104-plan-detail-exam-dialog-opened")
+        compose.tapCalendarDate(today.withDayOfMonth(30))
+        compose.onNodeWithText("취소").performClick()
+        compose.onNodeWithText("시험일 2026년 12월 31일 목요일").assertIsDisplayed()
+        compose.onNodeWithText("시험일 수정").performClick()
+        compose.tapCalendarDate(today.withDayOfMonth(30))
+        capture("104-plan-detail-exam-edit-dialog")
+        compose.onNodeWithText("확인").performClick()
+        SystemClock.sleep(350)
+        compose.onNodeWithText("시험일 2026년 12월 30일 수요일").assertIsDisplayed()
+        compose.onNodeWithText("D-25").assertIsDisplayed()
+        capture("105-plan-detail-exam-edited")
+    }
+
+    @Test fun reassessmentGraphOpensCorrectRecordAndBackRestoresPlanScroll() {
+        val scores = listOf(5, 9, 11, 12, 10, 14, 15, 17, 18)
+        val records = scores.mapIndexed { index, correct ->
+            ReassessmentRecord(today.minusDays(8L - index), correct, 20,
+                listOf(ReassessmentTopicScore("함수와 데이터 관리", 50, correct * 5)),
+                (1..20).map { question -> ReassessmentRecordAnswer(question, "재진단 예시 문항 $question",
+                    linkedMapOf("A" to "정답", "B" to "다른 답"), if (question <= correct) "A" else "B", "A",
+                    if (question <= correct) ReassessmentResult.CORRECT else ReassessmentResult.WRONG,
+                    "함수와 데이터 관리", 1.0, "문항 해설 $question") })
+        }
+        val shown = plan.copy(name = "재진단 그래프 확인", reassessments = records)
+        compose.setContent { LicensePlannerTheme {
+            val nav = rememberNavController()
+            NavHost(navController = nav, startDestination = "plan") {
+                composable("plan") {
+                    PlanDetailScreen(shown, PlanStats.of(shown, today), today,
+                        PlanDetailActions({}, {}, {}, null, {}, null, {}, true, {}, {},
+                            { nav.navigate("record/$it") }, { nav.navigate("history") }, {}))
+                }
+                composable("record/{index}") { entry ->
+                    val index = entry.arguments!!.getString("index")!!.toInt()
+                    ReassessmentRecordScreen(shown, index, records[index]) { nav.popBackStack() }
+                }
+                composable("history") {
+                    ReassessmentHistoryScreen(shown, { nav.navigate("record/$it") }) { nav.popBackStack() }
+                }
+            }
+        } }
+        val label = "4차 진단 결과 60% 보기"
+        compose.scrollToText(label)
+        SystemClock.sleep(350)
+        compose.onNodeWithText("최근 자가 진단 결과").assertIsDisplayed()
+        check(!compose.hasVisibleLabel("1차 진단 결과 25% 보기"))
+        val position = compose.onNodeWithText(label).bounds()
+        capture("102-reassessment-score-chart")
+        compose.onNodeWithText(label).performClick()
+        SystemClock.sleep(450)
+        compose.onNodeWithText("4차 재진단").assertIsDisplayed()
+        compose.onNodeWithText("문항별 결과").assertIsDisplayed()
+        capture("103-reassessment-chart-selected-record")
+        compose.onNodeWithText("뒤로 가기").performClick()
+        SystemClock.sleep(450)
+        check(kotlin.math.abs(compose.onNodeWithText(label).bounds().top - position.top) <= 3)
+        compose.onNodeWithText("자세히 보기").performClick()
+        SystemClock.sleep(450)
+        compose.onNodeWithText("전체 진단 기록").assertIsDisplayed()
+        compose.onNodeWithText("9차 재진단").assertIsDisplayed()
+        compose.onNodeWithText("뒤로 가기").performClick()
+        SystemClock.sleep(450)
+        check(kotlin.math.abs(compose.onNodeWithText(label).bounds().top - position.top) <= 3)
+    }
+
+    @Test fun emptyReassessmentGraphKeepsPositionAndDisablesHistoryLink() {
+        compose.setContent { LicensePlannerTheme {
+            ReassessmentScoreChart(emptyList(), false, {}, {})
+        } }
+        compose.onNodeWithText("아직 재진단 기록이 없어요.").assertIsDisplayed()
+        compose.onNodeWithText("자세히 보기").assertIsNotEnabled()
     }
 
     @Test fun generatedSummaryCommentOpensScrollsAndResetsAndEmptyValuesAreDisabled() {

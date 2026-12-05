@@ -8,6 +8,11 @@ topic allocation bars (before, after and signed difference) before opening the
 calendar preview in week view. The preview scrolls to the first revised session;
 only its final Apply action adopts the proposed rows. Demo remaining-study
 replanning uses the same review flow with local calculation and storage.
+The plan detail's 시험일 수정 action is available in both flavors. Demo changes
+save on this device; when unfinished study falls after an earlier exam, a local
+preview keeps other visible plans/phone intervals clear before final Apply.
+Cancelling that preview preserves the original exam and schedules. An infeasible
+placement explains the shortage without changing the plan.
 
 **Calendar home.** The app opens on today's month.
 Study chips use white backgrounds with status-colored text and borders. Their
@@ -99,10 +104,15 @@ listed after the current topics. Deleting a session that has a report keeps its
 credited minutes and drops the unfinished rest; deleting an unreported or 못 했어요
 session drops its workload, since the learner chose not to study it.
 
-The detail also lists 재진단 기록, the newest five reassessments (1차 재진단,
-numbered from the oldest) with date and score such as 12/18 (67%), and
-전체 진단 기록 for every record, newest first. Each plan keeps its own records.
-A record is added when 이대로 바꾸기 succeeds, stored with the plan, and opens a
+Below the preparation/exam dates, the detail shows 최근 자가 진단 결과 as a
+line chart of the seven latest scores, oldest to newest. Each point opens its
+original numbered attempt; 자세히 보기 opens 전체 진단 기록, newest first.
+Empty histories show an explanation and disable that link. Each plan keeps its
+own records. Completing every quiz answer saves a record locally, independently
+of whether the learner previews, cancels or applies schedule changes. Saving
+blocks further actions; a failure offers a local retry, without adding another
+record or sending a schedule update. Applying a later revision retains that same
+record rather than adding it again. Every saved attempt opens a
 read-only page with the date and score, each topic as 처음 진단 N% → 이번 진단 M%
 (기록 없음 where the first diagnostic did not cover the topic), and every question
 as it was shown with its options, the chosen and correct answers and the

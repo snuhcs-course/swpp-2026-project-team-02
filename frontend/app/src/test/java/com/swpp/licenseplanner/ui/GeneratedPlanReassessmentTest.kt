@@ -108,6 +108,7 @@ class GeneratedPlanReassessmentTest {
                     vm.answerReassessment(id.toInt(), answer.jsonPrimitive.content)
                 }
                 assertTrue(vm.finishReassessmentQuiz())
+                settleUntil { (vm.reassessment.value as? ReassessmentState.Results)?.save == MoveSave.Saved }
                 val bytesBeforePreview = file.readBytes()
                 server.enqueue(MockResponse().setBody(profile.getValue("preview").toString()))
                 assertTrue(vm.previewReassessment())

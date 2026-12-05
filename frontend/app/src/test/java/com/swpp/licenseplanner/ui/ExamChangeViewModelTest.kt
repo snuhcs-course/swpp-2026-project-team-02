@@ -116,6 +116,60 @@ class ExamChangeViewModelTest {
 
     private fun ready(o: Opened) = o.vm.examChangeImpact(1, newExam) as ExamChangeImpact.Ready
 
+    private fun asDemo(source: SessionPlan) = SessionPlan.register(source.ordinal, source.original,
+        source.current.copy(scheduleCsvFile = null), true).copy(checkIns = source.checkIns)
+
+    @Test fun demoExamDateCanBeChangedAndRestoredWithoutAnyServerRequest() = runTest(dispatcher) {
+        val source = asDemo(plan(listOf(row(1, 15), row(2, 18)), mapOf("study-1" to 50)))
+        val o = open(source)
+        val later = LocalDate.of(2026, 12, 20)
+        assertTrue(o.vm.examChangeImpact(1, later) is ExamChangeImpact.Ready)
+        assertTrue(o.vm.startExamChange(1, later)); advanceUntilIdle()
+        val saved = o.vm.planOne()
+        assertEquals(later, WireDateTime.parseOrNull(saved.original.examDate)!!.toLocalDate())
+        assertEquals(source.current, saved.current)
+        assertEquals(source.checkIns, saved.checkIns)
+        assertTrue(o.edits.previews.isEmpty() && o.edits.applied.isEmpty())
+        val restored = (BytesPlanStore(o.disk, PlanStorageScope.DEMO, dispatcher).load() as PlanStoreLoad.Loaded).snapshot
+        assertEquals(saved, restored.plans.single())
+    }
+
+    @Test fun demoEarlierExamStagesFutureRowsAndOnlyApplyChangesTheDateAndRows() = runTest(dispatcher) {
+        val source = asDemo(plan(listOf(row(1, 15), row(2, 18), row(3, 22)), mapOf("study-1" to 50)))
+        val other = asDemo(plan(listOf(row(1, 16)))).copy(ordinal = 2)
+        val o = open(source, listOf(other))
+        val date = LocalDate.of(2026, 11, 20)
+        assertTrue(o.vm.startExamChange(1, date)); advanceUntilIdle()
+        val preview = o.vm.examChange.value as ExamChangeState.Preview
+        assertEquals(source, o.vm.plans.value[0])
+        assertEquals(0, o.saves())
+        assertTrue(preview.preview.placements.isNotEmpty())
+        assertTrue(preview.preview.placements.all { it.end <= date.atStartOfDay() })
+        val occupied = PlanGrouping.sessions(other.current.schedules).single()
+        assertTrue(preview.preview.placements.none { it.start < occupied.end && occupied.start < it.end })
+        assertTrue(preview.preview.rows.none { it.scheduleId.startsWith("external-demo-exam-") })
+        o.vm.closeExamChange()
+        assertEquals(source, o.vm.plans.value[0])
+        assertTrue(o.vm.startExamChange(1, date)); advanceUntilIdle()
+        assertTrue(o.vm.applyExamChange()); advanceUntilIdle()
+        val saved = o.vm.plans.value[0]
+        assertEquals(date, WireDateTime.parseOrNull(saved.original.examDate)!!.toLocalDate())
+        assertEquals(preview.preview.rows, saved.current.schedules)
+        assertEquals(source.checkIns, saved.checkIns)
+        assertEquals(other, o.vm.plans.value[1])
+        assertTrue(o.edits.previews.isEmpty() && o.edits.applied.isEmpty())
+    }
+
+    @Test fun demoExamWithInsufficientRoomKeepsTheOriginalDateAndRows() = runTest(dispatcher) {
+        val source = asDemo(plan((1..5).map { row(it, 21 + it) }))
+        val o = open(source)
+        assertTrue(o.vm.startExamChange(1, today.plusDays(1))); advanceUntilIdle()
+        assertTrue(o.vm.examChange.value is ExamChangeState.Failed)
+        assertEquals(source, o.vm.planOne())
+        assertEquals(0, o.saves())
+        assertTrue(o.edits.previews.isEmpty() && o.edits.applied.isEmpty())
+    }
+
     @Test fun demoRemainingPreviewDoesNotWriteUntilAppliedAndCancellationKeepsThePlan() = runTest(dispatcher) {
         val original = plan(listOf(row(1, 15), row(2, 18)), mapOf("study-1" to 50))
         val source = SessionPlan.register(1, original.original, original.current.copy(scheduleCsvFile = null), true)
