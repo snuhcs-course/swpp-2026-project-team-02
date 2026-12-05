@@ -67,7 +67,7 @@ internal fun ProgressPercentInput(percent: Int, enabled: Boolean, onSubmit: (Int
                 if (refused) Text("지금은 저장할 수 없어요. 잠시 후 다시 시도해주세요.", color = Color(0xFFC23039))
             }
         },
-        confirmButton = { TextButton(onClick = ::confirm, enabled = parsed != null && enabled) { Text("확인") } },
+        confirmButton = { TextButton(onClick = ::confirm, enabled = parsed != null && enabled) { Text("적용하기") } },
         dismissButton = { TextButton(onClick = { editing = false }) { Text("취소") } })
     LaunchedEffect(Unit) { focus.requestFocus() }
 }

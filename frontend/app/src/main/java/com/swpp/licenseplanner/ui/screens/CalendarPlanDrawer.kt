@@ -94,9 +94,9 @@ internal fun CalendarPlanDrawer(
                     CalendarIconGlyph(CalendarIcon.Settings)
                 }
                 Spacer(Modifier.width(8.dp))
-                Box(Modifier.size(40.dp).clip(CircleShape).clickable { close() }
+                Box(Modifier.size(44.dp).clip(CircleShape).clickable { close() }
                     .semantics { contentDescription = "계획 목록 닫기" }, contentAlignment = Alignment.Center) {
-                    Text("×", fontSize = 28.sp, fontWeight = FontWeight.Light, color = Color(0xFF202124))
+                    CalendarIconGlyph(CalendarIcon.Close)
                 }
             }
             LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 30.dp)) {
@@ -130,8 +130,6 @@ internal fun CalendarPlanDrawer(
                 }
                 if (listOpen) {
                     item {
-                        Text("달력에서 보고 싶은 학습 계획을 선택하세요.", Modifier.padding(top = 4.dp), fontSize = 12.sp,
-                            lineHeight = 21.sp, color = Color(0xFF777777))
                         Row(Modifier.padding(top = 14.dp, bottom = 6.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp))
                             .background(if (storage == PlanStorage.Ready) Color(0xFFEDF6F0) else Color(0xFFF1F1F3))
                             .border(1.dp, if (storage == PlanStorage.Ready) Color(0xFFC7DECE) else Color(0xFFE5E5E8), RoundedCornerShape(12.dp))
@@ -152,7 +150,7 @@ internal fun CalendarPlanDrawer(
                             reload = reload(plan), onReload = { onReload(plan.ordinal) })
                     }
                     item {
-                        Text("비활성화한 계획의 학습 일정과 시험일은 숨겨집니다. 다시 활성화하면 학습 기록과 함께 돌아와요.",
+                        Text("스위치를 끄면 달력에서 숨겨져요.",
                             Modifier.padding(top = 4.dp), fontSize = 12.sp, lineHeight = 21.sp, color = Color(0xFF888888))
 
                     }
@@ -212,11 +210,11 @@ private fun DrawerConflictButton(count: Int, onClick: () -> Unit) {
     }
 }
 
-internal fun examCountdown(exam: LocalDate, today: LocalDate): String? =
+internal fun examCountdown(exam: LocalDate, today: LocalDate): String =
     when (val days = ChronoUnit.DAYS.between(today, exam)) {
         0L -> "D-DAY"
         in 1L..Long.MAX_VALUE -> "D-$days"
-        else -> null
+        else -> "시험 종료"
     }
 
 @Composable
@@ -320,12 +318,12 @@ private fun DrawerPlanRow(
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                    Text("시험일 " + (exam?.let { "%d.%02d.%02d".format(it.year, it.monthValue, it.dayOfMonth) } ?: "-"),
-                        fontSize = 11.sp, color = Color(0xFF777777))
                     val countdown = exam?.let { examCountdown(it, today) }
-                    if (countdown != null) Text(countdown, Modifier.padding(start = 4.dp).clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xFFDEECE2)).padding(horizontal = 5.dp, vertical = 2.dp),
-                        fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF427651))
+                    val ended = exam?.isBefore(today) == true
+                    if (countdown != null) Text(countdown, Modifier.clip(RoundedCornerShape(6.dp))
+                        .background(if (ended) Color(0xFFEEEEF1) else Color(0xFFDEECE2)).padding(horizontal = 5.dp, vertical = 2.dp),
+                        fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                        color = if (ended) Color(0xFF777777) else Color(0xFF427651))
                 }
                 if (progress.behind) Box(Modifier.size(21.dp)
                     .background(Color(0xFFFFF4F4), CircleShape).border(1.dp, Color(0xFFEDC4C8), CircleShape)

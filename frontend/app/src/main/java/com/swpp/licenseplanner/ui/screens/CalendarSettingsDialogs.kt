@@ -1,5 +1,7 @@
 package com.swpp.licenseplanner.ui.screens
 
+import com.swpp.licenseplanner.ui.theme.UiMetrics
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -67,13 +69,13 @@ internal fun CalendarSyncDialog(state: CalendarSyncSelection, onToggle: (Long) -
 @Composable
 internal fun ScheduleColorSettings(onChange: (ScheduleColor, Long) -> Unit, onReset: () -> Unit) {
     var editing by rememberSaveable { mutableStateOf<ScheduleColor?>(null) }
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White).padding(18.dp),
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(UiMetrics.CardRadius)).background(Color.White).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("일정 색상", Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = CreationInk)
             TextButton(onClick = onReset) { Text("기본값으로", fontSize = 12.sp) }
         }
-        Text("색상 원을 눌러 상태별 색을 바꿀 수 있어요. 학습 기록과 진행률은 그대로 유지돼요.",
+        Text("상태별 색상을 선택해 변경하세요.",
             fontSize = 12.sp, lineHeight = 20.sp, color = CreationMuted)
         ScheduleColor.entries.forEach { key ->
             val color = ScheduleColors.color(key)
@@ -121,6 +123,6 @@ private fun ScheduleColorDialog(key: ScheduleColor, onCancel: () -> Unit, onAppl
                 supportingText = { if (parsed == null) Text("6자리 색상 코드를 입력해 주세요. 예: #48A66C") })
             TextButton(onClick = { hex = "#%06X".format(key.defaultArgb and 0xFFFFFF) }) { Text("이 색상 기본값") }
         }
-    }, confirmButton = { TextButton(onClick = { parsed?.let(onApply) }, enabled = parsed != null) { Text("적용") } },
+    }, confirmButton = { TextButton(onClick = { parsed?.let(onApply) }, enabled = parsed != null) { Text("적용하기") } },
         dismissButton = { TextButton(onClick = onCancel) { Text("취소") } })
 }

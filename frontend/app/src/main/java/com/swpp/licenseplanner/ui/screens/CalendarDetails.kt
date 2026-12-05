@@ -15,18 +15,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -34,8 +28,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
@@ -223,17 +215,13 @@ private fun SessionResults(report: StudyCheckIn?, enabled: Boolean, saving: Bool
         StudyProgressSlider(value = value, onValueChange = { value = it },
             enabled = enabled, onValueChangeFinished = { onRecord(value.toInt()) },
             saving = saving, modifier = Modifier.semantics { contentDescription = "학습 진행률 막대" })
-        Text("막대로 1%씩 조절하거나 숫자를 눌러 직접 입력해요. 0%는 못 했어요, 100%는 다 했어요예요.", fontSize = 11.sp, lineHeight = 17.sp,
+        Text("숫자를 누르면 직접 입력할 수 있어요.", fontSize = 11.sp, lineHeight = 17.sp,
             color = Color(0xFF999999))
     }
     Text("얼마나 학습했나요?", Modifier.padding(start = 8.dp, top = 24.dp, bottom = 7.dp), fontSize = 18.sp,
         fontWeight = FontWeight.SemiBold, color = Color(0xFF202124))
-    Text(when (report?.status) {
-        com.swpp.licenseplanner.domain.StudyCheckInStatus.Done -> "계획한 학습을 모두 마쳤어요."
-        com.swpp.licenseplanner.domain.StudyCheckInStatus.Partly -> "계획한 학습 중 일부를 진행했어요."
-        com.swpp.licenseplanner.domain.StudyCheckInStatus.Missed -> "이번 학습을 진행하지 못했어요."
-        null -> "학습한 만큼, 결과를 선택해주세요."
-    }, Modifier.padding(start = 8.dp, bottom = 15.dp), fontSize = 12.sp, color = Color(0xFF777777))
+    if (report == null) Text("학습한 만큼, 결과를 선택해주세요.",
+        Modifier.padding(start = 8.dp, bottom = 15.dp), fontSize = 12.sp, color = Color(0xFF777777))
     Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
         for (status in com.swpp.licenseplanner.domain.StudyCheckInStatus.entries) {
             val selected = report?.status == status
@@ -325,7 +313,7 @@ internal fun ConflictBanner(conflict: CalendarConflict, fix: ConflictFixUi) {
         fix.onKeep?.let { keep ->
             Box(Modifier.align(Alignment.TopEnd).padding(8.dp).size(36.dp).clip(CircleShape).clickable(enabled = fix.enabled, onClick = keep)
                 .semantics { contentDescription = "현재 일정 유지하고 충돌 해제" }, contentAlignment = Alignment.Center) {
-                Text("×", fontSize = 26.sp, color = if (fix.enabled) Color(0xFF99686D) else disabledInk)
+                CalendarIconGlyph(CalendarIcon.Close, if (fix.enabled) Color(0xFF99686D) else disabledInk)
             }
         }
     }

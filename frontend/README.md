@@ -3,6 +3,36 @@
 Android app for the License Planner MVP (Kotlin, Jetpack Compose, single `:app`
 module, minSdk 26, target SDK 36).
 
+**Shared visual style.** Information screens use a light gray background and
+white 20dp cards without decorative borders (the selected soft-card style).
+Selection, validation and conflict outlines retain their semantic roles. Shared
+brand/disabled colors and dimensions live in `ui/theme/UiStyle.kt`. Screen toolbars
+use 19sp titles, regular page headings 24sp, and regular action labels 14sp;
+calendar cells and compact move controls retain their denser sizing. Close actions
+use the same vector glyph as other navigation icons. Default Material controls
+use the app's green action color instead of black, while study-status colors
+remain independently configurable.
+Calendar previews share 18sp titles, 11sp supporting text, 13sp action labels,
+18dp horizontal insets, 40dp action buttons and 8dp spacing above and below actions.
+Outside-period shading rounds the exposed edges in year, month, week and day
+views. Drawer cards show D-N, D-DAY or 시험 종료; exact exam dates remain in details.
+
+**Interaction conventions.** Committing actions name their outcome: 이동하기 for
+moving a session, 적용하기 for reviewed changes, 저장하기 for reports and names,
+and 변경하기 for a direct exam-date change. Acknowledgements can still use 확인.
+The today dialog stages reports until 저장하기; detail reporting retains immediate
+save. Session creation locks its editable fields as well as its submit/dismiss
+actions while saving. Disabled action text inherits the button's disabled color.
+Search explicitly covers the full period of visible plans, reports its result
+count and phone-calendar read window, supports clearing its query, and dismisses
+the keyboard on search or result selection.
+Choosing a different calendar view explicitly (drawer or week/day zoom) abandons
+an uncommitted drag proposal. Paging within the current view and the guided
+month-to-day time-review action preserve their existing move flow.
+Expanded move sheets place destination restrictions, overlaps and request errors
+in one status slot immediately below the destination date, above the time
+comparison. The action footer stays fixed and contains no duplicate warning.
+
 **Plan-change review.** Remaining-study, exam-date and diagnostic revisions show
 topic allocation bars (before, after and signed difference) before opening the
 calendar preview in week view. The preview scrolls to the first revised session;

@@ -64,7 +64,7 @@ internal fun AvailabilityCalendarPage(
             ContextHelpButton(ContextHelpTopic.AVAILABILITY)
             if (onClose != null) TextButton(onClick = onClose, enabled = !generating,
                 contentPadding = PaddingValues(0.dp), modifier = Modifier.width(36.dp).semantics { contentDescription = "학습 계획 생성 닫기" }) {
-                Text("×", fontSize = 27.sp, color = Color(0xFF55585F))
+                CalendarIconGlyph(CalendarIcon.Close, Color(0xFF55585F))
             }
         }
         if (week != null) {

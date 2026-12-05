@@ -3,6 +3,12 @@ package com.swpp.licenseplanner.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import com.swpp.licenseplanner.ui.theme.UiColors
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -69,7 +75,7 @@ internal fun SessionEditNotice(modifier: Modifier, message: String, onDismiss: (
         Text(message, Modifier.weight(1f).padding(horizontal = 14.dp, vertical = 12.dp), fontSize = 12.sp, lineHeight = 18.sp,
             color = Color(0xFFAA2932))
         Box(Modifier.size(44.dp).clickable(onClick = onDismiss).semantics { contentDescription = "안내 닫기" },
-            contentAlignment = Alignment.Center) { Text("×", fontSize = 20.sp, color = Color(0xFFAA2932)) }
+            contentAlignment = Alignment.Center) { CalendarIconGlyph(CalendarIcon.Close, Color(0xFFAA2932), 20.dp) }
     }
 }
 
@@ -129,13 +135,15 @@ internal fun AddSessionDialog(
             Column(Modifier.verticalScroll(rememberScrollState()).padding(24.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(title, Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = EditInk)
-                    Text("×", Modifier.clip(RoundedCornerShape(12.dp)).clickable(enabled = !sending, onClick = onDismiss)
-                        .padding(horizontal = 8.dp), fontSize = 26.sp, color = Color(0xFF777777))
+                    Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).clickable(enabled = !sending, onClick = onDismiss)
+                        .semantics { contentDescription = "학습 일정 추가 닫기" }, contentAlignment = Alignment.Center) {
+                        CalendarIconGlyph(CalendarIcon.Close, if (sending) Color(0xFFA0A0A6) else Color(0xFF777777))
+                    }
                 }
                 if (plans.size > 1) {
                     FieldTitle("계획")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        plans.forEach { option -> Chip("${option.displayName}", option.ordinal == plan?.ordinal) { ordinal = option.ordinal } }
+                        plans.forEach { option -> Chip("${option.displayName}", option.ordinal == plan?.ordinal, enabled = !sending) { ordinal = option.ordinal } }
                     }
                 }
                 FieldTitle("학습 주제")
@@ -143,26 +151,26 @@ internal fun AddSessionDialog(
                     Modifier.padding(bottom = 10.dp), fontSize = 11.sp, lineHeight = 17.sp, color = Color(0xFF7C8580))
                 if (topics.isNotEmpty()) FlowRow(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    topics.forEach { option -> Chip(option, option == topic) { topic = option } }
+                    topics.forEach { option -> Chip(option, option == topic, enabled = !sending) { topic = option } }
                 }
-                OutlinedTextField(topic, { topic = it.take(80) }, Modifier.fillMaxWidth(), singleLine = true,
+                OutlinedTextField(topic, { topic = it.take(80) }, Modifier.fillMaxWidth(), singleLine = true, enabled = !sending,
                     placeholder = { Text("주제를 입력하거나 위에서 고르세요") })
                 FieldTitle("날짜")
                 ValueBox("%d.%02d.%02d (%s)".format(date.year, date.monthValue, date.dayOfMonth,
-                    date.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.KOREAN))) { picking = "date" }
+                    date.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.KOREAN)), enabled = !sending) { picking = "date" }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Column(Modifier.weight(1f)) {
                         FieldTitle("시작")
-                        ValueBox(calendarTimeLabel(start)) { picking = "time" }
+                        ValueBox(calendarTimeLabel(start), enabled = !sending) { picking = "time" }
                     }
                     Column(Modifier.weight(1f)) {
                         FieldTitle("길이")
                         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp)).border(1.dp, Color(0xFFDDDDDD), RoundedCornerShape(9.dp)),
                             verticalAlignment = Alignment.CenterVertically) {
-                            Stepper("−", minutes > 30) { minutes = maxOf(30, minutes - 30) }
+                            Stepper("−", !sending && minutes > 30) { minutes = maxOf(30, minutes - 30) }
                             Text(PlanGrouping.formatDuration(minutes.toLong()), Modifier.weight(1f), fontSize = 13.sp,
                                 color = EditInk, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                            Stepper("+", minutes < 6 * 60) { minutes = minOf(6 * 60, minutes + 30) }
+                            Stepper("+", !sending && minutes < 6 * 60) { minutes = minOf(6 * 60, minutes + 30) }
                         }
                     }
                 }
@@ -203,19 +211,19 @@ private fun FieldTitle(text: String) {
 }
 
 @Composable
-private fun ValueBox(text: String, onClick: () -> Unit) {
+private fun ValueBox(text: String, enabled: Boolean = true, onClick: () -> Unit) {
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp)).border(1.dp, Color(0xFFDDDDDD), RoundedCornerShape(9.dp))
-        .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 12.dp, vertical = 12.dp)) {
-        Text(text, fontSize = 14.sp, color = EditInk)
+        .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 12.dp, vertical = 12.dp)) {
+        Text(text, fontSize = 14.sp, color = if (enabled) EditInk else UiColors.DisabledInk)
     }
 }
 
 @Composable
-private fun Chip(text: String, selected: Boolean, onClick: () -> Unit) {
+private fun Chip(text: String, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
     Text(text, Modifier.clip(RoundedCornerShape(8.dp)).background(if (selected) Color(0xFFEDF6F0) else Color.White)
         .border(1.dp, if (selected) Color(0xFF84A88C) else Color(0xFFE5E5E8), RoundedCornerShape(8.dp))
-        .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 10.dp, vertical = 7.dp),
-        fontSize = 12.sp, color = if (selected) Color(0xFF356E46) else Color(0xFF555555), maxLines = 1)
+        .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick).padding(horizontal = 10.dp, vertical = 7.dp),
+        fontSize = 12.sp, color = if (!enabled) UiColors.DisabledInk else if (selected) Color(0xFF356E46) else Color(0xFF555555), maxLines = 1)
 }
 
 @Composable
@@ -236,12 +244,14 @@ internal fun RenamePlanDialog(current: String, onCancel: () -> Unit, onSave: (St
         text = {
             Column {
                 OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true,
-                    isError = tooLong, label = { Text("계획 이름") })
+                    isError = tooLong, label = { Text("계획 이름") },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { if (!tooLong) onSave(name) }))
                 Text(if (tooLong) "계획 이름을 1~40자로 입력해주세요." else "이름은 이 기기에만 저장돼요. 비우면 기본 이름으로 돌아가요.",
                     Modifier.padding(top = 8.dp), fontSize = 12.sp, color = if (tooLong) Color(0xFFC23039) else Color(0xFF888888))
             }
         },
-        confirmButton = { TextButton(onClick = { onSave(name) }, enabled = !tooLong) { Text("저장", color = EditGreen) } },
+        confirmButton = { TextButton(onClick = { onSave(name) }, enabled = !tooLong) { Text("저장하기") } },
         dismissButton = { TextButton(onClick = onCancel) { Text("취소") } },
     )
 }
@@ -255,7 +265,8 @@ internal fun DeletePlanDialog(name: String, sessions: Int, blocked: String?, onC
             Text(blocked ?: "‘$name’ 계획을 삭제할까요? 학습 기록을 포함한 ${sessions}개의 학습 일정과 시험일도 함께 삭제됩니다. " +
                 "삭제 후 8초 동안 실행 취소할 수 있어요.")
         },
-        confirmButton = { TextButton(onClick = onDelete, enabled = blocked == null) { Text("삭제하기", color = Color(0xFFC23039)) } },
+        confirmButton = { TextButton(onClick = onDelete, enabled = blocked == null,
+            colors = ButtonDefaults.textButtonColors(contentColor = UiColors.Error)) { Text("삭제하기") } },
         dismissButton = { TextButton(onClick = onCancel) { Text("취소") } },
     )
 }

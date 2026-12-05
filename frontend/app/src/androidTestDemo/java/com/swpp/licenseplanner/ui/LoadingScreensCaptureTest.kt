@@ -6,6 +6,10 @@ import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
@@ -37,6 +41,11 @@ class LoadingScreensCaptureTest {
         private val instrumentation = InstrumentationRegistry.getInstrumentation()
         private var scenario: ActivityScenario<ComponentActivity>? = null
         fun setContent(content: @Composable () -> Unit) {
+            // An assertion during a held drag must not leave the emulator's injected
+            // pointer down for the next fixture, including a later instrumentation run.
+            val now = SystemClock.uptimeMillis()
+            val cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
+            try { instrumentation.uiAutomation.injectInputEvent(cancel, true) } finally { cancel.recycle() }
             scenario = ActivityScenario.launch(ComponentActivity::class.java).also { host ->
                 host.onActivity { it.setContent(content = content) }
             }
@@ -176,7 +185,7 @@ class LoadingScreensCaptureTest {
         check(shown == original && confirmations == 0)
         compose.onNodeWithText("한 번에 자동 수정하기").performClick()
         SystemClock.sleep(350)
-        compose.onNodeWithText("확인").performClick()
+        compose.onNodeWithText("적용하기").performClick()
         SystemClock.sleep(500)
         check(confirmations == 1 && shown != original && batch == null)
         val rows = shown.flatMap { PlanGrouping.sessions(it.current.schedules) }
@@ -245,13 +254,13 @@ class LoadingScreensCaptureTest {
         check(staged == 0 && batch!!.edits == result.edits && actual == original)
         dragHalfHourEarlier()
         capture("72-conflict-preview-drag-drop")
-        compose.onNodeWithText("확인").performClick()
+        compose.onNodeWithText("이동하기").performClick()
         SystemClock.sleep(300)
         check(staged == 1 && saved == 0 && actual == original)
         check(batch!!.edits.single { it.ordinal == 1 }.start == first.start.plusMinutes(30))
         compose.onNodeWithText("충돌 일정 자동 수정 미리보기").assertIsDisplayed()
         capture("73-conflict-manual-staged")
-        compose.onNodeWithText("확인").performClick()
+        compose.onNodeWithText("적용하기").performClick()
         SystemClock.sleep(350)
         check(saved == 1 && batch == null && actual != original)
     }
@@ -327,6 +336,35 @@ class LoadingScreensCaptureTest {
         capture("69-conflict-location-cleared")
     }
 
+    @Test fun designConsistencyCardOptions() {
+        compose.setContent { LicensePlannerTheme {
+            CreationFrame(CreationStage.Schedule, title = "정보 카드 스타일 비교", description = "내용과 여백은 같고, 모서리와 테두리만 비교하는 예시예요.",
+                onBack = {}, action = null, toolbarTitle = "디자인 비교", showStages = false, eyebrow = "디자인 선택") {
+                @Composable fun option(title: String, border: Boolean) {
+                    androidx.compose.material3.Text(title, fontSize = androidx.compose.ui.unit.TextUnit.Unspecified,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                    androidx.compose.foundation.layout.Spacer(androidx.compose.ui.Modifier.height(10.dp))
+                    androidx.compose.material3.Surface(shape = androidx.compose.foundation.shape.RoundedCornerShape(if (border) 16.dp else 20.dp),
+                        color = androidx.compose.ui.graphics.Color.White,
+                        border = if (border) androidx.compose.foundation.BorderStroke(1.dp, androidx.compose.ui.graphics.Color(0xFFDCE3DE)) else null) {
+                        androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.fillMaxWidth().padding(18.dp),
+                            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
+                            androidx.compose.material3.Text("전체 학습 진행률", fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                            androidx.compose.material3.Text("실제 42%  ·  예상 50%", color = androidx.compose.ui.graphics.Color(0xFF66736B))
+                            androidx.compose.material3.LinearProgressIndicator(progress = { .42f }, modifier = androidx.compose.ui.Modifier.fillMaxWidth(),
+                                color = androidx.compose.ui.graphics.Color(0xFF2B8A57), trackColor = androidx.compose.ui.graphics.Color(0xFFEAF0EC))
+                            androidx.compose.material3.Text("시험일까지 26일 남았어요.", color = androidx.compose.ui.graphics.Color(0xFF888888))
+                        }
+                    }
+                    androidx.compose.foundation.layout.Spacer(androidx.compose.ui.Modifier.height(22.dp))
+                }
+                option("A · 부드러운 카드  (기존 계획 상세 기준)", false)
+                option("B · 테두리 카드  (정보 구분 강조)", true)
+            }
+        } }
+        capture("106-design-card-style-options")
+    }
+
     @Test fun planDetailExamEditOpensCancelsAndUpdatesTheDateCard() {
         var shown by mutableStateOf(plan.copy(name = "시험일 수정 확인"))
         var editing by mutableStateOf(false)
@@ -352,7 +390,7 @@ class LoadingScreensCaptureTest {
         compose.onNodeWithText("시험일 수정").performClick()
         compose.tapCalendarDate(today.withDayOfMonth(30))
         capture("104-plan-detail-exam-edit-dialog")
-        compose.onNodeWithText("확인").performClick()
+        compose.onNodeWithText("변경하기").performClick()
         SystemClock.sleep(350)
         compose.onNodeWithText("시험일 2026년 12월 30일 수요일").assertIsDisplayed()
         compose.onNodeWithText("D-25").assertIsDisplayed()
@@ -590,7 +628,7 @@ class LoadingScreensCaptureTest {
         compose.onNodeWithText("변경 전").assertIsDisplayed()
         compose.onNodeWithText("변경 후").assertIsDisplayed()
         compose.onNodeWithText("상세 일정 접기").assertIsDisplayed()
-        compose.onNodeWithText("확인").performClick()
+        compose.onNodeWithText("이동하기").performClick()
         compose.onNodeWithText("일 보기에서 조정할까요?").assertIsDisplayed()
         compose.onNodeWithText("취소").performClick()
         compose.onNodeWithText("취소").performClick()
@@ -606,8 +644,8 @@ class LoadingScreensCaptureTest {
         check(!compose.hasVisibleText("이동하는 중…"))
         compose.onNodeWithText("일 보기에서 조정할까요?").assertIsDisplayed()
         capture("89-month-date-only-disabled-for-conflict")
-        compose.onNodeWithText("확인").assertIsEnabled()
-        compose.onNodeWithText("확인").performClick()
+        compose.onNodeWithText("시간 조정하기").assertIsEnabled()
+        compose.onNodeWithText("시간 조정하기").performClick()
         compose.onNodeWithText("학습 시간 조정").assertIsDisplayed()
     }
 
@@ -685,7 +723,7 @@ class LoadingScreensCaptureTest {
             compose.onNodeWithText("미확인·앞으로의 일정 색상 변경").performClick()
             compose.onNodeWithText("#7B61B5 선택").performClick()
             capture("64-schedule-color-picker")
-            compose.onNodeWithText("적용").performClick()
+            compose.onNodeWithText("적용하기").performClick()
             SystemClock.sleep(250)
             check(StudyState.Unknown.color == androidx.compose.ui.graphics.Color(0xFF7B61B5))
             compose.onNodeWithText("뒤로").performClick()
@@ -936,15 +974,18 @@ class LoadingScreensCaptureTest {
         SystemClock.sleep(350)
         check(compose.hasVisibleText(LOADING_SAVED_PLANS))
         val loadingLeft = compose.onNodeWithText(LOADING_SAVED_PLANS).bounds().left
+        val plusBounds = compose.onNodeWithText("빠른 메뉴 열기").bounds(preferClickable = true)
         capture("12-load-bar-collapsed")
         compose.onNodeWithText("빠른 메뉴 열기").performClick()
         SystemClock.sleep(400)
         check(!compose.hasVisibleText(LOADING_SAVED_PLANS))
         check(compose.hasVisibleLabel(LOADING_SAVED_PLANS))
         check(compose.onNodeWithText(LOADING_SAVED_PLANS).bounds().left == loadingLeft)
+        check(compose.onNodeWithText("빠른 메뉴 닫기").bounds(preferClickable = true) == plusBounds)
         capture("13-load-bar-expanded")
         compose.runNow { storage = PlanStorage.Ready }
         SystemClock.sleep(350)
+        check(compose.onNodeWithText("저장된 계획 불러오기 완료").bounds().left == loadingLeft)
         capture("14-load-bar-complete", settle = false)
         SystemClock.sleep(1_900)
         capture("15-load-bar-hidden", settle = false)
@@ -977,6 +1018,27 @@ class LoadingScreensCaptureTest {
         return state
     }
 
+    @Test fun manualViewSwitchCancelsMoveButSameViewAndPagingKeepIt() {
+        val state = openMonthQuestion()
+        compose.onNodeWithText("취소").performClick()
+        compose.onNodeWithText("계획 목록").performClick()
+        compose.onNodeWithText("월 보기, 선택됨").performClick()
+        compose.onNodeWithText("적용하기").assertIsDisplayed()
+        compose.onNodeWithText("다음 달").performClick()
+        compose.onNodeWithText("적용하기").assertIsDisplayed()
+        compose.onNodeWithText("계획 목록").performClick()
+        compose.onNodeWithText("주 보기").performClick()
+        SystemClock.sleep(400)
+        check(state.view == CalendarView.Week)
+        check(!compose.hasVisibleLabel("상세 일정 접기") && !compose.hasVisibleLabel("이동 안내 펼치기"))
+        check(!compose.hasVisibleText("적용하기") && !compose.hasVisibleText("이동하기"))
+        compose.onNodeWithText("계획 목록").performClick()
+        compose.onNodeWithText("월 보기").performClick()
+        SystemClock.sleep(350)
+        check(state.view == CalendarView.Month)
+        check(!compose.hasVisibleText("적용하기") && !compose.hasVisibleText("이동하기"))
+    }
+
     @Test fun dateOnlySaving() {
         openMonthQuestion()
         compose.onNodeWithText("날짜만 이동").performClick()
@@ -986,9 +1048,9 @@ class LoadingScreensCaptureTest {
 
     @Test fun dayCollectionApplying() {
         openMonthQuestion()
-        compose.onNodeWithText("확인").performClick()
+        compose.onNodeWithText("시간 조정하기").performClick()
         compose.onNodeWithText("학습 시간 조정").assertIsDisplayed()
-        compose.onNodeWithText("확인").performClick()
+        compose.onNodeWithText("적용하기").performClick()
         compose.onNodeWithText("적용하는 중…").assertIsDisplayed()
         capture("04-day-edits-applying")
     }
@@ -1024,6 +1086,82 @@ class LoadingScreensCaptureTest {
         check(calls == 2)
     }
 
+    @Test fun searchExplainsScopeClearsQueryAndOpensResult() {
+        val state = state().apply { searchQuery = "함수" }
+        var opened: CalendarEntry? = null
+        compose.setContent { LicensePlannerTheme {
+            CalendarSearchScreen(state, { today }, listOf(plan), emptyMap(), CalendarDisplay.PermissionMissing,
+                onEntry = { opened = it }, onBack = {})
+        } }
+        compose.onNodeWithText("표시 중인 학습 계획의 전체 기간을 검색해요.").assertIsDisplayed()
+        compose.onNodeWithText("검색 결과 1개").assertIsDisplayed()
+        capture("109-search-results-consistent")
+        compose.onNodeWithText("검색어 지우기").performClick()
+        check(state.searchQuery.isEmpty())
+        compose.onNodeWithText("찾을 일정의 제목을 입력해 주세요.").assertIsDisplayed()
+        compose.runOnIdle { state.searchQuery = "존재하지않는제목" }
+        compose.onNodeWithText("검색 결과가 없어요. 다른 검색어를 입력해 주세요.").assertIsDisplayed()
+        compose.runOnIdle { state.searchQuery = "함수" }
+        val entry = calendarSearchEntries(listOf(plan), emptySet(), emptyMap(), CalendarDisplay.PermissionMissing, "함수").single()
+        compose.onNodeWithText(entry.accessibilityLabel()).performClick()
+        check(opened?.id == "study-1")
+    }
+
+    @Test fun addingSessionLocksFieldsUntilSaveFinishes() {
+        var state by mutableStateOf<SessionAddState?>(null)
+        val draft = SessionDraft(1, "함수와 데이터 관리", today.plusDays(1).atTime(19, 0), today.plusDays(1).atTime(20, 0))
+        compose.setContent { LicensePlannerTheme {
+            AddSessionDialog(listOf(plan), draft.start.toLocalDate(), state,
+                { _, _, _ -> }, {}, initial = draft)
+        } }
+        compose.runOnIdle { state = SessionAddState.Sending(draft) }
+        compose.onNodeWithText("차트와 분석").assertIsNotEnabled()
+        compose.onNodeWithText("−").assertIsNotEnabled()
+        compose.onNodeWithText("+").assertIsNotEnabled()
+        compose.onNodeWithText("학습 일정 추가 닫기").assertIsNotEnabled()
+        compose.onNodeWithText("취소").assertIsNotEnabled()
+        compose.onNodeWithText("차트와 분석").performClick()
+        compose.runOnIdle { state = null }
+        compose.onNodeWithText("차트와 분석").assertIsEnabled()
+        compose.onNodeWithText("추가하기").assertIsEnabled()
+        capture("110-session-add-ready")
+    }
+
+    @Test fun moveWarningsShareHeaderAboveTimeComparison() {
+        var timeline by mutableStateOf(false)
+        var problem by mutableStateOf<CalendarMoveProblem?>(null)
+        var progress by mutableStateOf<CalendarMoveProgress?>(null)
+        val entry = calendarEntries(listOf(plan)).first { it.id == "study-1" }
+        val draft = CalendarMoveDraft(entry, entry.start.plusDays(1), timed = true)
+        val state = CalendarMoveState().apply { sheetExpanded = true }
+        compose.setContent { LicensePlannerTheme {
+            CalendarMoveSheet(state, draft, listOf(entry), problem, progress, timeline,
+                {}, {}, {}, {}, {}, {})
+        } }
+        for (timed in listOf(false, true)) {
+            compose.runOnIdle { timeline = timed }
+            for (restriction in CalendarMoveProblem.entries) {
+                compose.runOnIdle { problem = restriction; progress = null }
+                val warning = compose.onNodeWithText(restriction.message).bounds()
+                check(compose.visibleTextCount(restriction.message) == 1)
+                check(warning.top >= compose.onNodeWithText(calendarLongDate(draft.start.toLocalDate())).bounds().bottom)
+                check(warning.bottom <= compose.onNodeWithText("변경 전").bounds().top)
+            }
+            for ((status, message) in listOf(
+                CalendarMoveProgress.ExternalOverlap("휴대폰 일정과 시간이 겹쳐요.") to "휴대폰 일정과 시간이 겹쳐요.",
+                CalendarMoveProgress.Rejected("이 시간으로 옮길 수 없어요.") to "이 시간으로 옮길 수 없어요.",
+                CalendarMoveProgress.Failed("다시 시도해 주세요.") to "일정을 옮기지 못했어요. 다시 시도해 주세요.",
+                CalendarMoveProgress.OutsideWindows to CalendarMoveText.OUTSIDE,
+            )) {
+                compose.runOnIdle { problem = null; progress = status }
+                val warning = compose.onNodeWithText(message).bounds()
+                check(warning.top >= compose.onNodeWithText(calendarLongDate(draft.start.toLocalDate())).bounds().bottom)
+                check(warning.bottom <= compose.onNodeWithText("변경 전").bounds().top)
+            }
+        }
+        capture("112-move-warnings-under-date")
+    }
+
     @Test fun sessionAdding() {
         val state = state()
         val draft = SessionDraft(1, "함수와 데이터 관리", today.plusDays(1).atTime(19, 0), today.plusDays(1).atTime(20, 0))
@@ -1056,7 +1194,7 @@ class LoadingScreensCaptureTest {
         } }
         compose.onNodeWithText("일부").performClick()
         check(saved.isEmpty())
-        compose.onNodeWithText("확인").performClick()
+        compose.onNodeWithText("저장하기").performClick()
         compose.onNodeWithText("학습 진행률 저장 중").assertIsDisplayed()
         check(saved == mapOf((1 to "study-2") to 50))
         capture("16-today-confirm-saving")
@@ -1159,15 +1297,15 @@ class LoadingScreensCaptureTest {
     @Test fun monthMoveFooterStaysVisibleDuringExpansionAndCollapse() {
         monthDragLayout(expanded = false, stopAtMinimal = true)
         val fixedCancel = compose.onNodeWithText("취소").bounds(preferClickable = true)
-        val fixedConfirm = compose.onNodeWithText("확인").bounds(preferClickable = true)
+        val fixedConfirm = compose.onNodeWithText("이동하기").bounds(preferClickable = true)
         fun checkFooterDuring(label: String) {
             compose.onNodeWithText(label).performClick(wait = false)
             repeat(16) {
-                check(compose.hasVisibleText("확인") && compose.hasVisibleText("취소")) {
+                check(compose.hasVisibleText("이동하기") && compose.hasVisibleText("취소")) {
                     "Move actions disappeared during panel resizing"
                 }
                 check(compose.onNodeWithText("취소").bounds(preferClickable = true) == fixedCancel) { "Cancel moved during resizing" }
-                check(compose.onNodeWithText("확인").bounds(preferClickable = true) == fixedConfirm) { "Confirm moved during resizing" }
+                check(compose.onNodeWithText("이동하기").bounds(preferClickable = true) == fixedConfirm) { "Confirm moved during resizing" }
                 SystemClock.sleep(12)
             }
             SystemClock.sleep(150)
@@ -1493,19 +1631,24 @@ class LoadingScreensCaptureTest {
         SystemClock.sleep(650)
         inject(MotionEvent.ACTION_MOVE, bounds.exactCenterX() + 145f, bounds.exactCenterY())
         SystemClock.sleep(450)
-        compose.onNodeWithText((if (samePlanOverlap && !expanded) "같은 시간에 다른 일정이 있어요. " else "") + MONTH_MOVE_DRAG_GUIDANCE).assertIsDisplayed()
-        if (expanded && samePlanOverlap) compose.onNodeWithText("같은 시간에 다른 일정이 있어요.").assertIsDisplayed()
-        capture(if (expanded) "18-month-agenda-during-drag" else "21-month-collapsed-during-drag", settle = false)
-        val otherDuring = compose.onNodeWithText(otherEntry.accessibilityLabel()).bounds()
-        val dateDuring = compose.onNodeWithText("8").bounds()
-        check(kotlin.math.abs(otherBefore.height() - otherDuring.height()) <= 1) { "Month bars changed thickness" }
-        check(kotlin.math.abs(dateBefore.top - dateDuring.top) <= 2) { "Month grid changed height" }
-        check(!compose.hasVisibleText("확인") && !compose.hasVisibleText("취소"))
-        if (expanded) {
-            compose.onNodeWithText("상세 일정 접기").assertIsDisplayed()
-            check(!compose.hasVisibleLabel("이동 안내 펼치기"))
-        } else compose.onNodeWithText("이동 안내 펼치기").assertIsDisplayed()
-        inject(MotionEvent.ACTION_UP, bounds.exactCenterX() + 145f, bounds.exactCenterY())
+        lateinit var otherDuring: android.graphics.Rect
+        lateinit var dateDuring: android.graphics.Rect
+        try {
+            compose.onNodeWithText(if (samePlanOverlap) "같은 시간에 다른 일정이 있어요." else MONTH_MOVE_DRAG_GUIDANCE).assertIsDisplayed()
+            if (expanded && samePlanOverlap) compose.onNodeWithText("같은 시간에 다른 일정이 있어요.").assertIsDisplayed()
+            capture(if (expanded) "18-month-agenda-during-drag" else "21-month-collapsed-during-drag", settle = false)
+            otherDuring = compose.onNodeWithText(otherEntry.accessibilityLabel()).bounds()
+            dateDuring = compose.onNodeWithText("8").bounds()
+            check(kotlin.math.abs(otherBefore.height() - otherDuring.height()) <= 1) { "Month bars changed thickness" }
+            check(kotlin.math.abs(dateBefore.top - dateDuring.top) <= 2) { "Month grid changed height" }
+            check(!compose.hasVisibleText("이동하기") && !compose.hasVisibleText("취소"))
+            if (expanded) {
+                compose.onNodeWithText("상세 일정 접기").assertIsDisplayed()
+                check(!compose.hasVisibleLabel("이동 안내 펼치기"))
+            } else compose.onNodeWithText("이동 안내 펼치기").assertIsDisplayed()
+        } finally {
+            inject(MotionEvent.ACTION_UP, bounds.exactCenterX() + 145f, bounds.exactCenterY())
+        }
         SystemClock.sleep(400)
         if (expanded) {
             check(!compose.hasVisibleText(MONTH_MOVE_DROP_GUIDANCE))
@@ -1519,7 +1662,7 @@ class LoadingScreensCaptureTest {
         check(kotlin.math.abs(compose.onNodeWithText("8").bounds().top - dateDuring.top) <= 2) { "Month grid resized on drop" }
         check(kotlin.math.abs(compose.onNodeWithText(otherEntry.accessibilityLabel()).bounds().height() - otherDuring.height()) <= 1) { "Event changed thickness on drop" }
         capture(if (expanded) "19-month-agenda-after-drop" else "22-month-collapsed-after-drop")
-        compose.onNodeWithText("확인").assertIsDisplayed()
+        compose.onNodeWithText("이동하기").assertIsDisplayed()
         compose.onNodeWithText("취소").assertIsDisplayed()
         if (!expanded) {
             if (stopAtMinimal) return compose.onNodeWithText("이동 안내 펼치기").bounds().top
@@ -1528,7 +1671,7 @@ class LoadingScreensCaptureTest {
         } else check(!compose.hasVisibleLabel("이동 안내 펼치기"))
         val expandedTop = compose.onNodeWithText("상세 일정 접기").bounds().top
         capture(if (expanded) "23-month-expanded-from-open" else "24-month-expanded-from-closed")
-        compose.onNodeWithText("확인").performClick()
+        compose.onNodeWithText("이동하기").performClick()
         compose.onNodeWithText("일 보기에서 조정할까요?").assertIsDisplayed()
         return expandedTop
     }

@@ -1,5 +1,8 @@
 package com.swpp.licenseplanner.ui.screens
 
+import com.swpp.licenseplanner.ui.theme.UiColors
+import com.swpp.licenseplanner.ui.theme.UiMetrics
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -16,10 +19,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /** Line icons of calendar-prototype, drawn on its 24-unit grid with a 1.8 stroke. */
-internal enum class CalendarIcon { Menu, Prev, Next, Search, Help, Alert, Back, Calendar, CalendarCheck, Edit, Trash, Clock, Palette, Settings, Comment }
+internal enum class CalendarIcon { Menu, Prev, Next, Search, Help, Alert, Back, Calendar, CalendarCheck, Edit, Trash, Clock, Palette, Settings, Comment, Close }
 
 @Composable
-internal fun CalendarIconGlyph(icon: CalendarIcon, color: Color = Color(0xFF202124), size: Dp = 23.dp, modifier: Modifier = Modifier) {
+internal fun CalendarIconGlyph(icon: CalendarIcon, color: Color = UiColors.Ink, size: Dp = UiMetrics.IconSize, modifier: Modifier = Modifier) {
     Canvas(modifier.size(size)) {
         val unit = this.size.width / 24f
         val stroke = Stroke(width = 1.8f * unit, cap = StrokeCap.Round, join = StrokeJoin.Round)
@@ -32,6 +35,10 @@ internal fun CalendarIconGlyph(icon: CalendarIcon, color: Color = Color(0xFF2021
             drawPath(path, color, style = stroke)
         }
         when (icon) {
+            CalendarIcon.Close -> {
+                line(6f to 6f, 18f to 18f)
+                line(18f to 6f, 6f to 18f)
+            }
             CalendarIcon.Comment -> {
                 line(4f to 4f, 20f to 4f, 20f to 17f, 10f to 17f, 4f to 21f, 4f to 4f)
                 line(8f to 9f, 16f to 9f)

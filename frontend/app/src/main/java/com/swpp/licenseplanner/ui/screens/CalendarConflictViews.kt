@@ -1,5 +1,7 @@
 package com.swpp.licenseplanner.ui.screens
 
+import com.swpp.licenseplanner.ui.theme.UiMetrics
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
@@ -64,14 +66,12 @@ internal fun CalendarConflictList(conflicts: List<CalendarConflict>, onLocate: (
         Surface(shape = RoundedCornerShape(22.dp), color = Color.White, modifier = Modifier.testTag("calendar-conflict-list")) {
             Column(Modifier.padding(start = 22.dp, end = 22.dp, top = 20.dp, bottom = 16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("충돌 일정", Modifier.weight(1f), fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF202124))
-                    Box(Modifier.size(36.dp).clip(CircleShape).clickable(onClick = onClose)
+                    Text("충돌 일정", Modifier.weight(1f), fontSize = UiMetrics.DialogTitle, fontWeight = FontWeight.SemiBold, color = Color(0xFF202124))
+                    Box(Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onClose)
                         .semantics { contentDescription = "충돌 일정 닫기" }, contentAlignment = Alignment.Center) {
-                        Text("×", fontSize = 24.sp, color = Color(0xFF777777))
+                        CalendarIconGlyph(CalendarIcon.Close, Color(0xFF777777))
                     }
                 }
-                Text("활성화된 계획에서 시간이 겹치는 일정이에요.", Modifier.padding(top = 4.dp, bottom = 6.dp),
-                    fontSize = 12.sp, color = Color(0xFF777777))
                 Column(Modifier.weight(1f, fill = false).heightIn(max = 420.dp).verticalScroll(scrollState)) {
                     if (conflicts.isEmpty()) Text("지금은 충돌 일정이 없어요.", Modifier.padding(vertical = 18.dp),
                         fontSize = 13.sp, color = Color(0xFF999999))
@@ -143,27 +143,27 @@ internal fun ConflictBatchSheet(state: com.swpp.licenseplanner.ui.ConflictBatchS
     }
     CalendarPanelSurface(Modifier.fillMaxWidth(), color = Color.White, shadowElevation = 10.dp,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)) {
-        Column(Modifier.calendarPanelNavigationPadding().then(gesture).padding(horizontal = 20.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.calendarPanelNavigationPadding().then(gesture).padding(start = UiMetrics.PageInset, end = UiMetrics.PageInset, top = 18.dp, bottom = UiMetrics.PreviewActionBottomInset), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).clickable { onExpandedChange(!expanded) }
                 .semantics { contentDescription = if (expanded) "자동 수정 미리보기 접기" else "자동 수정 미리보기 펼치기" }
                 .padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("충돌 일정 자동 수정 미리보기", Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                Text(if (expanded) "접기" else "펼치기", fontSize = 11.sp, color = Color(0xFF52705D))
+                Text("충돌 일정 자동 수정 미리보기", Modifier.weight(1f), fontSize = UiMetrics.PreviewTitle, lineHeight = UiMetrics.PreviewTitleLine, letterSpacing = (-0.5).sp, fontWeight = FontWeight.SemiBold)
+                Text(if (expanded) "접기" else "펼치기", fontSize = UiMetrics.PreviewBody, lineHeight = UiMetrics.PreviewBodyLine, color = Color(0xFF52705D))
             }
             Text("${state.edits.size}개 일정 · ${state.edits.map { it.ordinal }.distinct().size}개 계획 수정 예정",
-                fontSize = 12.sp, color = Color(0xFF52705D))
-            if (!expanded && state.unresolved.isNotEmpty()) Text("남은 충돌 ${state.unresolved.size}개 · 펼쳐서 직접 조정할 일정을 확인하세요.", fontSize = 11.sp, color = ConflictRed)
-            if (!expanded && state.error != null) Text(state.error, fontSize = 11.sp, color = ConflictRed)
+                fontSize = UiMetrics.PreviewBody, lineHeight = UiMetrics.PreviewBodyLine, color = Color(0xFF52705D))
+            if (!expanded && state.unresolved.isNotEmpty()) Text("남은 충돌 ${state.unresolved.size}개 · 펼쳐서 직접 조정할 일정을 확인하세요.", fontSize = UiMetrics.PreviewBody, lineHeight = UiMetrics.PreviewBodyLine, color = ConflictRed)
+            if (!expanded && state.error != null) Text(state.error, fontSize = UiMetrics.PreviewBody, lineHeight = UiMetrics.PreviewBodyLine, color = ConflictRed)
             AnimatedVisibility(expanded, enter = expandVertically(if (LocalCalendarBottomContainer.current) androidx.compose.animation.core.snap() else tween(280)) + fadeIn(tween(180)),
                 exit = shrinkVertically(if (LocalCalendarBottomContainer.current) androidx.compose.animation.core.snap() else tween(280)) + fadeOut(tween(140))) {
             Column(Modifier.fillMaxWidth().then(if (LocalCalendarBottomContainer.current) Modifier else Modifier.animateContentSize(tween(280))), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (state.related > 0) Text("학습 시간 유지를 위해 관련 일정 ${state.related}개도 함께 조정해요.", fontSize = 11.sp, color = Color(0xFF777777))
+            if (state.related > 0) Text("학습 시간 유지를 위해 관련 일정 ${state.related}개도 함께 조정해요.", fontSize = UiMetrics.PreviewBody, lineHeight = UiMetrics.PreviewBodyLine, color = Color(0xFF777777))
             if (state.unresolved.isNotEmpty()) Text("미리보기에 충돌 일정 ${state.unresolved.size}개가 남아 있어요. 아래 일정을 눌러 확인하고, 달력에서 길게 눌러 직접 조정해 주세요. 이미 시작한 미기록 일정은 학습 기록을 먼저 확인해 주세요.",
-                fontSize = 11.sp, lineHeight = 17.sp, color = ConflictRed)
-            Text(state.error ?: "일정을 길게 눌러 직접 조정할 수 있어요. 이동 확인도 미리보기에만 반영되고, 아래 마지막 ‘확인’ 전까지 실제 일정과 기록은 바뀌지 않아요.",
-                fontSize = 11.sp, lineHeight = 17.sp, color = if (state.error == null) Color(0xFF888888) else Color(0xFFB44A54))
+                fontSize = UiMetrics.PreviewBody, lineHeight = UiMetrics.PreviewBodyLine, color = ConflictRed)
+            Text(state.error ?: "일정을 길게 눌러 직접 조정할 수 있어요. 이동 확인도 미리보기에만 반영되고, 아래 마지막 ‘적용하기’ 전까지 실제 일정과 기록은 바뀌지 않아요.",
+                fontSize = UiMetrics.PreviewBody, lineHeight = UiMetrics.PreviewBodyLine, color = if (state.error == null) Color(0xFF888888) else Color(0xFFB44A54))
             Text("변경 내용 ${if (detailsExpanded) "접기" else "보기"}", Modifier.clip(RoundedCornerShape(6.dp)).clickable { detailsExpanded = !detailsExpanded }
-                .padding(vertical = 5.dp), fontSize = 12.sp, color = Color(0xFF2B8A57))
+                .padding(vertical = 5.dp), fontSize = UiMetrics.PreviewBody, lineHeight = UiMetrics.PreviewBodyLine, color = Color(0xFF2B8A57))
             if (detailsExpanded) Column(Modifier.heightIn(max = 180.dp).verticalScroll(detailsScroll)) {
                 state.unresolved.forEach { (ordinal, id) ->
                     val plan = state.sources.firstOrNull { it.ordinal == ordinal }
@@ -173,7 +173,7 @@ internal fun ConflictBatchSheet(state: com.swpp.licenseplanner.ui.ConflictBatchS
                     Text("직접 조정 필요 · ${row?.topic.orEmpty()} · ${plan?.displayName.orEmpty()}\n${start?.let { "${monthDay(it.toLocalDate())} ${it.toLocalTime()}" }.orEmpty()}",
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).clickable(enabled = start != null) {
                             start?.let { onLocate(com.swpp.licenseplanner.domain.CalendarTimeEdit(ordinal, id, it)) }
-                        }.padding(vertical = 8.dp), fontSize = 11.sp, lineHeight = 18.sp, color = ConflictRed)
+                        }.padding(vertical = 8.dp), fontSize = UiMetrics.PreviewBody, lineHeight = UiMetrics.PreviewBodyLine, color = ConflictRed)
                 }
                 state.edits.sortedBy { it.start }.forEach { edit ->
                     val plan = state.sources.firstOrNull { it.ordinal == edit.ordinal }
@@ -181,18 +181,18 @@ internal fun ConflictBatchSheet(state: com.swpp.licenseplanner.ui.ConflictBatchS
                     val old = row?.startDate?.let(com.swpp.licenseplanner.domain.WireDateTime::parseOrNull)
                     Text("${row?.topic.orEmpty()} · ${plan?.displayName.orEmpty()}\n${old?.let { "${monthDay(it.toLocalDate())} ${it.toLocalTime()}" }.orEmpty()} → ${monthDay(edit.start.toLocalDate())} ${edit.start.toLocalTime()}",
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).clickable { onLocate(edit) }.padding(vertical = 8.dp),
-                        fontSize = 11.sp, lineHeight = 18.sp)
+                        fontSize = UiMetrics.PreviewBody, lineHeight = UiMetrics.PreviewBodyLine)
                 }
             }
-            if (state.unresolved.isNotEmpty() && state.edits.isNotEmpty()) Text("확인하면 변경 예정 ${state.edits.size}개만 적용해요. 남은 충돌 일정은 원래 위치를 유지해요.", fontSize = 10.sp, lineHeight = 15.sp, color = Color(0xFF777777))
+            if (state.unresolved.isNotEmpty() && state.edits.isNotEmpty()) Text("적용하면 변경 예정 ${state.edits.size}개만 적용해요. 남은 충돌 일정은 원래 위치를 유지해요.", fontSize = UiMetrics.PreviewBody, lineHeight = UiMetrics.PreviewBodyLine, color = Color(0xFF777777))
             }
             }
-            if (state.needsRebuild) TextButton(onClick = onRetry) { Text("다시 계산") }
+            if (state.needsRebuild) TextButton(onClick = onRetry) { Text("다시 계산", fontSize = UiMetrics.PreviewActionLabel) }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 FlatButton(if (state.applied > 0) "닫기" else "취소", Modifier.weight(1f), Color(0xFFEEEEF1), Color(0xFF202124),
-                    enabled = !state.applying, onClick = onCancel)
-                FlatButton(if (state.applying) "저장하는 중…" else "확인", Modifier.weight(1f), Color(0xFF2B8A57), Color.White,
-                    enabled = !state.applying && !state.needsRebuild && state.edits.isNotEmpty(), busy = state.applying, onClick = onConfirm)
+                    enabled = !state.applying, minimumHeight = UiMetrics.PreviewActionHeight, labelSize = UiMetrics.PreviewActionLabel, onClick = onCancel)
+                FlatButton(if (state.applying) "저장하는 중…" else "적용하기", Modifier.weight(1f), Color(0xFF2B8A57), Color.White,
+                    enabled = !state.applying && !state.needsRebuild && state.edits.isNotEmpty(), busy = state.applying, minimumHeight = UiMetrics.PreviewActionHeight, labelSize = UiMetrics.PreviewActionLabel, onClick = onConfirm)
             }
         }
     }
@@ -216,7 +216,7 @@ internal fun ConflictReturnNotice(
                 fontWeight = FontWeight.SemiBold, color = Color(0xFF357548))
         }
         Box(Modifier.size(44.dp).clickable(onClick = onDismiss).semantics { contentDescription = "돌아가기 안내 닫기" },
-            contentAlignment = Alignment.Center) { Text("×", fontSize = 20.sp, color = Color(0xFF357548)) }
+            contentAlignment = Alignment.Center) { CalendarIconGlyph(CalendarIcon.Close, Color(0xFF357548), 20.dp) }
     }
 }
 
@@ -243,6 +243,6 @@ internal fun HomeCalendarNotice(failure: com.swpp.licenseplanner.data.CalendarRe
             .clickable(enabled = enabled, role = Role.Button, onClick = onCheck).padding(horizontal = 11.dp, vertical = 6.dp),
             fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (enabled) Color.White else Color(0xFFA0A0A6))
         Box(Modifier.size(40.dp).clickable { dismissed = true }.semantics { contentDescription = "안내 닫기" },
-            contentAlignment = Alignment.Center) { Text("×", fontSize = 18.sp, color = Color(0xFF52685A)) }
+            contentAlignment = Alignment.Center) { CalendarIconGlyph(CalendarIcon.Close, Color(0xFF52685A), 18.dp) }
     }
 }

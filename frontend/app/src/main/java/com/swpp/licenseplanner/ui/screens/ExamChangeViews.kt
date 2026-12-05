@@ -1,10 +1,15 @@
 package com.swpp.licenseplanner.ui.screens
 
+import com.swpp.licenseplanner.ui.theme.UiColors
+import com.swpp.licenseplanner.ui.theme.UiMetrics
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -45,8 +50,8 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 
-private val ExamGreen = Color(0xFF2B8A57)
-private val ExamInk = Color(0xFF202124)
+private val ExamGreen = UiColors.Action
+private val ExamInk = UiColors.Ink
 private val ExamMuted = Color(0xFF777777)
 
 /** Said when the new exam leaves sessions with no remaining study time after it. */
@@ -93,9 +98,12 @@ internal fun ExamDateDialog(
         Surface(Modifier.padding(horizontal = 16.dp).fillMaxWidth(), shape = RoundedCornerShape(24.dp), color = Color.White) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 22.dp)) {
                 Row(Modifier.padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("시험일 변경", Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = ExamInk)
-                    Text("×", Modifier.clip(RoundedCornerShape(12.dp)).clickable(enabled = !busy, role = Role.Button, onClick = onCancel)
-                        .padding(horizontal = 8.dp), fontSize = 26.sp, color = ExamMuted)
+                    Text("시험일 변경", Modifier.weight(1f), fontSize = UiMetrics.DialogTitle, fontWeight = FontWeight.SemiBold, color = ExamInk)
+                    Box(Modifier.size(UiMetrics.IconTarget).clip(RoundedCornerShape(UiMetrics.ControlRadius))
+                        .clickable(enabled = !busy, role = Role.Button, onClick = onCancel)
+                        .semantics { contentDescription = "시험일 변경 닫기" }, contentAlignment = Alignment.Center) {
+                        CalendarIconGlyph(CalendarIcon.Close, if (busy) UiColors.DisabledInk else ExamMuted)
+                    }
                 }
                 Text("지금 시험일 ${calendarLongDate(current)}", Modifier.padding(horizontal = 24.dp, vertical = 6.dp),
                     fontSize = 12.sp, color = Color(0xFF888888))
@@ -109,7 +117,7 @@ internal fun ExamDateDialog(
                 Row(Modifier.padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     FlatButton("취소", Modifier.weight(1f), Color(0xFFEEEEF1), ExamInk, enabled = !busy, onClick = onCancel)
                     val ready = pick is ExamPick.Ready && !busy
-                    FlatButton(if (busy) "확인하는 중…" else if ((pick as? ExamPick.Ready)?.beyond?.let { it > 0 } == true) "변경 예정 보기" else "확인",
+                    FlatButton(if (busy) "확인하는 중…" else if ((pick as? ExamPick.Ready)?.beyond?.let { it > 0 } == true) "변경 예정 보기" else "변경하기",
                         Modifier.weight(1f), ExamGreen, Color.White, enabled = ready, busy = busy) { picked?.let(onConfirm) }
                 }
             }
@@ -119,14 +127,16 @@ internal fun ExamDateDialog(
 
 @Composable
 internal fun FlatButton(
-    text: String, modifier: Modifier, fill: Color, content: Color, enabled: Boolean, busy: Boolean = false, onClick: () -> Unit,
+    text: String, modifier: Modifier, fill: Color, content: Color, enabled: Boolean, busy: Boolean = false,
+    minimumHeight: androidx.compose.ui.unit.Dp = UiMetrics.ButtonHeight,
+    labelSize: androidx.compose.ui.unit.TextUnit = 14.sp, onClick: () -> Unit,
 ) {
-    Box(modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
-        .background(if (enabled || busy) fill else Color(0xFFE5E5E8))
-        .clickable(enabled = enabled, role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
+    Box(modifier.heightIn(min = minimumHeight).clip(RoundedCornerShape(12.dp))
+        .background(if (enabled || busy) fill else UiColors.DisabledSurface)
+        .clickable(enabled = enabled && !busy, role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (busy) { CircularProgressIndicator(Modifier.size(15.dp), color = content, strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)) }
-            Text(text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (enabled || busy) content else Color(0xFFA0A0A6))
+            Text(text, fontSize = labelSize, fontWeight = FontWeight.SemiBold, color = if (enabled || busy) content else UiColors.DisabledInk)
         }
     }
 }
@@ -162,30 +172,30 @@ internal class CalendarExamPreview(
 internal fun ExamPreviewSheet(preview: CalendarExamPreview) {
     CalendarPanelSurface(Modifier.fillMaxWidth().testTag("exam-preview-sheet"), shape = RoundedCornerShape(topStart = 25.dp, topEnd = 25.dp),
         color = Color.White, shadowElevation = 14.dp) {
-        Column(Modifier.calendarPanelNavigationPadding().padding(start = 23.dp, end = 23.dp, top = 18.dp, bottom = 14.dp)) {
+        Column(Modifier.calendarPanelNavigationPadding().padding(start = UiMetrics.PageInset, end = UiMetrics.PageInset, top = 18.dp, bottom = UiMetrics.PreviewActionBottomInset)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(preview.eyebrow ?: if (preview.remaining) "남은 공부 다시 배치 미리보기" else "시험일 변경 미리보기", Modifier.weight(1f), fontSize = 11.sp,
+                Text(preview.eyebrow ?: if (preview.remaining) "남은 공부 다시 배치 미리보기" else "시험일 변경 미리보기", Modifier.weight(1f), fontSize = UiMetrics.PreviewCaption, lineHeight = UiMetrics.PreviewCaptionLine,
                     color = ExamGreen, fontWeight = FontWeight.SemiBold)
             }
             if (!preview.remaining) Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 ExamDateBox("변경 전 시험일", preview.before, Modifier.weight(1f), Color(0xFFF5F5F7), Color(0xFFE8E8EB))
                 Text("→", Modifier.padding(horizontal = 10.dp), fontSize = 16.sp, color = ExamMuted)
                 ExamDateBox("변경 후 시험일", preview.after, Modifier.weight(1f), Color(0xFFEDF6F0), Color(0xFFBDD7C5))
-            } else Text("시험일 ${calendarLongDate(preview.after)}까지", Modifier.padding(top = 6.dp), fontSize = 17.sp,
+            } else Text("시험일 ${calendarLongDate(preview.after)}까지", Modifier.padding(top = 4.dp), fontSize = UiMetrics.PreviewTitle, lineHeight = UiMetrics.PreviewTitleLine, letterSpacing = (-0.5).sp,
                 fontWeight = FontWeight.SemiBold, color = ExamInk)
             val pieces = if (preview.placed.size != preview.moved) " 일정 ${preview.placed.size}개로" else ""
             Text((preview.summary ?: if (preview.remaining) "남은 공부가 있는 일정 ${preview.moved}개를$pieces 지금부터 다시 배치해요."
                 else "새 시험일 뒤의 학습 일정 ${preview.moved}개를$pieces 다시 배치해요.") +
                 (if (preview.shortened > 0) " 30분보다 짧아지는 일정 ${preview.shortened}개가 있어요." else ""),
-                Modifier.padding(top = 12.dp), fontSize = 12.sp, lineHeight = 19.sp, color = Color(0xFF555555))
-            if (preview.kept > 0) Text(ExamKeptNotice, Modifier.padding(top = 4.dp).testTag("exam-kept-notice"), fontSize = 12.sp,
-                lineHeight = 19.sp, color = Color(0xFF555555))
+                Modifier.padding(top = 12.dp), fontSize = UiMetrics.PreviewBody, lineHeight = UiMetrics.PreviewBodyLine, color = Color(0xFF555555))
+            if (preview.kept > 0) Text(ExamKeptNotice, Modifier.padding(top = 4.dp).testTag("exam-kept-notice"), fontSize = UiMetrics.PreviewBody,
+                lineHeight = UiMetrics.PreviewBodyLine, color = Color(0xFF555555))
             Text("깜빡이는 일정이 바뀔 자리예요. ${preview.applyLabel}를 눌러야 실제 일정이 바뀝니다.", Modifier.padding(top = 4.dp),
-                fontSize = 11.sp, lineHeight = 18.sp, color = Color(0xFF999999))
-            Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                FlatButton(preview.cancelLabel, Modifier.weight(1f), Color(0xFFEEEEF1), ExamInk, enabled = !preview.saving, onClick = preview.onCancel)
+                fontSize = UiMetrics.PreviewBody, lineHeight = UiMetrics.PreviewBodyLine, color = Color(0xFF999999))
+            Row(Modifier.padding(top = UiMetrics.PreviewActionTopInset), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                FlatButton(preview.cancelLabel, Modifier.weight(1f), Color(0xFFEEEEF1), ExamInk, enabled = !preview.saving, minimumHeight = UiMetrics.PreviewActionHeight, labelSize = UiMetrics.PreviewActionLabel, onClick = preview.onCancel)
                 FlatButton(if (preview.saving) "적용하는 중…" else preview.applyLabel, Modifier.weight(1f), ExamGreen, Color.White,
-                    enabled = !preview.saving, busy = preview.saving, onClick = preview.onApply)
+                    enabled = !preview.saving, busy = preview.saving, minimumHeight = UiMetrics.PreviewActionHeight, labelSize = UiMetrics.PreviewActionLabel, onClick = preview.onApply)
             }
         }
     }
@@ -248,21 +258,21 @@ internal class CalendarNewPlanPreview(
 internal fun NewPlanSheet(preview: CalendarNewPlanPreview) {
     CalendarPanelSurface(Modifier.fillMaxWidth().testTag("new-plan-sheet"), shape = RoundedCornerShape(topStart = 25.dp, topEnd = 25.dp),
         color = Color.White, shadowElevation = 14.dp) {
-        Column(Modifier.calendarPanelNavigationPadding().padding(start = 23.dp, end = 23.dp, top = 18.dp, bottom = 14.dp)) {
-            Text("새 학습 계획 미리보기", fontSize = 11.sp, color = ExamGreen, fontWeight = FontWeight.SemiBold)
-            Text("${com.swpp.licenseplanner.domain.CERTIFICATION_NAME} · ${preview.name}", Modifier.padding(top = 6.dp),
-                fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = ExamInk)
+        Column(Modifier.calendarPanelNavigationPadding().padding(start = UiMetrics.PageInset, end = UiMetrics.PageInset, top = 18.dp, bottom = UiMetrics.PreviewActionBottomInset)) {
+            Text("새 학습 계획 미리보기", fontSize = UiMetrics.PreviewCaption, lineHeight = UiMetrics.PreviewCaptionLine, color = ExamGreen, fontWeight = FontWeight.SemiBold)
+            Text("${com.swpp.licenseplanner.domain.CERTIFICATION_NAME} · ${preview.name}", Modifier.padding(top = 4.dp),
+                fontSize = UiMetrics.PreviewTitle, lineHeight = UiMetrics.PreviewTitleLine, letterSpacing = (-0.5).sp, fontWeight = FontWeight.SemiBold, color = ExamInk)
             val period = listOfNotNull(preview.first, preview.exam).takeIf { it.size == 2 }
                 ?.let { (from, to) -> " · ${from.monthValue}월 ${from.dayOfMonth}일 – 시험일 ${to.monthValue}월 ${to.dayOfMonth}일" }.orEmpty()
             Text("학습 일정 ${preview.sessions}개 · 총 ${com.swpp.licenseplanner.domain.PlanGrouping.formatDuration(preview.minutes)}$period",
-                Modifier.padding(top = 8.dp), fontSize = 12.sp, lineHeight = 19.sp, color = Color(0xFF555555))
+                Modifier.padding(top = 8.dp), fontSize = UiMetrics.PreviewBody, lineHeight = UiMetrics.PreviewBodyLine, color = Color(0xFF555555))
             Text("깜빡이는 일정이 새로 만든 계획이에요. 이전 단계로 돌아가 요약을 다시 확인하거나 확정할 수 있어요.",
-                Modifier.padding(top = 4.dp), fontSize = 11.sp, lineHeight = 18.sp, color = Color(0xFF999999))
-            if (preview.error != null) Text(preview.error, Modifier.padding(top = 6.dp), fontSize = 12.sp, color = Color(0xFFC23039))
-            Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Modifier.padding(top = 4.dp), fontSize = UiMetrics.PreviewBody, lineHeight = UiMetrics.PreviewBodyLine, color = Color(0xFF999999))
+            if (preview.error != null) Text(preview.error, Modifier.padding(top = 4.dp), fontSize = UiMetrics.PreviewBody, lineHeight = UiMetrics.PreviewBodyLine, color = Color(0xFFC23039))
+            Row(Modifier.padding(top = UiMetrics.PreviewActionTopInset), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 FlatButton("이전 단계", Modifier.weight(1f), Color(0xFFEEEEF1), ExamInk, enabled = !preview.deleting,
-                    onClick = preview.onBack ?: preview.onConfirm)
-                FlatButton("확정", Modifier.weight(1f), ExamGreen, Color.White, enabled = !preview.deleting, onClick = preview.onConfirm)
+                    minimumHeight = UiMetrics.PreviewActionHeight, labelSize = UiMetrics.PreviewActionLabel, onClick = preview.onBack ?: preview.onConfirm)
+                FlatButton("확정", Modifier.weight(1f), ExamGreen, Color.White, enabled = !preview.deleting, minimumHeight = UiMetrics.PreviewActionHeight, labelSize = UiMetrics.PreviewActionLabel, onClick = preview.onConfirm)
             }
         }
     }

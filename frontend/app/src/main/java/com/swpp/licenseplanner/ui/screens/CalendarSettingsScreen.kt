@@ -1,5 +1,7 @@
 package com.swpp.licenseplanner.ui.screens
 
+import com.swpp.licenseplanner.ui.theme.UiMetrics
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -22,10 +24,10 @@ internal fun CalendarSettingsScreen(display: CalendarDisplay, onBack: () -> Unit
     onRetrySync: () -> Unit = {}, onSyncPermission: () -> Unit = {},
     onColorChange: (com.swpp.licenseplanner.ui.theme.ScheduleColor, Long) -> Unit = { _, _ -> }, onResetColors: () -> Unit = {}) {
     BackHandler(onBack = onBack)
-    CreationFrame(CreationStage.Schedule, title = "캘린더", description = "휴대폰 캘린더와 앱의 연결을 관리해요.",
+    CreationFrame(CreationStage.Schedule, title = "캘린더", description = null,
         onBack = onBack, action = null, toolbarTitle = "설정", showStages = false, eyebrow = "앱 설정") {
         Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White).padding(18.dp),
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(UiMetrics.CardRadius)).background(Color.White).padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text("캘린더 동기화", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = CreationInk)
             Text("휴대폰 일정을 다시 불러오고 학습 일정과 겹치는지 확인해요.", fontSize = 12.sp,
@@ -39,7 +41,8 @@ internal fun CalendarSettingsScreen(display: CalendarDisplay, onBack: () -> Unit
             CreationButton(if (display == CalendarDisplay.Loading) "동기화 중…" else "캘린더 동기화",
                 Modifier.fillMaxWidth(), CreationGreen, Color.White, display != CalendarDisplay.Loading,
                 busy = display == CalendarDisplay.Loading, onClick = onRefresh)
-            OutlinedButton(onClick = onPermissions, modifier = Modifier.fillMaxWidth()) { Text("캘린더 권한 설정") }
+            OutlinedButton(onClick = onPermissions, modifier = Modifier.fillMaxWidth().heightIn(min = UiMetrics.ButtonHeight),
+                shape = RoundedCornerShape(UiMetrics.ControlRadius)) { Text("캘린더 권한 설정", fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
         }
         ScheduleColorSettings(onColorChange, onResetColors)
         }

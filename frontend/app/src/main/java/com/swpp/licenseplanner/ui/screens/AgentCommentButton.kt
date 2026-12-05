@@ -1,5 +1,7 @@
 package com.swpp.licenseplanner.ui.screens
 
+import com.swpp.licenseplanner.ui.theme.UiMetrics
+
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -55,10 +57,10 @@ internal fun AgentCommentButton(summary: String?, enabled: Boolean = true, waiti
         Surface(shape = RoundedCornerShape(24.dp), color = Color.White) {
             Column(Modifier.fillMaxWidth().padding(22.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("AI 코멘트", Modifier.weight(1f), fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
-                    Box(Modifier.size(40.dp).clip(CircleShape).clickable { showing = false }
+                    Text("AI 코멘트", Modifier.weight(1f), fontSize = UiMetrics.DialogTitle, fontWeight = FontWeight.SemiBold)
+                    Box(Modifier.size(44.dp).clip(CircleShape).clickable { showing = false }
                         .semantics { contentDescription = "AI 코멘트 닫기" }, contentAlignment = Alignment.Center) {
-                        Text("×", fontSize = 26.sp, color = Color(0xFF777777))
+                        CalendarIconGlyph(CalendarIcon.Close, Color(0xFF777777))
                     }
                 }
                 Box(Modifier.fillMaxWidth().heightIn(max = maxBody).drawWithContent {

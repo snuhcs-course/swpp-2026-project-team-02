@@ -29,6 +29,7 @@ import com.swpp.licenseplanner.domain.SessionPlan
 import com.swpp.licenseplanner.domain.WireDateTime
 import com.swpp.licenseplanner.domain.PlanStats
 import java.time.LocalDate
+import com.swpp.licenseplanner.ui.theme.UiMetrics
 
 /** Read-only generation result, before the learner opens the existing calendar preview. */
 @Composable
@@ -54,10 +55,10 @@ internal fun GeneratedPlanSummaryScreen(plan: SessionPlan, onBack: () -> Unit, o
 
     CreationFrame(stage = CreationStage.Schedule, toolbarTitle = "학습 계획 생성하기",
         stageLabels = listOf("선호 시간 설정", "학습 계획 요약", "일정 미리보기"), stageIndex = 1, title = plan.displayName,
-        description = "선호 시간에 맞춰 배정한 학습 계획을 확인해 주세요.", onBack = requestBack, scrollState = scrollState,
+        description = null, onBack = requestBack, scrollState = scrollState,
         aboveAction = { AgentCommentButton(plan.current.agentSummary, enabled = !deleting) }, navigationEnabled = !deleting,
         action = CreationAction("일정 미리보기", enabled = !deleting, onClick = onPreview, secondary = "이전 단계" to requestBack, secondaryEnabled = !deleting,
-            note = "다음 화면에서 주 보기로 날짜와 시간을 확인할 수 있어요.")) {
+            note = null)) {
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             SummaryCard {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -100,7 +101,7 @@ internal fun GeneratedPlanSummaryScreen(plan: SessionPlan, onBack: () -> Unit, o
 
 @Composable
 private fun SummaryCard(content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White).padding(18.dp),
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(UiMetrics.CardRadius)).background(Color.White).padding(UiMetrics.PageInset),
         verticalArrangement = Arrangement.spacedBy(16.dp), content = content)
 }
 

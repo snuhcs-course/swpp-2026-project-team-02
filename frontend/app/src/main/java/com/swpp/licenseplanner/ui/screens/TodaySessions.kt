@@ -1,5 +1,7 @@
 package com.swpp.licenseplanner.ui.screens
 
+import com.swpp.licenseplanner.ui.theme.UiMetrics
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -80,12 +82,14 @@ internal fun TodaySessionsDialog(
         Surface(Modifier.padding(horizontal = 18.dp).fillMaxWidth(), shape = RoundedCornerShape(24.dp), color = Color.White) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(24.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("오늘의 일정", Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF202124))
-                    Text("×", Modifier.clip(RoundedCornerShape(12.dp)).clickable(enabled = !saving, onClick = onClose).padding(horizontal = 8.dp)
-                        .semantics { contentDescription = "오늘의 일정 닫기" }, fontSize = 26.sp, color = Color(0xFF777777))
+                    Text("오늘의 일정", Modifier.weight(1f), fontSize = UiMetrics.DialogTitle, fontWeight = FontWeight.SemiBold, color = Color(0xFF202124))
+                    Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).clickable(enabled = !saving, onClick = onClose)
+                        .semantics { contentDescription = "오늘의 일정 닫기" }, contentAlignment = Alignment.Center) {
+                        CalendarIconGlyph(CalendarIcon.Close, if (!saving) Color(0xFF777777) else Color(0xFFA0A0A6))
+                    }
                 }
                 Text(calendarLongDate(today), Modifier.padding(top = 4.dp), fontSize = 12.sp, color = Color(0xFF888888))
-                Text("오늘의 학습 진행률을 조절해보세요. 확인을 누르면 달력과 계획 진행률에 반영돼요.",
+                Text("변경한 진행률은 ‘저장하기’를 누르면 반영돼요.",
                     Modifier.padding(top = 6.dp), fontSize = 12.sp, lineHeight = 19.sp, color = Color(0xFF888888))
                 StorageAlert(storage, onRetryLoad = {}, onRetrySave = onRetrySave)
                 if (submitError && storage != PlanStorage.SaveFailure) Text("저장하지 못했어요. 잠시 후 다시 확인해 주세요.",
@@ -161,7 +165,7 @@ internal fun TodaySessionsDialog(
                     Row(Modifier.padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         if (saving) CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
-                        Text(if (saving) "저장하는 중…" else "확인", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                        Text(if (saving) "저장하는 중…" else "저장하기", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                     }
                 }
             }

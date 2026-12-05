@@ -1,5 +1,10 @@
 package com.swpp.licenseplanner.ui.screens
 
+import com.swpp.licenseplanner.ui.theme.UiMetrics
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.Alignment
+
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -23,7 +28,6 @@ import com.swpp.licenseplanner.BuildConfig
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -34,7 +38,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -153,10 +156,12 @@ internal fun ContextHelpButton(topic: ContextHelpTopic, vararg additionalTopics:
         Surface(shape = RoundedCornerShape(24.dp), color = Color.White) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 22.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (additionalTopics.isEmpty()) topic.title else "계획 안내", Modifier.weight(1f), fontSize = 19.sp,
+                    Text(if (additionalTopics.isEmpty()) topic.title else "계획 안내", Modifier.weight(1f), fontSize = UiMetrics.DialogTitle,
                         fontWeight = FontWeight.SemiBold, color = Color(0xFF202124))
-                    Text("×", Modifier.clip(RoundedCornerShape(12.dp)).clickable { showing = false }.padding(horizontal = 8.dp)
-                        .semantics { contentDescription = "안내 닫기" }, fontSize = 26.sp, color = Color(0xFF777777))
+                    Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).clickable(enabled = true, onClick = { showing = false })
+                        .semantics { contentDescription = "안내 닫기" }, contentAlignment = Alignment.Center) {
+                        CalendarIconGlyph(CalendarIcon.Close, if (true) Color(0xFF777777) else Color(0xFFA0A0A6))
+                    }
                 }
                 for (entry in topics) {
                     if (topics.size > 1) Text(entry.title, Modifier.padding(top = 16.dp), fontSize = 15.sp,

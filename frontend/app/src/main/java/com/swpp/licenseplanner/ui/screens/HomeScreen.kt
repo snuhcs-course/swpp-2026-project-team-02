@@ -302,7 +302,7 @@ internal fun HomeScreen(
             onDismissRequest = onMoveCancel,
             title = { Text("30분보다 짧아지는 일정이 생겨요.") },
             text = { Column { shortenedAsk.forEach { Text(shortenedSessionLine(it)) } } },
-            confirmButton = { TextButton(onClick = onMoveRecheck) { Text("옮기기") } },
+            confirmButton = { TextButton(onClick = onMoveRecheck) { Text("이동하기") } },
             dismissButton = { TextButton(onClick = onMoveCancel) { Text("취소") } },
         )
     }
@@ -337,6 +337,21 @@ internal fun HomeScreen(
     fun closeMove() {
         if (move.submission != null) onMoveCancel()
         finishMove(move.draft)
+    }
+    // Only explicit browsing abandons a proposal. Guided time review below deliberately
+    // uses calendar.show directly, and paging within the same view keeps the move alive.
+    fun browseView(view: CalendarView, date: LocalDate) {
+        if (view != calendar.view) {
+            if (progress == CalendarMoveProgress.Sending || dateOnlySaving || dayEditSaving) return
+            if (move.submission != null) onMoveCancel()
+            move.cancel()
+            askTimeReview = false
+            dateOnlyError = null
+            dayEdit = null
+            dayEditError = null
+            dayEditConsent = null
+        }
+        calendar.show(view, date)
     }
     fun adjustMoveTime() {
         val current = move.draft ?: return
@@ -432,7 +447,7 @@ internal fun HomeScreen(
             dateOnlyError?.let { Text(it, color = Color(0xFFC44F5B)) }
         } },
         confirmButton = { TextButton(enabled = !dateOnlySaving && storage == PlanStorage.Ready,
-            onClick = { askTimeReview = false; adjustMoveTime() }) { Text("확인") } },
+            onClick = { askTimeReview = false; adjustMoveTime() }) { Text("시간 조정하기") } },
         dismissButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(enabled = !dateOnlySaving, onClick = { askTimeReview = false }) { Text("취소") }
@@ -602,7 +617,7 @@ internal fun HomeScreen(
             if (onBatchStart(keys)) { calendar.dismissLocation(); calendar.conflictListOpen = false }
         }) else null)
     CalendarPlanDrawer(plans, savedPlans.size, hidden, storage, calendar.view, currentDate, phoneDisplay.drawerNote(),
-        { calendar.show(it, selectedDate) },
+        { browseView(it, selectedDate) },
         onOpenPlan, onCreate, onAdjust, onToggle = calendar::setPlanVisible,
         reload = { planReload(it, adjustment) }, onReload = onReloadPlan, conflictCount = conflicts.size,
         onConflicts = { calendar.conflictListOpen = true }, onOverview = onOverview, onEvaluator = onEvaluator,
@@ -803,8 +818,8 @@ internal fun HomeScreen(
                 val pageScroll = if (adjacent) remember(anchor) { ScrollState(scroll.value) } else scroll
                 when (calendar.view) {
                     CalendarView.Year -> CalendarYear(anchor.year, today, shownEntries, exams, pageScroll,
-                        page, onMonth = { calendar.show(CalendarView.Month, it.atDay(1)) },
-                        onDay = { calendar.show(CalendarView.Day, it) }, periodEnd = periodEnd)
+                        page, onMonth = { browseView(CalendarView.Month, it.atDay(1)) },
+                        onDay = { browseView(CalendarView.Day, it) }, periodEnd = periodEnd)
                     CalendarView.Month -> CalendarMonth(YearMonth.from(anchor), anchor, today, shownEntries, exams, page,
                         onSelect = { date ->
                             if (move.active) move.pickDate(date) else {
@@ -816,7 +831,7 @@ internal fun HomeScreen(
                             (calendar.agendaExpanded || overviewShown) && !previewing, periodEnd = periodEnd,
                         layoutEntries = if (monthMinimum || monthDragging) entries else shownEntries)
                     CalendarView.Week, CalendarView.Day -> TimedCalendar(calendar.view.range(anchor), today,
-                        shownEntries, exams, pageScroll, page, onDay = { if (!move.active) calendar.show(CalendarView.Day, it) },
+                        shownEntries, exams, pageScroll, page, onDay = { if (!move.active) browseView(CalendarView.Day, it) },
                         onEntry = openEntry, move = pageMove, canMove = canMove, now = currentMinute(), periodEnd = periodEnd,
                         preferredAvailability = movingAvailability,
                         timeScale = calendar.timeScale, onTimeScale = { calendar.timeScale = it },
@@ -833,7 +848,7 @@ internal fun HomeScreen(
                                 if (calendar.view == finished.fromView && calendar.anchor == finished.fromAnchor) {
                                     val targetScroll = if (finished.toDay) calendar.dayScroll else calendar.weekScroll
                                     targetScroll.dispatchRawDelta((finished.scroll - targetScroll.value).toFloat())
-                                    calendar.show(if (finished.toDay) CalendarView.Day else CalendarView.Week, finished.date)
+                                    browseView(if (finished.toDay) CalendarView.Day else CalendarView.Week, finished.date)
                                     scope.launch { withFrameNanos { }; targetScroll.scrollTo(finished.scroll) }
                                 }
                                 timedZoom = null
@@ -955,7 +970,7 @@ private fun CalendarMonth(
                 }
             }
         }
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(bottom = 8.dp)) {
         val weeks = dates.chunked(7)
         val fontScale = LocalDensity.current.fontScale
         val rowHeights = weeks.map { week ->
@@ -968,7 +983,17 @@ private fun CalendarMonth(
             enabled = rowHeights.fold(0.dp) { sum, height -> sum + height } > maxHeight)) {
         weeks.forEachIndexed { weekIndex, week ->
             Row(Modifier.fillMaxWidth().height(rowHeights[weekIndex]).padding(horizontal = 10.dp)) {
-                week.forEach { date ->
+                week.forEachIndexed { dayIndex, date ->
+                    val outsidePeriod = !isInStudyPeriod(date, today, periodEnd)
+                    val leftEdge = dayIndex == 0 || isInStudyPeriod(date.minusDays(1), today, periodEnd)
+                    val rightEdge = dayIndex == 6 || isInStudyPeriod(date.plusDays(1), today, periodEnd)
+                    val topEdge = weekIndex == 0 || isInStudyPeriod(date.minusWeeks(1), today, periodEnd)
+                    val bottomEdge = weekIndex == weeks.lastIndex || isInStudyPeriod(date.plusWeeks(1), today, periodEnd)
+                    val shadeShape = RoundedCornerShape(
+                        topStart = if (leftEdge && topEdge) 12.dp else 0.dp,
+                        topEnd = if (rightEdge && topEdge) 12.dp else 0.dp,
+                        bottomEnd = if (rightEdge && bottomEdge) 12.dp else 0.dp,
+                        bottomStart = if (leftEdge && bottomEdge) 12.dp else 0.dp)
                     val dayEntries = byDate[date].orEmpty()
                     val inMonth = YearMonth.from(date) == month
                     val target = move?.draft?.takeIf { it.start.toLocalDate() == date } != null
@@ -977,7 +1002,8 @@ private fun CalendarMonth(
                         date in examDates, compactFraction, fontScale)
                     Column(
                         Modifier.weight(1f).fillMaxHeight()
-                            .studyPeriodShade(!isInStudyPeriod(date, today, periodEnd))
+                            .then(if (outsidePeriod) Modifier.clip(shadeShape) else Modifier)
+                            .studyPeriodShade(outsidePeriod)
                             .calendarDropTarget(move, date, timed = false)
                             .then(when {
                                 target && blocked -> Modifier.background(Color(0xFFFFF0F1), RoundedCornerShape(8.dp))

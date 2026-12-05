@@ -1,5 +1,8 @@
 package com.swpp.licenseplanner.ui.screens
 
+import com.swpp.licenseplanner.ui.theme.UiColors
+import com.swpp.licenseplanner.ui.theme.UiMetrics
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -44,9 +47,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-internal val CreationGreen = Color(0xFF2B8A57)
-internal val CreationInk = Color(0xFF292D30)
-internal val CreationMuted = Color(0xFF888888)
+internal val CreationGreen = UiColors.Action
+internal val CreationInk = UiColors.Ink
+internal val CreationMuted = UiColors.Muted
 
 /** The prototype's three creation stages; every input screen belongs to one of them. */
 internal enum class CreationStage(val label: String) { Certificate("자격증 선택"), Diagnosis("진단 평가"), Schedule("시간·날짜 설정") }
@@ -92,29 +95,30 @@ internal fun CreationFrame(
     navigationEnabled: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(Modifier.fillMaxSize().background(Color(0xFFFAFAFA)).imePadding()) {
-        Column(Modifier.background(Color.White).statusBarsPadding()) {
-            Row(Modifier.fillMaxWidth().height(62.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
+    Column(Modifier.fillMaxSize().background(UiColors.Background).imePadding()) {
+        Column(Modifier.background(UiColors.Background).statusBarsPadding()) {
+            Row(Modifier.fillMaxWidth().height(UiMetrics.ToolbarHeight).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                Box(Modifier.size(44.dp).clip(CircleShape).clickable(enabled = navigationEnabled, role = Role.Button, onClick = onBack)
+                Box(Modifier.size(UiMetrics.IconTarget).clip(CircleShape).clickable(enabled = navigationEnabled, role = Role.Button, onClick = onBack)
                     .semantics { contentDescription = if (!showStages) "뒤로" else if (stage == CreationStage.Certificate) "학습 계획 생성 취소" else "이전 단계" },
-                    contentAlignment = Alignment.Center) { CalendarIconGlyph(CalendarIcon.Back, if (navigationEnabled) CreationInk else Color(0xFFAAAAAA)) }
-                Text(toolbarTitle, Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = CreationInk)
+                    contentAlignment = Alignment.Center) { CalendarIconGlyph(CalendarIcon.Back, if (navigationEnabled) CreationInk else UiColors.DisabledInk) }
+                Text(toolbarTitle, Modifier.weight(1f), fontSize = UiMetrics.ToolbarTitle, fontWeight = FontWeight.Medium, color = CreationInk,
+                    maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 trailing()
-                if (onClose != null) Box(Modifier.size(44.dp).clip(CircleShape).clickable(enabled = navigationEnabled, role = Role.Button, onClick = onClose)
+                if (onClose != null) Box(Modifier.size(UiMetrics.IconTarget).clip(CircleShape).clickable(enabled = navigationEnabled, role = Role.Button, onClick = onClose)
                     .semantics { contentDescription = closeLabel }, contentAlignment = Alignment.Center) {
-                    Text("×", fontSize = 28.sp, fontWeight = FontWeight.Light, color = if (navigationEnabled) CreationInk else Color(0xFFAAAAAA))
+                    CalendarIconGlyph(CalendarIcon.Close, if (navigationEnabled) CreationInk else UiColors.DisabledInk)
                 }
             }
             if (showStages) StageIndicator(stageLabels, stageIndex)
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-        Column(Modifier.fillMaxSize().verticalScroll(scrollState).padding(horizontal = 22.dp, vertical = 24.dp)
+        Column(Modifier.fillMaxSize().verticalScroll(scrollState).padding(horizontal = UiMetrics.PageInset, vertical = 24.dp)
             .padding(bottom = if (aboveAction != null) 56.dp else 0.dp)) {
             Text(if (showStages) "STEP 0${stageIndex + 1}" else eyebrow.orEmpty(), Modifier.padding(bottom = 10.dp), fontSize = 10.sp, fontWeight = FontWeight.Bold,
                 letterSpacing = 1.5.sp, color = Color(0xFF42875C))
-            Text(title, Modifier.padding(bottom = 10.dp).semantics { heading() }, fontSize = 23.sp, fontWeight = FontWeight.SemiBold,
-                letterSpacing = (-0.8).sp, lineHeight = 30.sp, color = CreationInk)
+            Text(title, Modifier.padding(bottom = 10.dp).semantics { heading() }, fontSize = UiMetrics.PageTitle, fontWeight = FontWeight.SemiBold,
+                letterSpacing = (-0.8).sp, lineHeight = UiMetrics.PageTitleLine, color = CreationInk)
             if (description != null) Text(description, Modifier.padding(bottom = 25.dp), fontSize = 12.sp, lineHeight = 21.sp,
                 color = CreationMuted)
             content()
@@ -168,12 +172,12 @@ private fun StageIndicator(labels: List<String>, current: Int) {
 internal fun CreationButton(
     text: String, modifier: Modifier, fill: Color, content: Color, enabled: Boolean, busy: Boolean = false, onClick: () -> Unit,
 ) {
-    Box(modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
-        .background(if (enabled || busy) fill else Color(0xFFE5E5E8))
+    Box(modifier.heightIn(min = UiMetrics.ButtonHeight).clip(RoundedCornerShape(UiMetrics.ControlRadius))
+        .background(if (enabled || busy) fill else UiColors.DisabledSurface)
         .clickable(enabled = enabled && !busy, role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
         Row(Modifier.padding(horizontal = 10.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
             if (busy) { CircularProgressIndicator(Modifier.size(15.dp), color = content, strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)) }
-            Text(text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (enabled || busy) content else Color(0xFFA0A0A6),
+            Text(text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (enabled || busy) content else UiColors.DisabledInk,
                 textAlign = TextAlign.Center)
         }
     }
@@ -211,9 +215,9 @@ internal fun CreationChoice(
 /** A white rounded section with a title and an optional grey explanation. */
 @Composable
 internal fun CreationSection(title: String, body: String? = null, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier.padding(bottom = 16.dp).fillMaxWidth().clip(RoundedCornerShape(15.dp)).background(Color.White)
-        .border(1.dp, Color(0xFFE9E9EC), RoundedCornerShape(15.dp)).padding(horizontal = 15.dp, vertical = 18.dp)) {
-        Text(title, Modifier.padding(bottom = 9.dp).semantics { heading() }, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+    Column(modifier.padding(bottom = 16.dp).fillMaxWidth().clip(RoundedCornerShape(UiMetrics.CardRadius)).background(Color.White)
+        .padding(horizontal = 18.dp, vertical = 18.dp)) {
+        Text(title, Modifier.padding(bottom = 9.dp).semantics { heading() }, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
             color = CreationInk)
         if (body != null) Text(body, Modifier.padding(bottom = 12.dp), fontSize = 11.sp, lineHeight = 18.sp, color = Color(0xFF999999))
         content()
@@ -242,7 +246,7 @@ internal fun CreationCertLabel(text: String) {
 internal fun CreationDateField(label: String, date: java.time.LocalDate?, onClick: () -> Unit) {
     Column(Modifier.padding(top = 12.dp)) {
         Text(label, fontSize = 12.sp, color = Color(0xFF777777))
-        Row(Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Color(0xFFFAFAFA))
+        Row(Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(UiColors.Background)
             .border(1.dp, Color(0xFFE1E3E3), RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 12.dp).semantics(mergeDescendants = true) {},
             verticalAlignment = Alignment.CenterVertically) {

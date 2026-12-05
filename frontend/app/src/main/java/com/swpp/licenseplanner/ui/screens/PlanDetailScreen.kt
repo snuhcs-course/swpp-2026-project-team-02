@@ -1,5 +1,8 @@
 package com.swpp.licenseplanner.ui.screens
 
+import com.swpp.licenseplanner.ui.theme.UiColors
+import com.swpp.licenseplanner.ui.theme.UiMetrics
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Canvas
@@ -17,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -125,7 +129,7 @@ internal fun planReload(plan: SessionPlan, adjustment: AdjustmentSelection): Pla
     }
 }
 
-internal val DetailBackground = Color(0xFFF7F7F8)
+internal val DetailBackground = UiColors.Background
 internal val DetailGreen = Color(0xFF2B8A57)
 private val ReferenceBlue = Color(0xFF516D94)
 internal val NoteGray = Color(0xFF999999)
@@ -189,8 +193,7 @@ internal fun PlanDetailScreen(plan: SessionPlan, stats: PlanStatistics, today: L
             onDetails = { actions.onStatuses(null) }, onFilter = actions.onStatuses)
         Spacer(Modifier.height(18.dp))
         AllocationCard(stats.topics, overall.minutes, actions.onTopic, onDetails = actions.onTopics)
-        ScheduleSection(overall.studies, null, expanded, onToggle = { expanded = !expanded }, onLocate = actions.onLocate,
-            note = "일정을 누르면 해당 주 보기로 이동해요.")
+        ScheduleSection(overall.studies, null, expanded, onToggle = { expanded = !expanded }, onLocate = actions.onLocate)
         if (actions.onRegenerate != null || actions.onEditInputs != null) {
             SectionHeading("계획 관리")
             Card {
@@ -218,7 +221,7 @@ internal fun PlanStatusesScreen(plan: SessionPlan, progress: StudyProgress, init
             expanded = true
         }
         ScheduleSection(progress.studies, filter, expanded, onToggle = { expanded = !expanded }, onLocate = { onLocate(it, filter) },
-            note = "상태를 누르면 해당 일정만 보여줘요. 다시 누르면 전체 일정이 보여요. 일정을 누르면 해당 주 보기로 이동해요.")
+            note = "상태를 누르면 해당 일정만 보여줘요. 다시 누르면 전체 일정이 보여요.")
     }
 }
 
@@ -281,15 +284,15 @@ internal fun DetailPage(
     title: String, onBack: () -> Unit, trailing: @Composable () -> Unit = {}, content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(Modifier.fillMaxSize().background(DetailBackground).statusBarsPadding()) {
-        Row(Modifier.fillMaxWidth().height(62.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onBack)
+        Row(Modifier.fillMaxWidth().height(UiMetrics.ToolbarHeight).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(UiMetrics.IconTarget).clip(CircleShape).clickable(role = Role.Button, onClick = onBack)
                 .semantics { contentDescription = "뒤로 가기" }, contentAlignment = Alignment.Center) {
                 CalendarIconGlyph(CalendarIcon.Back)
             }
-            Text(title, Modifier.padding(start = 7.dp).weight(1f).semantics { heading() }, fontSize = 19.sp, fontWeight = FontWeight.Medium)
+            Text(title, Modifier.padding(start = 7.dp).weight(1f).semantics { heading() }, fontSize = UiMetrics.ToolbarTitle, fontWeight = FontWeight.Medium)
             trailing()
         }
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 14.dp)
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = UiMetrics.PageInset, vertical = 14.dp)
             .padding(bottom = 25.dp), content = content)
     }
 }
@@ -356,7 +359,7 @@ private fun DateColumn(modifier: Modifier, label: String, date: LocalDate?, badg
 private fun ReplanButton(behind: Boolean, enabled: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(12.dp)
     val (bg, fg, border) = when {
-        !enabled -> Triple(Color(0xFFF1F1F3), Color(0xFFAAAAAA), Color(0xFFE5E5E8))
+        !enabled -> Triple(Color(0xFFF1F1F3), Color(0xFFAAAAAA), UiColors.DisabledSurface)
         behind -> Triple(Color(0xFFFFF0F2), Color(0xFFAD2939), Color(0xFFCF4654))
         else -> Triple(Color(0xFFEDF6F0), Color(0xFF317247), Color(0xFFBDD7C5))
     }
@@ -371,14 +374,14 @@ private fun ReplanButton(behind: Boolean, enabled: Boolean, onClick: () -> Unit)
 
 @Composable
 private fun OutlineAction(label: String, enabled: Boolean, onClick: () -> Unit, icon: CalendarIcon? = null) {
-    val shape = RoundedCornerShape(12.dp)
-    val fg = if (enabled) Color(0xFF52685A) else Color(0xFFAAAAAA)
-    Row(Modifier.fillMaxWidth().clip(shape).background(if (enabled) Color.White else Color(0xFFF1F1F3))
-        .border(1.dp, Color(0xFFDCE3DE), shape).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+    val shape = RoundedCornerShape(UiMetrics.ControlRadius)
+    val fg = if (enabled) Color(0xFF52685A) else UiColors.DisabledInk
+    Row(Modifier.fillMaxWidth().heightIn(min = UiMetrics.ButtonHeight).clip(shape).background(if (enabled) Color.White else Color(0xFFF1F1F3))
+        .border(1.dp, UiColors.Border, shape).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
         .padding(vertical = 13.dp, horizontal = 10.dp),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
         if (icon != null) { CalendarIconGlyph(icon, fg, 18.dp); Spacer(Modifier.width(8.dp)) }
-        Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = fg)
+        Text(label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = fg)
     }
 }
 
@@ -388,7 +391,7 @@ internal fun DetailCard(vertical: Dp = 17.dp, content: @Composable ColumnScope.(
 
 @Composable
 private fun Card(vertical: Dp = 17.dp, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Color.White)
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(UiMetrics.CardRadius)).background(Color.White)
         .padding(horizontal = 18.dp, vertical = vertical), content = content)
 }
 
@@ -658,7 +661,7 @@ private fun TopicCard(topic: TopicProgress, onOpen: () -> Unit) {
 @Composable
 private fun ScheduleSection(
     studies: List<PlanStudy>, filter: StudyState?, expanded: Boolean, onToggle: () -> Unit,
-    onLocate: (PlanStudy) -> Unit, note: String,
+    onLocate: (PlanStudy) -> Unit, note: String? = null,
 ) {
     val shown = studies.filter { filter == null || StudyState.of(it) == filter }
     Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 25.dp, bottom = 12.dp).clip(RoundedCornerShape(8.dp))
@@ -672,7 +675,7 @@ private fun ScheduleSection(
     }
     Column(Modifier.animateContentSize()) {
         if (expanded) {
-            Note(note)
+            note?.let { Note(it) }
             Card(vertical = 2.dp) {
                 if (shown.isEmpty()) EmptyNote(if (filter != null) "해당 상태의 일정이 없어요." else "배정된 학습 일정이 없어요.")
                 shown.forEachIndexed { index, study ->
@@ -728,7 +731,7 @@ private fun EmptyNote(text: String) {
 
 @Composable
 internal fun ToolbarIcon(icon: CalendarIcon, label: String, onClick: () -> Unit) {
-    Box(Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClick)
+    Box(Modifier.size(UiMetrics.IconTarget).clip(CircleShape).clickable(role = Role.Button, onClick = onClick)
         .semantics { contentDescription = label }, contentAlignment = Alignment.Center) { CalendarIconGlyph(icon, size = 21.dp) }
 }
 

@@ -108,14 +108,25 @@ internal fun CalendarYear(
                                     color = when (index) { 0 -> CalendarSunday; 6 -> CalendarSaturday; else -> Color(0xFF999999) })
                             }
                         }
-                        days.chunked(7).forEach { week ->
-                            Row(Modifier.fillMaxWidth().padding(bottom = 1.dp)) {
-                                week.forEach { day ->
+                        days.chunked(7).forEachIndexed { weekIndex, week ->
+                            Row(Modifier.fillMaxWidth()) {
+                                week.forEachIndexed { dayIndex, day ->
                                     val cell = Modifier.weight(1f).height(19.dp)
                                     if (day == null) Box(cell) else {
+                                        fun shaded(index: Int) = days.getOrNull(index)?.let { !isInStudyPeriod(it, today, periodEnd) } == true
+                                        val index = weekIndex * 7 + dayIndex
+                                        val left = dayIndex == 0 || !shaded(index - 1)
+                                        val right = dayIndex == 6 || !shaded(index + 1)
+                                        val top = !shaded(index - 7)
+                                        val bottom = !shaded(index + 7)
+                                        val shadeShape = RoundedCornerShape(
+                                            topStart = if (left && top) 4.dp else 0.dp,
+                                            topEnd = if (right && top) 4.dp else 0.dp,
+                                            bottomEnd = if (right && bottom) 4.dp else 0.dp,
+                                            bottomStart = if (left && bottom) 4.dp else 0.dp)
                                         val exam = day in exams
                                         val isToday = day == today
-                                        Box(cell.studyPeriodShade(!isInStudyPeriod(day, today, periodEnd)).clickable { onDay(day) }.semantics {
+                                        Box(cell.clip(shadeShape).studyPeriodShade(!isInStudyPeriod(day, today, periodEnd)).clickable { onDay(day) }.semantics {
                                             contentDescription = "${day.dayLabel()} 일 보기" + if (exam) ", 시험일" else ""
                                         }, contentAlignment = Alignment.Center) {
                                             Box(Modifier.size(18.dp).clip(CircleShape)
@@ -221,8 +232,12 @@ internal fun TimedCalendar(
     else "${dates.first().monthDay()} – ${dates.last().monthDay()}"
     Column(modifier) {
         Text(caption, Modifier.padding(start = 20.dp, top = 3.dp, end = 20.dp, bottom = 12.dp), fontSize = 12.sp, color = Color(0xFF858585))
-        CalendarZoomColumns(displayDates, focus, zoomProgress, Modifier.fillMaxWidth().padding(start = rail, end = 9.dp)) { date ->
-                Column(Modifier.fillMaxWidth().studyPeriodShade(!isInStudyPeriod(date, today, periodEnd)).clickable(enabled = zoomTransition == null) { onDay(date) }
+        CalendarZoomColumns(displayDates, focus, zoomProgress, Modifier.fillMaxWidth().padding(start = rail, end = 9.dp)
+            .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))) { date ->
+                val left = date == displayDates.first() || isInStudyPeriod(date.minusDays(1), today, periodEnd)
+                val right = date == displayDates.last() || isInStudyPeriod(date.plusDays(1), today, periodEnd)
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = if (left) 12.dp else 0.dp,
+                    topEnd = if (right) 12.dp else 0.dp)).studyPeriodShade(!isInStudyPeriod(date, today, periodEnd)).clickable(enabled = zoomTransition == null) { onDay(date) }
                     .semantics { contentDescription = "${date.dayLabel()} 일 보기" }.padding(bottom = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text(date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.KOREAN), fontSize = 10.sp, color = Color(0xFF888888))
@@ -249,7 +264,9 @@ internal fun TimedCalendar(
         HorizontalDivider(color = Color(0xFFE8E9EB))
         val density = LocalDensity.current
         if (move != null) move.minutePx = with(density) { hourHeight.toPx() } / 60f
-        Row(Modifier.weight(1f).fillMaxWidth().testTag("calendar-time-grid")
+        Row(Modifier.weight(1f).fillMaxWidth().padding(bottom = 8.dp)
+            .studyPeriodViewportEdges(displayDates, focus, zoomProgress, today, periodEnd, rail, 9.dp)
+            .testTag("calendar-time-grid")
             .then(if (move != null) Modifier.onGloballyPositioned { move.timeViewport = it.boundsInRoot() } else Modifier)
             .calendarTimePinch(move?.dragging != true && zoomTransition == null, { latestScale }, { scroll.value }, !single, dates,
                 with(density) { rail.toPx() }, with(density) { 9.dp.toPx() },

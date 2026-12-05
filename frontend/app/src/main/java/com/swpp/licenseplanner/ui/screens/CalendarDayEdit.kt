@@ -49,11 +49,11 @@ internal fun CalendarDayEditSheet(edit: CalendarDayEdit, busy: Boolean, dragging
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("학습 시간 조정", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
             Text("${edit.edits.size}개 일정 수정 예정 · 다른 학습 일정도 연속해서 드래그할 수 있어요.", fontSize = 12.sp, color = Color(0xFF66736B))
-            Text(error ?: "마지막 확인 전까지 실제 일정은 바뀌지 않아요. 취소하면 이번 조정을 모두 되돌려요.",
+            Text(error ?: "마지막 적용 전까지 실제 일정은 바뀌지 않아요. 취소하면 이번 조정을 모두 되돌려요.",
                 fontSize = 11.sp, color = if (error == null) Color(0xFF888888) else Color(0xFFC44F5B))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 FlatButton("취소", Modifier.weight(1f), Color(0xFFEEEEF1), Color(0xFF202124), enabled = !busy && !dragging, onClick = onCancel)
-                FlatButton(if (busy) "적용하는 중…" else "확인", Modifier.weight(1f), Color(0xFF2B8A57), Color.White,
+                FlatButton(if (busy) "적용하는 중…" else "적용하기", Modifier.weight(1f), Color(0xFF2B8A57), Color.White,
                     enabled = !busy && !dragging, busy = busy, onClick = onConfirm)
             }
         }

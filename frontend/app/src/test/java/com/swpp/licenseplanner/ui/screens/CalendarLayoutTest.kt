@@ -115,6 +115,6 @@ class CalendarLayoutTest {
         date = date.plusDays(1)
         assertEquals("D-2", openDrawer())
         assertEquals("D-DAY", examCountdown(exam, exam))
-        assertNull(examCountdown(exam, exam.plusDays(1)))
+        assertEquals("시험 종료", examCountdown(exam, exam.plusDays(1)))
     }
 }

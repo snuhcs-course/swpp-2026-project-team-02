@@ -1,5 +1,8 @@
 package com.swpp.licenseplanner.ui.components
 
+import com.swpp.licenseplanner.ui.theme.UiColors
+import com.swpp.licenseplanner.ui.theme.UiMetrics
+
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -119,7 +122,7 @@ fun TopBar(title: String, navIcon: NavIcon?, onNav: () -> Unit, trailing: @Compo
             .fillMaxWidth()
             .background(ScreenBackground)
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-            .height(62.dp)
+            .height(UiMetrics.ToolbarHeight)
             .padding(horizontal = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -133,7 +136,7 @@ fun TopBar(title: String, navIcon: NavIcon?, onNav: () -> Unit, trailing: @Compo
         DemoBadge()
         trailing()
         if (navIcon == NavIcon.Close) GlyphButton(navIcon.description, onNav) {
-            Text("×", fontSize = 28.sp, fontWeight = FontWeight.Light, color = BrandInk)
+            com.swpp.licenseplanner.ui.screens.CalendarIconGlyph(com.swpp.licenseplanner.ui.screens.CalendarIcon.Close, BrandInk)
         }
     }
 }
@@ -142,7 +145,7 @@ fun TopBar(title: String, navIcon: NavIcon?, onNav: () -> Unit, trailing: @Compo
 @Composable
 private fun GlyphButton(description: String, onClick: () -> Unit, content: @Composable () -> Unit) {
     Box(
-        Modifier.size(44.dp).clip(RoundedCornerShape(50)).clickable(role = Role.Button, onClickLabel = description, onClick = onClick)
+        Modifier.size(UiMetrics.IconTarget).clip(RoundedCornerShape(50)).clickable(role = Role.Button, onClickLabel = description, onClick = onClick)
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) { content() }
@@ -166,7 +169,7 @@ private fun Footer(content: @Composable ColumnScope.() -> Unit) {
 fun IconButton44(@DrawableRes icon: Int, description: String, onClick: () -> Unit, enabled: Boolean = true) {
     Box(
         modifier = Modifier
-            .size(44.dp)
+            .size(UiMetrics.IconTarget)
             .clip(MaterialTheme.shapes.small)
             .clickable(enabled = enabled, role = Role.Button, onClickLabel = description, onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -183,7 +186,7 @@ fun IconButton44(@DrawableRes icon: Int, description: String, onClick: () -> Uni
 @Composable
 fun Heading(title: String, subtitle: String? = null) {
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        Text(title, fontSize = 22.sp, lineHeight = 29.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.7).sp, color = BrandInk)
+        Text(title, fontSize = UiMetrics.PageTitle, lineHeight = UiMetrics.PageTitleLine, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.7).sp, color = BrandInk)
         if (subtitle != null) Text(subtitle, fontSize = 13.sp, lineHeight = 21.sp, color = Color(0xFF888888))
     }
 }
@@ -194,10 +197,10 @@ fun PrimaryButton(text: String, onClick: () -> Unit, enabled: Boolean = true, su
     Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(12.dp),
-        color = if (enabled) BrandGreen else Color(0xFFE5E5E8),
-        contentColor = if (enabled) Color.White else Color(0xFFA0A0A6),
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        shape = RoundedCornerShape(UiMetrics.ControlRadius),
+        color = if (enabled) BrandGreen else UiColors.DisabledSurface,
+        contentColor = if (enabled) Color.White else UiColors.DisabledInk,
+        modifier = Modifier.fillMaxWidth().heightIn(min = UiMetrics.ButtonHeight),
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -205,7 +208,7 @@ fun PrimaryButton(text: String, onClick: () -> Unit, enabled: Boolean = true, su
             verticalArrangement = Arrangement.Center,
         ) {
             Text(text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-            if (subtitle != null) Text(subtitle, fontSize = 11.sp, color = if (enabled) Color(0xCCFFFFFF) else Color(0xFFA0A0A6))
+            if (subtitle != null) Text(subtitle, fontSize = 11.sp, color = if (enabled) Color(0xCCFFFFFF) else UiColors.DisabledInk)
         }
     }
 }
@@ -221,11 +224,11 @@ fun SecondaryButton(text: String, onClick: () -> Unit, enabled: Boolean = true, 
         choice = selected?.let { SingleChoice(text, it) },
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(12.dp),
-        color = if (filled) Color(0xFFF0F7F2) else if (enabled) Color(0xFFEEEEF1) else Color(0xFFF4F4F6),
-        contentColor = if (filled) Color(0xFF2B6E45) else if (enabled) BrandInk else Color(0xFFA0A0A6),
+        shape = RoundedCornerShape(UiMetrics.ControlRadius),
+        color = if (filled) Color(0xFFF0F7F2) else if (enabled) UiColors.Secondary else Color(0xFFF4F4F6),
+        contentColor = if (filled) Color(0xFF2B6E45) else if (enabled) BrandInk else UiColors.DisabledInk,
         border = BorderStroke(1.5.dp, if (filled) Color(0xFF67A27B) else Color.Transparent),
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = UiMetrics.ButtonHeight),
     ) {
         Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
             Text(text, fontSize = 14.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
@@ -271,11 +274,11 @@ private fun OptionSurface(
     }
 }
 
-/** The prototype's white 20-radius card; [borderColor] and [background] tint it for notices. */
+/** Soft information card; notices can opt into a meaningful [borderColor] and [background]. */
 @Composable
 fun OutlinedCard(
     modifier: Modifier = Modifier,
-    borderColor: Color = Color(0xFFEDEDEF),
+    borderColor: Color = Color.Transparent,
     borderWidth: Dp = 1.dp,
     background: Color = Paper,
     content: @Composable ColumnScope.() -> Unit,
@@ -283,9 +286,9 @@ fun OutlinedCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(UiMetrics.CardRadius))
             .background(background)
-            .border(borderWidth, borderColor, RoundedCornerShape(20.dp))
+            .border(borderWidth, borderColor, RoundedCornerShape(UiMetrics.CardRadius))
             .padding(horizontal = 18.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
         content = content,
@@ -447,7 +450,7 @@ fun InputBox(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, h
         shape = RoundedCornerShape(8.dp),
         color = Color(0xFFFAFAFA),
         border = if (highlighted) BorderStroke(2.dp, Color(0xFFC23039)) else BorderStroke(1.dp, Color(0xFFE1E3E3)),
-        modifier = modifier.fillMaxWidth().heightIn(min = 48.dp),
+        modifier = modifier.fillMaxWidth().heightIn(min = UiMetrics.ButtonHeight),
     ) {
         Box(Modifier.padding(horizontal = 12.dp, vertical = 12.dp), contentAlignment = Alignment.CenterStart) {
             Text(text, style = MaterialTheme.typography.bodyLarge, color = Ink)
@@ -455,6 +458,6 @@ fun InputBox(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, h
     }
 }
 
-internal val ScreenBackground = Color(0xFFF7F7F8)
-internal val BrandGreen = Color(0xFF2B8A57)
-internal val BrandInk = Color(0xFF202124)
+internal val ScreenBackground = UiColors.Background
+internal val BrandGreen = UiColors.Action
+internal val BrandInk = UiColors.Ink
