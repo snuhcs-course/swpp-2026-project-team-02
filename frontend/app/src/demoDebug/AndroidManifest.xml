@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity android:name="com.swpp.licenseplanner.ui.screens.NetworkRecoveryDemoActivity"
+            android:exported="true" android:label="연결 오류 복구 재현" />
+    </application>
+</manifest>

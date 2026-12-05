@@ -69,9 +69,13 @@ internal fun CalendarPlanDrawer(
     onOpenHandled: () -> Unit = {},
     /** Evaluator builds only: opens 테스트 참여 및 피드백. */
     onEvaluator: (() -> Unit)? = null,
+    onVisibilityChanged: (Boolean) -> Unit = {},
     content: @Composable (() -> Unit) -> Unit,
 ) {
     val drawer = rememberDrawerState(DrawerValue.Closed)
+    LaunchedEffect(drawer.currentValue, drawer.targetValue) {
+        onVisibilityChanged(drawer.currentValue != DrawerValue.Closed || drawer.targetValue != DrawerValue.Closed)
+    }
     val scope = rememberCoroutineScope()
     var displayDate by remember { mutableStateOf(currentDate()) }
     LaunchedEffect(openRequested) {
@@ -327,12 +331,15 @@ private fun DrawerPlanRow(
                     contentAlignment = Alignment.Center) {
                     CalendarIconGlyph(CalendarIcon.Clock, color = Color.White, size = 14.dp)
                 }
+                if (reload != null) WarningBadge(Modifier.padding(start = if (progress.behind) 6.dp else 0.dp)
+                    .semantics { contentDescription = "최신 계획 확인 필요" }, 21.dp)
             }
             if (reload != null) {
                 Text("최신 계획을 확인해야 일정을 조정할 수 있어요.", Modifier.padding(top = 12.dp, bottom = 8.dp), fontSize = 11.sp,
                     lineHeight = 17.sp, color = Color(0xFFAA2932))
                 if (reload is PlanReload.Failed) Text(reload.error.reloadMessage(), Modifier.padding(bottom = 8.dp), fontSize = 11.sp,
                     lineHeight = 17.sp, color = Color(0xFF8E3A41))
+                (reload as? PlanReload.Failed)?.let { ErrorDetailsLink(it.error) }
                 SecondaryButton(if (reload == PlanReload.Reloading) "불러오는 중…" else "다시 불러오기", onReload,
                     enabled = reload != PlanReload.Reloading)
             }

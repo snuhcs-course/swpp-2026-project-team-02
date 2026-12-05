@@ -11,6 +11,10 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlin.coroutines.resumeWithException
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.OkHttpClient
@@ -66,51 +70,82 @@ internal suspend fun OkHttpClient.executeApi(
     planErrors: Boolean = false,
     operation: ApiOperation? = null,
     timer: RequestTimer = RequestTimer.Off,
-): HttpOutcome =
-    withContext(io) {
-        val timed = timer.begin(operation)
-        try {
-            newCall(request.newBuilder().header("Connection", "close").build()).execute().outcome(planErrors, timed)
-        } catch (error: CancellationException) {
-            timed.end(RequestOutcome.Cancelled)
-            throw error
-        } catch (error: Exception) {
-            timed.end(requestOutcomeFor(error))
-            HttpOutcome.Failed(classifyTransportError(error))
-        }
-    }
+): HttpOutcome = executeWithSafeRetry(request, io, operation, timer,
+    onResponse = { response -> response.outcome(planErrors) },
+    onFailure = { HttpOutcome.Failed(it) })
 
-/** Async counterpart that cancels the underlying OkHttp call when its coroutine is cancelled. */
+/** Shares the bounded retry policy, while also cancelling the underlying asynchronous call. */
 internal suspend fun OkHttpClient.executeApiCancellable(
     request: Request,
     io: CoroutineDispatcher = Dispatchers.IO,
     planErrors: Boolean = false,
     operation: ApiOperation? = null,
     timer: RequestTimer = RequestTimer.Off,
-): HttpOutcome = withContext(io) { suspendCancellableCoroutine { continuation ->
-    val timed = timer.begin(operation)
-    val call = newCall(request.newBuilder().header("Connection", "close").build())
-    continuation.invokeOnCancellation {
-        timed.end(RequestOutcome.Cancelled)
-        call.cancel()
-    }
-    call.enqueue(object : Callback {
-        override fun onFailure(call: Call, e: IOException) {
-            timed.end(requestOutcomeFor(e))
-            continuation.resume(HttpOutcome.Failed(classifyTransportError(e)))
-        }
+): HttpOutcome = executeWithSafeRetry(request, io, operation, timer,
+    onResponse = { response -> response.outcome(planErrors) },
+    onFailure = { HttpOutcome.Failed(it) }, cancellable = true)
 
-        override fun onResponse(call: Call, response: Response) {
-            val outcome = try {
-                response.outcome(planErrors, timed)
+/** One logical request, at most two calls. Only a provably pre-header transport failure may retry. */
+internal suspend fun <T> OkHttpClient.executeWithSafeRetry(
+    request: Request,
+    io: CoroutineDispatcher,
+    operation: ApiOperation?,
+    timer: RequestTimer,
+    onResponse: (Response) -> T,
+    onFailure: (ApiError) -> T,
+    cancellable: Boolean = false,
+): T = withContext(io) {
+    val timed = timer.begin(operation)
+    try {
+        for (attempt in 0..1) {
+            currentCoroutineContext().ensureActive()
+            val tracker = RequestSendTracker()
+            val trackedClient = newBuilder().retryOnConnectionFailure(false)
+                .eventListenerFactory { call -> tracker.listener(eventListenerFactory.create(call)) }.build()
+            try {
+                val call = trackedClient.newCall(request.newBuilder().header("Connection", "close").build())
+                val (value, status) = if (cancellable) call.awaitMappedResponse(onResponse)
+                    else call.execute().use { onResponse(it) to it.code }
+                timed.end(requestOutcomeFor(status))
+                return@withContext value
+            } catch (error: CancellationException) {
+                throw error
             } catch (error: Exception) {
+                currentCoroutineContext().ensureActive()
+                val started = tracker.started.get()
+                if (attempt == 0 && !started && error is IOException &&
+                    error !is DeviceTokenUnavailableException && error !is CrossOriginRequestException) {
+                    delay(200)
+                    continue
+                }
                 timed.end(requestOutcomeFor(error))
-                HttpOutcome.Failed(classifyTransportError(error))
+                return@withContext onFailure(classifyTransportError(error, started))
             }
-            continuation.resume(outcome)
+        }
+        error("unreachable request attempt")
+    } catch (cancelled: CancellationException) {
+        timed.end(RequestOutcome.Cancelled)
+        throw cancelled
+    }
+}
+
+/** Consume/close the body before resuming; cancellation remains connected while the body is read. */
+private suspend fun <T> Call.awaitMappedResponse(map: (Response) -> T): Pair<T, Int> = suspendCancellableCoroutine { continuation ->
+    continuation.invokeOnCancellation { cancel() }
+    enqueue(object : Callback {
+        override fun onFailure(call: Call, e: IOException) {
+            if (continuation.isActive) continuation.resumeWithException(e)
+        }
+        override fun onResponse(call: Call, response: Response) {
+            try {
+                val value = response.use { map(it) to it.code }
+                if (continuation.isActive) continuation.resume(value)
+            } catch (error: Exception) {
+                if (continuation.isActive) continuation.resumeWithException(error)
+            }
         }
     })
-} }
+}
 
 /** Starts timing [operation]; a failing timer never affects the call. */
 internal fun RequestTimer.begin(operation: ApiOperation?): TimedRequest? =
@@ -133,10 +168,9 @@ internal fun requestOutcomeFor(status: Int): RequestOutcome = when (status) {
 internal fun requestOutcomeFor(error: Exception): RequestOutcome =
     if (error is InterruptedIOException) RequestOutcome.Timeout else RequestOutcome.Failure
 
-private fun Response.outcome(planErrors: Boolean, timed: TimedRequest?): HttpOutcome = use {
+private fun Response.outcome(planErrors: Boolean): HttpOutcome {
     val body = body.string()
-    timed.end(requestOutcomeFor(code))
-    if (isSuccessful) HttpOutcome.Ok(body)
+    return if (isSuccessful) HttpOutcome.Ok(body)
     else failureForStatus(code, body, planErrors)
 }
 
@@ -180,16 +214,16 @@ private fun genericError(status: Int, message: String?, body: String): ApiError 
         else -> ApiError.UnknownFailure(status, responseDiagnostic(message, body))
     }
 
-private fun classifyTransportError(error: Exception): ApiError {
+private fun classifyTransportError(error: Exception, requestSent: Boolean): ApiError {
     if (error is DeviceTokenUnavailableException) return ApiError.DeviceTokenUnavailable
     // Fixed text: the blocked origin and any credential stay out of diagnostics.
     if (error is CrossOriginRequestException) return ApiError.UnknownFailure(rawDiagnostic = CROSS_ORIGIN_DIAGNOSTIC)
     val diagnostic = "${error.javaClass.name}: ${error.message.orEmpty()}".take(MAX_DIAGNOSTIC_LENGTH)
     return when (error) {
-        is SocketTimeoutException -> ApiError.RequestTimeout(diagnostic)
-        is UnknownHostException, is NoRouteToHostException -> ApiError.NetworkUnavailable(diagnostic)
-        is ConnectException -> ApiError.ServerUnreachable(diagnostic)
-        is IOException -> ApiError.UnknownFailure(rawDiagnostic = diagnostic)
+        is SocketTimeoutException -> ApiError.RequestTimeout(diagnostic, requestSent = requestSent)
+        is UnknownHostException, is NoRouteToHostException -> ApiError.NetworkUnavailable(diagnostic, requestSent = requestSent)
+        is ConnectException -> ApiError.ServerUnreachable(diagnostic, requestSent = requestSent)
+        is IOException -> ApiError.UnknownFailure(rawDiagnostic = diagnostic, requestSent = requestSent)
         else -> ApiError.UnknownFailure(rawDiagnostic = diagnostic)
     }
 }

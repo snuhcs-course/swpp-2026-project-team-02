@@ -51,7 +51,11 @@ data class PlanEditPreview(
 
 sealed interface PlanEditOutcome<out T> {
     data class Success<T>(val value: T) : PlanEditOutcome<T>
-    data class Failure(val error: ApiError) : PlanEditOutcome<Nothing>
+    data class Failure(
+        val error: ApiError,
+        /** False when a read-only preflight failed before any edit request; defaults conservatively. */
+        val mutationAttempted: Boolean = true,
+    ) : PlanEditOutcome<Nothing>
 }
 
 /** A busy time the server must keep clear: the phone calendar and other shown plans. */
@@ -340,10 +344,10 @@ class LivePlanEditRepository(
     override suspend fun moveSessions(plan: SessionPlan, moves: List<com.swpp.licenseplanner.domain.CalendarTimeEdit>,
                                       confirmOutside: Boolean, confirmExternal: Boolean, busy: List<BusyInterval>): PlanEditOutcome<StudyPlanResponse> {
         if (moves.isEmpty() || moves.any { it.ordinal != plan.ordinal || !plan.isStudy(it.scheduleId) } ||
-            moves.map { it.scheduleId }.distinct().size != moves.size) return invalid("invalid batch moves")
-        val file = plan.scheduleCsvFile ?: return missingIdentity
+            moves.map { it.scheduleId }.distinct().size != moves.size) return invalid("invalid batch moves").copy(mutationAttempted = false)
+        val file = plan.scheduleCsvFile ?: return missingIdentity.copy(mutationAttempted = false)
         val revision = when (val read = revision(plan, file)) {
-            is PlanEditOutcome.Failure -> return read
+            is PlanEditOutcome.Failure -> return read.copy(mutationAttempted = false)
             is PlanEditOutcome.Success -> read.value
         }
         val request = BatchRequest(scheduleCsvFile = file, baseRevision = revision,

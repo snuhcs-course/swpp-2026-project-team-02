@@ -429,14 +429,16 @@ fun LoadingBlock(message: String, detail: String? = null) {
 
 /** The prototype's soft red notice with the alert glyph. */
 @Composable
-fun AlertCard(title: String, body: String) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White)
-        .border(1.dp, Color(0xFFF3D5D7), RoundedCornerShape(14.dp)).padding(14.dp),
+fun AlertCard(title: String, body: String, filled: Boolean = false) {
+    val background = if (filled) UiColors.Error else Color.White
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(background)
+        .border(1.dp, if (filled) background else Color(0xFFF3D5D7), RoundedCornerShape(14.dp)).padding(14.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        com.swpp.licenseplanner.ui.screens.CalendarIconGlyph(com.swpp.licenseplanner.ui.screens.CalendarIcon.Alert, Color(0xFFCF3E49), 20.dp)
+        com.swpp.licenseplanner.ui.screens.CalendarIconGlyph(com.swpp.licenseplanner.ui.screens.CalendarIcon.Alert,
+            if (filled) Color.White else Color(0xFFCF3E49), 20.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFAA2932))
-            Text(body, fontSize = 12.sp, lineHeight = 19.sp, color = Color(0xFF8E3A41))
+            Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (filled) Color.White else Color(0xFFAA2932))
+            Text(body, fontSize = 12.sp, lineHeight = 19.sp, color = if (filled) Color.White else Color(0xFF8E3A41))
         }
     }
 }

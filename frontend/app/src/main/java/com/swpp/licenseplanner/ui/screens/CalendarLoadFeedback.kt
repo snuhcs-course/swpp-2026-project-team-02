@@ -34,6 +34,26 @@ import kotlinx.coroutines.delay
 
 internal enum class PlanLoadPhase { Hidden, Loading, Complete }
 
+internal const val CONFLICT_ADJUSTMENT_COMPLETE = "충돌 일정을 정상적으로 배정했어요."
+
+/** Shares the load-completion check's hold and fade behavior. A new event restarts the hold. */
+@Composable
+internal fun rememberCalendarCompletionFeedback(event: CalendarCompletion?, enabled: Boolean,
+                                               onConsumed: (Long) -> Unit): CalendarCompletion? {
+    var shown by remember { mutableStateOf<CalendarCompletion?>(null) }
+    val consume by rememberUpdatedState(onConsumed)
+    LaunchedEffect(event, enabled) {
+        shown = null
+        if (event != null && enabled) {
+            shown = event
+            delay(1_800)
+            shown = null
+            consume(event.id)
+        }
+    }
+    return shown
+}
+
 /** Only a completed load shows the check; entering an already loaded calendar does not. */
 @Composable
 internal fun rememberPlanLoadFeedback(storage: PlanStorage): PlanLoadPhase {
@@ -61,15 +81,18 @@ internal fun rememberPlanLoadFeedback(storage: PlanStorage): PlanLoadPhase {
 }
 
 @Composable
-internal fun PlanLoadFeedback(phase: PlanLoadPhase, menuOpen: Boolean, floating: Boolean = false) {
+internal fun PlanLoadFeedback(phase: PlanLoadPhase, menuOpen: Boolean, floating: Boolean = false,
+                             completionMessage: String? = null) {
     var lastVisible by remember { mutableStateOf(phase) }
-    if (phase != PlanLoadPhase.Hidden) SideEffect { lastVisible = phase }
+    var lastMessage by remember { mutableStateOf(completionMessage) }
+    if (phase != PlanLoadPhase.Hidden) SideEffect { lastVisible = phase; lastMessage = completionMessage }
     val shownPhase = if (phase == PlanLoadPhase.Hidden) lastVisible else phase
+    val shownMessage = if (phase == PlanLoadPhase.Hidden) lastMessage else completionMessage
     AnimatedVisibility(phase != PlanLoadPhase.Hidden, enter = fadeIn(tween(180)), exit = fadeOut(tween(280))) {
         Surface(shape = CircleShape, color = if (floating) Color.White else Color.Transparent,
             shadowElevation = if (floating) 2.dp else 0.dp) {
             Row((if (floating) Modifier.height(40.dp).padding(horizontal = 10.dp) else Modifier.padding(end = 12.dp)).semantics(mergeDescendants = true) {
-                contentDescription = if (shownPhase == PlanLoadPhase.Loading) LOADING_SAVED_PLANS else "저장된 계획 불러오기 완료"
+                contentDescription = if (shownPhase == PlanLoadPhase.Loading) LOADING_SAVED_PLANS else shownMessage ?: "저장된 계획 불러오기 완료"
                 liveRegion = LiveRegionMode.Polite
             }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (floating) 0.dp else 8.dp)) {
                 Crossfade(shownPhase == PlanLoadPhase.Loading, animationSpec = tween(220), label = "plan load check") { loading ->
@@ -83,10 +106,13 @@ internal fun PlanLoadFeedback(phase: PlanLoadPhase, menuOpen: Boolean, floating:
                             strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
                     }
                 }
-                AnimatedVisibility(!menuOpen && shownPhase == PlanLoadPhase.Loading,
+                AnimatedVisibility(!menuOpen && (shownPhase == PlanLoadPhase.Loading || shownMessage != null),
                     enter = fadeIn(tween(180)) + expandHorizontally(tween(220)),
                     exit = fadeOut(tween(180)) + shrinkHorizontally(tween(220))) {
-                    Text(if (floating) "계획 불러오는 중" else LOADING_SAVED_PLANS, modifier = if (floating) Modifier.padding(start = 7.dp) else Modifier, fontSize = 12.sp, color = Color(0xFF68766D), maxLines = 2)
+                    Text(if (shownPhase == PlanLoadPhase.Complete && shownMessage != null) shownMessage
+                        else if (floating) "계획 불러오는 중" else LOADING_SAVED_PLANS,
+                        modifier = if (floating) Modifier.padding(start = 7.dp) else Modifier,
+                        fontSize = 12.sp, color = Color(0xFF68766D), maxLines = 2)
                 }
             }
         }

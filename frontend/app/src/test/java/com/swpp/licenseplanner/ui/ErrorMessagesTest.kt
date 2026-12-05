@@ -15,6 +15,15 @@ class ErrorMessagesTest {
 
     private fun invalid(message: String?) = ApiError.InvalidInput(message)
 
+    @Test fun failuresProvenBeforeTransmissionRemainRetryable() {
+        for (error in listOf(ApiError.NetworkUnavailable("dns"), ApiError.ServerUnreachable("connect"),
+            ApiError.RequestTimeout("connect timeout", requestSent = false),
+            ApiError.UnknownFailure(rawDiagnostic = "TLS reset", requestSent = false))) {
+            assertFalse(error.requiresReload())
+            assertFalse(error.adjustmentMessage().contains("최신 계획"))
+        }
+    }
+
     @Test fun onlyUncertainUnknownFailuresRequireReload() {
         for (status in listOf(400, 401)) {
             val error = ApiError.UnknownFailure(status, "diagnostic")

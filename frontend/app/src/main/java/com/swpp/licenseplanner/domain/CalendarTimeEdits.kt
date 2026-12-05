@@ -4,7 +4,8 @@ import java.time.Duration
 import java.time.LocalDateTime
 
 data class CalendarTimeEdit(val ordinal: Int, val scheduleId: String, val start: LocalDateTime)
-data class CalendarTimeApplyResult(val applied: Boolean, val message: String? = null, val needsConsent: Boolean = false)
+data class CalendarTimeApplyResult(val applied: Boolean, val message: String? = null, val needsConsent: Boolean = false,
+    val apiError: com.swpp.licenseplanner.data.ApiError? = null)
 
 /** Apply all destinations together, allowing swaps without an intermediate overlapping plan. */
 internal fun plansAfterTimeEdits(plans: List<SessionPlan>, edits: List<CalendarTimeEdit>): List<SessionPlan> {

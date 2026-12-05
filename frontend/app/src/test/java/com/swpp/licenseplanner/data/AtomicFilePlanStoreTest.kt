@@ -26,11 +26,12 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileNotFoundException
 import java.time.LocalDate
 import java.time.LocalTime
 
@@ -41,7 +42,7 @@ class AtomicFilePlanStoreTest {
 
     @Test fun missingSnapshotIsAnEmptyCollection() = runTest {
         val file = File(folder.root, PlanStorageScope.fileName(scope))
-        val store = BytesPlanStore(AtomicFilePlanStore.AtomicFileBytes(AtomicFile(file)), scope, StandardTestDispatcher(testScheduler))
+        val store = BytesPlanStore(AtomicFilePlanStore.AtomicFileBytes(hostAtomicFile(file)), scope, StandardTestDispatcher(testScheduler))
 
         assertEquals(PlanStoreLoad.Loaded(PlanSnapshot.EMPTY), store.load())
     }
@@ -50,16 +51,15 @@ class AtomicFilePlanStoreTest {
         val file = File(folder.root, PlanStorageScope.fileName(scope))
         val saved = PlanSnapshotCodec.encode(PlanSnapshot.EMPTY, scope).encodeToByteArray()
         file.writeBytes(saved)
-        file.setReadable(false, false)
-        assumeFalse("permissions are not enforced for this user", file.canRead())
-        val store = BytesPlanStore(AtomicFilePlanStore.AtomicFileBytes(AtomicFile(file)), scope, StandardTestDispatcher(testScheduler))
-
-        try {
-            assertEquals(PlanStoreLoad.Failed(PlanLoadFailure.Unreadable), store.load())
-            assertFalse(store.save(PlanSnapshot.EMPTY))
-        } finally {
-            file.setReadable(true, false)
+        // chmod is not enforced on Windows or for privileged users. Inject the same open
+        // failure, retaining the real existing bytes and the adapter's missing-vs-unreadable check.
+        val unreadable = object : AtomicFile(file) {
+            override fun openRead(): FileInputStream = throw FileNotFoundException("permission denied (test)")
         }
+        val store = BytesPlanStore(AtomicFilePlanStore.AtomicFileBytes(unreadable), scope, StandardTestDispatcher(testScheduler))
+
+        assertEquals(PlanStoreLoad.Failed(PlanLoadFailure.Unreadable), store.load())
+        assertFalse(store.save(PlanSnapshot.EMPTY))
         assertArrayEquals(saved, file.readBytes())
     }
 
@@ -108,7 +108,7 @@ class AtomicFilePlanStoreTest {
         ),
     )
 
-    private fun atomic(scope: String) = AtomicFile(File(folder.root, PlanStorageScope.fileName(scope)))
+    private fun atomic(scope: String) = hostAtomicFile(File(folder.root, PlanStorageScope.fileName(scope)))
 
     private fun TestScope.store(scope: String, file: AtomicFile = atomic(scope)) =
         BytesPlanStore(AtomicFilePlanStore.AtomicFileBytes(file), scope, StandardTestDispatcher(testScheduler))

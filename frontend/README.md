@@ -2097,3 +2097,43 @@ older servers show **서버 업데이트가 필요해요** and never substitute 
 - Validation wording depends on the backend's free-text `error.message`. If that
   text changes, the app shows the neutral fallback until the mapping is updated.
 - The app shows them under “계획 요약” in a plain gray box, without the AI tag, so the label does not claim model authorship.
+
+## Storage tests on Windows
+
+JVM storage tests use `hostAtomicFile` on Windows: AndroidX assumes POSIX replacement
+semantics for `File.renameTo`, whereas Windows refuses an existing destination. The
+test-only adapter uses `Files.move(ATOMIC_MOVE, REPLACE_EXISTING)`, real files and fsync,
+and propagates failures without a delete-first or non-atomic fallback. Other hosts
+and all application variants retain unmodified AndroidX `AtomicFile`.
+`AtomicFilePlanStoreIntegrationTest` additionally verifies replacement, interrupted
+writes, legacy backup recovery and failed-write retry with real AndroidX on Android.
+
+## 연결 오류 복구 재현 (Demo debug 전용)
+
+Calendar success feedback is shared through `CalendarHomeState.complete`: completed creation,
+session edits, reports, plan/exam changes, reassignment, assessment, calendar synchronization/export
+and committed deletion use the load indicator's position, check and 1.8-second hold/fade.
+Events wait while another route, preview, today's popup, drawer or undo state covers the calendar,
+and are consumed once shown. Browsing/cancellation and unsuccessful saves do not produce success
+events. Save retries publish feedback only after persistence succeeds; deletion keeps its undo UI.
+
+에뮬레이터에 Demo debug APK를 설치한 뒤 다음 화면을 직접 열 수 있습니다.
+
+```powershell
+adb shell am start -n com.swpp.licenseplanner.demo/com.swpp.licenseplanner.ui.screens.NetworkRecoveryDemoActivity
+```
+
+화면은 별도 메모리 계획과 기기 내부 `127.0.0.1` 서버를 사용합니다. 실제 저장된 계획,
+기기 토큰, 휴대폰 일정, 외부 API를 사용하지 않습니다. Live 및 release에는 포함되지 않습니다.
+
+- **① 재시도 성공**: 전송 전 연결 오류 후 한 번 자동 재시도합니다. 실제 POST는 한 번이고 잠금은 없습니다.
+- **② 전송 전 실패**: 자동 재시도까지 실패합니다. 실제 POST와 잠금은 모두 0개이며,
+  ‘연결 정상화’ 후 다시 적용할 수 있습니다.
+- **③ 전송 후 끊김**: 서버 반영 후 응답을 끊습니다. 해당 계획만 잠기며 자동 재전송하지 않습니다.
+  주 버튼이 ‘최신 계획 불러오기’로 바뀝니다. 복구하면 서버에 반영된 변경은 제외하고
+  남은 이동 예정 내용을 그대로 이어서 적용할 수 있습니다. 전부 반영됐더라도 ‘적용하기’로
+  완료합니다. 이때 이동 요청은 재전송하지 않으며, 기존 로딩 표시 위치에 완료 문구와 체크가 표시됩니다.
+
+각 시나리오를 선택한 뒤 미리보기의 ‘적용하기’를 누르세요. ‘처음부터’는 테스트 데이터만 초기화합니다.
+`RequestTransmissionTest`는 별도로 실제 TLS 핸드셰이크 실패와 전송 후 연결 종료를 검증합니다.
+테스트 리소스 `localhost-retry.p12`는 localhost 전용 공개 테스트 인증서이며 앱에 포함되지 않습니다.

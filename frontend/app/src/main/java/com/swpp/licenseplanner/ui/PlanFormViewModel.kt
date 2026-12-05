@@ -1,5 +1,7 @@
 package com.swpp.licenseplanner.ui
 
+import com.swpp.licenseplanner.ui.screens.CalendarSuccess
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -535,6 +537,7 @@ class PlanFormViewModel(
     /** One complete immutable envelope and only the operations included in that write. */
     private data class PendingLocalWrite(
         val snapshot: PlanSnapshot,
+        val completion: CalendarSuccess? = null,
         val checkIn: CheckInEditor? = null,
         val move: AdjustmentSelection? = null,
         val draft: DraftDecision? = null,
@@ -1035,6 +1038,7 @@ class PlanFormViewModel(
             calendarDisplay.refresh(calendarHome.view, calendarHome.anchor, true, refreshExisting = true)
             refreshNoticesWhenIdle()
             _calendarSync.value = null
+            calendarHome.complete(CalendarSuccess.CalendarSynced)
         }
     }
 
@@ -1380,7 +1384,7 @@ class PlanFormViewModel(
                         })
                         _calendarConflict.update { it?.copy(phase = ConflictPhase.Saving) }
                         write(PendingLocalWrite(candidate, replacementId = review.id, replacementOrdinal = review.source.ordinal,
-                            attempts = listOfNotNull(attempt)))
+                            attempts = listOfNotNull(attempt), completion = CalendarSuccess.PlanUpdated))
                         _generation.value = GenerationState.Idle
                     } else {
                         val plan = SessionPlan.register(nextOrdinal++, request, outcome.response, outcome.isDemo)
@@ -2103,10 +2107,6 @@ class PlanFormViewModel(
                 return if (requireConflictFree) rejected("휴대폰 일정이 바뀌어 다시 겹쳐요. 다시 계산한 뒤 확인해 주세요.")
                     else rejected("휴대폰 캘린더 일정과 시간이 겹쳐요. 그래도 이번 시간 조정을 적용할까요?", true)
             val live = originals.values.filterNot { it.isDemo }
-            if (live.isNotEmpty() && !commit(_plans.value.map { if (it.ordinal in live.map { p -> p.ordinal })
-                    it.copy(recovery = PlanRecovery.ReloadRequired, recoveryScheduleId = null) else it })) {
-                return rejected("기기에 저장하지 못해 변경 요청을 보내지 않았어요. 먼저 다시 저장해 주세요.")
-            }
             var accepted = 0
             val saveOrder = if (requireConflictFree) commitOrder.mapNotNull(originals::get) else live + originals.values.filter { it.isDemo }
             for (source in saveOrder) {
@@ -2115,6 +2115,19 @@ class PlanFormViewModel(
                         scheduleCsv = "", agentSummary = null)) }
                     accepted++
                     continue
+                }
+                // Persist a recovery guard only for the request about to be sent. This snapshot also
+                // checkpoints earlier successes; a process death must not lock an unsent plan or
+                // restore the old rows of a plan whose response has already been accepted.
+                if (!commit(_plans.value.map { if (it.ordinal == source.ordinal)
+                        it.copy(recovery = PlanRecovery.ReloadRequired, recoveryScheduleId = null) else it })) {
+                    // No request was sent for this plan. A retry of local saving must persist the
+                    // known current rows, not the speculative guard captured by the failed write.
+                    val saved = commit(_plans.value)
+                    return com.swpp.licenseplanner.domain.CalendarTimeApplyResult(accepted > 0,
+                        (if (accepted > 0) "${accepted}개 계획은 반영됐어요. " else "") +
+                            "기기에 저장하지 못해 남은 변경 요청을 보내지 않았어요. " +
+                            if (saved) "다시 시도해 주세요." else "먼저 다시 저장해 주세요.")
                 }
                 val otherBusy = candidates.values.filter { it.ordinal != source.ordinal && it.ordinal !in calendarHome.hiddenPlans }
                     .flatMap { PlanGrouping.sessions(it.current.schedules) }.map { BusyInterval(it.start, it.end) }
@@ -2125,13 +2138,19 @@ class PlanFormViewModel(
                         accepted++
                     }
                     is PlanEditOutcome.Failure -> {
-                        val uncertain = result.error.requiresReload() || result.error is ApiError.ServerFailure || result.error is ApiError.ServerUnavailable
+                        // A failed revision GET cannot have moved anything. A revision conflict still
+                        // requires a reload because it proves the displayed rows are already stale.
+                        val uncertain = result.error == ApiError.PlanConflict || (result.mutationAttempted &&
+                            (result.error.requiresReload() || result.error is ApiError.ServerFailure || result.error is ApiError.ServerUnavailable))
                         if (uncertain || result.error == ApiError.PlanNotFound) updatePlan(source.ordinal) {
                             it.copy(recovery = if (result.error == ApiError.PlanNotFound) PlanRecovery.Missing else PlanRecovery.ReloadRequired)
                         }
                         commit(_plans.value)
+                        val message = if (!result.mutationAttempted && !uncertain && result.error != ApiError.PlanNotFound)
+                            result.error.previewMessage() + "\n이 계획의 일정 이동 요청은 보내지 않았어요."
+                            else result.error.adjustmentMessage()
                         return com.swpp.licenseplanner.domain.CalendarTimeApplyResult(accepted > 0 || uncertain,
-                            (if (accepted > 0) "${accepted}개 계획은 반영됐어요. " else "") + result.error.adjustmentMessage())
+                            (if (accepted > 0) "${accepted}개 계획은 반영됐어요. " else "") + message, apiError = result.error)
                     }
                 }
             }
@@ -2205,6 +2224,30 @@ class PlanFormViewModel(
         _conflictBatch.value = null
     }
 
+    /** Reconcile the proposal against verified rows; never send a mutation during recovery. */
+    private fun resumeConflictBatchAfterReload() {
+        val state = _conflictBatch.value?.takeIf { it.needsRebuild && !it.applying } ?: return
+        val sources = _plans.value.toList()
+        // Multiple uncertain plans must each be verified before the proposal becomes editable.
+        if (state.edits.any { edit -> sources.firstOrNull { it.ordinal == edit.ordinal }?.recovery != PlanRecovery.Ready }) return
+        val rows = sources.flatMap { owner -> owner.current.schedules.map { (owner.ordinal to it.scheduleId) to it } }.toMap()
+        // A deleted row needs an explicit new proposal rather than silently losing the user's edit.
+        if (state.edits.any { (it.ordinal to it.scheduleId) !in rows }) return
+        val remaining = state.edits.filter { edit ->
+            WireDateTime.parseOrNull(rows.getValue(edit.ordinal to edit.scheduleId).startDate) != edit.start
+        }
+        val candidates = plansAfterTimeEdits(sources, remaining).filter { it.ordinal !in calendarHome.hiddenPlans }
+        val targets = candidates.flatMap { owner -> PlanGrouping.sessions(owner.current.schedules)
+            .filterNot { it.isExternal }.map { owner.ordinal to it.scheduleId } }.toSet()
+        _conflictBatch.value = state.copy(sources = sources, hidden = calendarHome.hiddenPlans.toSet(),
+            edits = remaining, applied = state.applied + state.edits.size - remaining.size,
+            needsRebuild = false, error = null, apiError = null, confirmationMessage = null,
+            unresolved = ConflictBatchPlanner.unresolved(candidates, targets, state.phone, currentMinute()),
+            completed = false, awaitingCompletion = remaining.isEmpty(),
+            recoveryNotice = if (remaining.isEmpty()) "모든 변경이 서버에 반영됐어요. 적용하기를 눌러 완료해 주세요."
+                else "최신 계획을 확인했어요. 남은 변경 ${remaining.size}개를 확인해 주세요.")
+    }
+
     /** Only updates the proposal. The final confirm is the only path to the repository. */
     fun stageConflictBatch(ordinal: Int, scheduleId: String, start: LocalDateTime): Boolean {
         val state = _conflictBatch.value ?: return false
@@ -2223,7 +2266,7 @@ class PlanFormViewModel(
         com.swpp.licenseplanner.ui.screens.calendarMoveProblem(draft, candidates.single { it.ordinal == ordinal }, currentMinute())?.let {
             if (it != com.swpp.licenseplanner.ui.screens.CalendarMoveProblem.StudyOverlap) return reject(it.message)
         }
-        _conflictBatch.value = state.copy(edits = candidateEdits, error = null,
+        _conflictBatch.value = state.copy(edits = candidateEdits, error = null, apiError = null, recoveryNotice = null,
             unresolved = ConflictBatchPlanner.unresolved(candidates.filter { it.ordinal !in state.hidden },
                 candidates.filter { it.ordinal !in state.hidden }.flatMap { plan -> PlanGrouping.sessions(plan.current.schedules)
                     .filterNot { it.isExternal }.map { plan.ordinal to it.scheduleId } }.toSet(), state.phone, currentMinute()))
@@ -2234,25 +2277,30 @@ class PlanFormViewModel(
 
     fun confirmConflictBatch(acceptOutside: Boolean = false) {
         val state = _conflictBatch.value ?: return
-        if (state.loading || state.applying || state.edits.isEmpty() || state.needsRebuild || state.completed) return
+        if (!state.canConfirm) return
         if (state.sources != _plans.value || state.hidden != calendarHome.hiddenPlans) {
             _conflictBatch.value = state.copy(needsRebuild = true, error = "계획이나 표시 상태가 바뀌었어요. 다시 계산해 주세요.")
             return
         }
-        _conflictBatch.value = state.copy(applying = true, error = null, confirmationMessage = null)
+        if (state.edits.isEmpty()) {
+            if (!regenerationSaveReady() || busy || generating) return
+            _conflictBatch.value = state.copy(completed = true, awaitingCompletion = false)
+            return
+        }
+        _conflictBatch.value = state.copy(applying = true, error = null, apiError = null, confirmationMessage = null, recoveryNotice = null)
         viewModelScope.launch {
             val result = applyCalendarTimeEdits(state.sources, state.edits, acceptOutside, requireConflictFree = true)
             if (!result.applied && state.sources == _plans.value) {
-                _conflictBatch.value = state.copy(applying = false, error = result.message,
+                _conflictBatch.value = state.copy(applying = false, error = result.message, apiError = result.apiError,
                     confirmationMessage = result.message.takeIf { result.needsConsent })
                 return@launch
             }
             val remaining = state.edits.filter { edit -> plan(edit.ordinal)?.current?.schedules?.firstOrNull { it.scheduleId == edit.scheduleId }
                 ?.startDate?.let(WireDateTime::parseOrNull) != edit.start }
-            val applied = state.edits.size - remaining.size
+            val applied = state.applied + state.edits.size - remaining.size
             _conflictBatch.value = if (result.applied && result.message == null && remaining.isEmpty()) state.copy(applying = false, completed = true, applied = applied)
                 else state.copy(sources = _plans.value.toList(), applying = false, edits = remaining, applied = applied, needsRebuild = true,
-                    error = (result.message ?: "수정 결과를 확인하지 못했어요. 최신 계획을 확인한 뒤 다시 계산해 주세요.") +
+                    apiError = result.apiError, error = (result.message ?: "수정 결과를 확인하지 못했어요. 최신 계획을 확인한 뒤 다시 계산해 주세요.") +
                         if (applied > 0) "\n${applied}개 일정은 이미 반영됐어요. 남은 일정은 다시 계산해 주세요." else "\n확인된 변경은 없어요. 최신 계획을 확인해 주세요.")
             noticePending = true
             refreshNoticesWhenIdle()
@@ -2699,6 +2747,7 @@ class PlanFormViewModel(
             }
             _deletionsSending.update { it - pending }
             if (saved is SessionEditResult.Failed) _sessionEditNotice.value = "‘${pending.title}’ 일정을 삭제하지 못했어요. ${saved.message}"
+            else if (saved == SessionEditResult.Saved) calendarHome.complete(CalendarSuccess.SessionDeleted)
         }
     }
 
@@ -3123,6 +3172,7 @@ class PlanFormViewModel(
         if (generating || busy || !storageReady) return false
         val plan = selectedPlan()?.takeIf { it.recovery == PlanRecovery.ReloadRequired } ?: return false
         val ordinal = plan.ordinal
+        val reloadingBatchId = conflictBatchId
         _adjustment.update { it.copy(state = AdjustmentState.Reloading) }
         viewModelScope.launch {
             when (val outcome = adjustmentRepository.reload(plan.scheduleCsvFile)) {
@@ -3138,7 +3188,7 @@ class PlanFormViewModel(
                     _adjustment.update {
                         it.copy(failedScheduleId = null, state = if (fromAdjustment) AdjustmentState.Reloaded else AdjustmentState.Idle)
                     }
-                    commit(_plans.value)
+                    if (commit(_plans.value) && reloadingBatchId == conflictBatchId) resumeConflictBatchAfterReload()
                 }
                 ReloadOutcome.Missing -> {
                     updatePlan(ordinal) { it.copy(recovery = PlanRecovery.Missing, recoveryScheduleId = null) }
@@ -3249,7 +3299,7 @@ class PlanFormViewModel(
         val participant = _checkIn.value
         _storage.value = PlanStorage.Saving
         val attempt = startTask(TrackedTask.StudyCheckIn)
-        viewModelScope.launch { commit(candidate, checkIn = participant, attempt = attempt) }
+        viewModelScope.launch { commit(candidate, checkIn = participant, attempt = attempt, completion = CalendarSuccess.ProgressSaved) }
         return true
     }
 
@@ -3278,7 +3328,7 @@ class PlanFormViewModel(
         _plans.value = candidate
         _storage.value = PlanStorage.Saving
         val attempt = startTask(TrackedTask.StudyCheckIn)
-        viewModelScope.launch { commit(candidate, attempt = attempt) }
+        viewModelScope.launch { commit(candidate, attempt = attempt, completion = CalendarSuccess.ProgressSaved) }
         return true
     }
 
@@ -3435,6 +3485,8 @@ class PlanFormViewModel(
     /** Cancels or dismisses the flow and releases its plan; refused while writing. */
     fun closeCalendarExport() {
         if (_calendarExport.value?.phase is CalendarExportPhase.Writing || _calendarConflict.value?.phase in setOf(ConflictPhase.Generating, ConflictPhase.Saving)) return
+        val finished = _calendarExport.value?.phase as? CalendarExportPhase.Finished
+        if (finished?.outcome is CalendarWriteOutcome.Complete) calendarHome.complete(CalendarSuccess.CalendarExported)
         if (_calendarConflict.value?.kind == ConflictKind.Export) _calendarConflict.value = null
         when (_calendarExport.value?.phase) {
             CalendarExportPhase.PermissionDenied, CalendarExportPhase.CalendarsUnavailable, CalendarExportPhase.NoCalendars ->
@@ -3498,7 +3550,7 @@ class PlanFormViewModel(
         updatePlan(ordinal) { it.copy(name = value) }
         val candidate = _plans.value
         _storage.value = PlanStorage.Saving
-        viewModelScope.launch { commit(candidate) }
+        viewModelScope.launch { commit(candidate, completion = CalendarSuccess.PlanUpdated) }
         return true
     }
 
@@ -3543,7 +3595,10 @@ class PlanFormViewModel(
             val settled = _planDeletion.first { it?.ordinal != ordinal || it.status != PlanDeletionStatus.Deleting }
             val failed = settled?.takeIf { it.ordinal == ordinal }?.status as? PlanDeletionStatus.Failed
             if (failed != null) showPlanDeletionNotice(ordinal, "${failed.title} ${failed.body}")
-            else if (settled?.ordinal == ordinal && settled.status == PlanDeletionStatus.Deleted) dismissDeletionNotice()
+            else if (settled?.ordinal == ordinal && settled.status == PlanDeletionStatus.Deleted) {
+                dismissDeletionNotice()
+                calendarHome.complete(CalendarSuccess.PlanDeleted)
+            }
         }
     }
 
@@ -3985,8 +4040,9 @@ class PlanFormViewModel(
         move: AdjustmentSelection? = null,
         keep: KeepFeedback? = null,
         attempt: TaskTelemetry.Attempt? = null,
+        completion: CalendarSuccess? = null,
     ): Boolean = write(PendingLocalWrite(PlanSnapshot(plans, inFlightAdjustment, _committedDraft.value, nextOrdinal),
-        checkIn, move, keep = keep, attempts = listOfNotNull(attempt)))
+        checkIn = checkIn, move = move, keep = keep, attempts = listOfNotNull(attempt), completion = completion))
 
     private suspend fun completeCreation(snapshot: PlanSnapshot, attempt: TaskTelemetry.Attempt?): Boolean =
         write(PendingLocalWrite(snapshot, attempts = listOfNotNull(attempt)))
@@ -4091,6 +4147,7 @@ class PlanFormViewModel(
         pending.replacementId?.let { finishReplacement(it, saved) }
         if (saved && pendingWrite === pending) pendingWrite = null
         _storage.value = if (saved) PlanStorage.Ready else PlanStorage.SaveFailure
+        if (saved) pending.completion?.let(calendarHome::complete)
         pending.deletionOrdinal?.let { settleDeletion(it, saved) }
         return saved
     }
