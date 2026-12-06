@@ -215,6 +215,7 @@ internal fun ReassessmentRecordScreen(plan: SessionPlan, index: Int, record: Rea
                 if (number > 0) HorizontalDivider(color = HistoryDivider)
                 QuestionResultRow(number + 1, answer.prompt, answer.questionResult(), correctAnswer = answer.correctOptionText(),
                     explanation = answer.explanation.ifBlank { null })
+                answer.source?.let { Text("출처: $it", fontSize = 11.sp, color = HistoryGray) }
                 Column(Modifier.padding(start = 8.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     answer.optionLines().forEach { line -> Text(line, fontSize = 12.sp, lineHeight = 18.sp, color = Color(0xFF666666)) }
                 }

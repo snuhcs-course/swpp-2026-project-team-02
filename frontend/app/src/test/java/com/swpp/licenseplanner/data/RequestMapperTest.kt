@@ -35,6 +35,18 @@ class RequestMapperTest {
     private fun toJson(request: StudyPlanRequest): JsonObject =
         ApiJson.parseToJsonElement(ApiJson.encodeToString(StudyPlanRequest.serializer(), request)).jsonObject
 
+    @Test fun adaptivePlanningSendsOnlyBaselineIncludingCivilLawAnchor() {
+        val cert = "real_estate_agent_first_exam"
+        val ids = listOf(20251062, 20251063, 20251067)
+        val questions = ids.map { com.swpp.licenseplanner.domain.Question(it, "문항 $it", mapOf("A" to "가", "B" to "나"), "A", 1.0, "출처") }
+        val attempt = com.swpp.licenseplanner.domain.AssessmentAttempt("adaptive", listOf(com.swpp.licenseplanner.domain.AssessmentGroup(ids[0], ids[1], ids[2])))
+        val state = TestFixtures.completeState().copy(certificationId = cert, questions = questions, attempt = attempt,
+            answers = mapOf(ids[0] to "A", ids[2] to "B"))
+        val request = ready(RequestMapper.map(state))
+        assertEquals(listOf(ids[0]), request.assessmentResults.results.map { it.problemId })
+        assertEquals("민법 및 민사특별법 중 부동산중개에 관련되는 규정", com.swpp.licenseplanner.domain.LocalTopics.labelFor(cert, ids[0]))
+    }
+
     @Test
     fun gen01DatesWindowsAndCounts() {
         val json = toJson(ready(RequestMapper.map(TestFixtures.completeState())))

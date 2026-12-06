@@ -19,13 +19,14 @@ class LiveQuestionRepository(
 ) : QuestionRepository {
     override suspend fun load(certificationId: String): QuestionOutcome {
         val request = Request.Builder()
-            .url(apiUrl(baseUrl, "/certifications/$certificationId/questions"))
+            .url(apiUrl(baseUrl, "/certifications/$certificationId/questions?attempt=1"))
             .get()
             .build()
         return when (val outcome = client.executeApi(request, io, operation = ApiOperation.QuestionLoad, timer = requests)) {
             is HttpOutcome.Failed -> QuestionOutcome.Failure(outcome.error)
             is HttpOutcome.Ok -> try {
-                QuestionOutcome.Loaded(QuestionAdapter.parse(outcome.body, certificationId))
+                val questions = QuestionAdapter.parse(outcome.body, certificationId)
+                QuestionOutcome.Loaded(questions, QuestionAdapter.attempt(outcome.body, questions))
             } catch (error: InvalidQuestionDataException) {
                 QuestionOutcome.Failure(ApiError.InvalidResponse(error.message))
             }

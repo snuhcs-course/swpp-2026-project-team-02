@@ -201,10 +201,15 @@ class PlanFormViewModelTest {
         val before = vm.form.value
         assertTrue(before.questions.isNotEmpty() && before.answers.isNotEmpty())
 
-        vm.selectCertification("other_certification")
+        val other = "real_estate_agent_first_exam"
+        vm.selectCertification(other)
 
         val after = vm.form.value
-        assertEquals("other_certification", after.certificationId)
+        if (com.swpp.licenseplanner.BuildConfig.DEMO_MODE) {
+            assertEquals(before, after)
+            return@runTest
+        }
+        assertEquals(other, after.certificationId)
         assertTrue(after.questions.isEmpty())
         assertTrue(after.answers.isEmpty())
         assertEquals(before.preparationStart, after.preparationStart)
@@ -225,6 +230,64 @@ class PlanFormViewModelTest {
         vm.selectCertification(Certifications.all.first().id)
 
         assertEquals(before, vm.form.value)
+    }
+
+    @Test fun switchingProfessionalExamsLoadsTheSelectedCertification() = runTest(dispatcher) {
+        val loaded = mutableListOf<String>()
+        val repo = object : QuestionRepository {
+            override suspend fun load(certificationId: String): QuestionOutcome {
+                loaded += certificationId
+                return QuestionOutcome.Loaded(questions)
+            }
+        }
+        val vm = viewModel(repo, FakePlanning())
+        val ids = listOf("real_estate_agent_first_exam", "housing_manager_assistant_first_exam")
+        for (id in ids) {
+            vm.selectCertification(id)
+            if (!com.swpp.licenseplanner.BuildConfig.DEMO_MODE) {
+                vm.loadQuestions()
+                advanceUntilIdle()
+                assertEquals(id, vm.form.value.certificationId)
+                vm.answer(questions.first().id, questions.first().correctAnswer)
+            }
+        }
+        assertEquals(if (com.swpp.licenseplanner.BuildConfig.DEMO_MODE) emptyList<String>() else ids, loaded)
+    }
+
+    @Test fun generatedProfessionalPlansKeepTheirSelectedCertificationAfterReload() = runTest(dispatcher) {
+        if (com.swpp.licenseplanner.BuildConfig.DEMO_MODE) return@runTest
+        for (id in listOf("real_estate_agent_first_exam", "housing_manager_assistant_first_exam")) {
+            val store = emptyStore()
+            val planning = FakePlanning(PlanOutcome.Success(plan, isDemo = false))
+            val vm = viewModel(FakeQuestions(QuestionOutcome.Loaded(questions)), planning, store)
+            advanceUntilIdle()
+            vm.fillBeforeAssessment()
+            vm.selectCertification(id)
+            vm.loadQuestions()
+            advanceUntilIdle()
+            vm.fillAfterAssessment()
+            assertTrue(vm.generateAfterCalendarCheck())
+            advanceUntilIdle()
+            assertEquals(id, planning.requests.single().certificationId)
+            val restored = (store.load() as PlanStoreLoad.Loaded).snapshot.plans.single()
+            assertEquals(id, restored.original.certificationId)
+        }
+    }
+
+    @Test fun changingAnAnchorClearsTheOldFollowUpAnswer() = runTest(dispatcher) {
+        val items = (1..3).map { id -> com.swpp.licenseplanner.domain.Question(id, "q$id", mapOf("A" to "a", "B" to "b"), "A", 1.0) }
+        val attempt = com.swpp.licenseplanner.domain.AssessmentAttempt("adaptive", listOf(com.swpp.licenseplanner.domain.AssessmentGroup(1, 2, 3)))
+        val vm = viewModel(FakeQuestions(QuestionOutcome.Loaded(items, attempt)), FakePlanning())
+        vm.fillBeforeAssessment()
+        vm.loadQuestions()
+        advanceUntilIdle()
+        vm.answer(1, "B")
+        vm.answer(2, "A")
+        assertEquals(listOf(1, 2), vm.form.value.presentedQuestions.map { it.id })
+        vm.answer(1, "A")
+        assertEquals(listOf(1, 3), vm.form.value.presentedQuestions.map { it.id })
+        assertFalse(vm.form.value.answers.containsKey(2))
+        assertFalse(vm.form.value.allAnswered)
     }
 
     @Test fun generationBlockedUntilEveryLoadedQuestionIsAnswered() = runTest(dispatcher) {

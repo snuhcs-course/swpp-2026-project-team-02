@@ -41,7 +41,7 @@ object RequestMapper {
 
         val context = state.studyAvailability
 
-        val results = state.questions.map { question ->
+        val results = state.baselineQuestions.map { question ->
             val answer = state.answers.getValue(question.id)
             AssessmentResult(
                 problemId = question.id,

@@ -27,6 +27,7 @@ import com.swpp.licenseplanner.data.ReassessmentRepository
 import com.swpp.licenseplanner.data.UnavailableReassessment
 import com.swpp.licenseplanner.data.remainingResponseProblem
 import com.swpp.licenseplanner.domain.FollowUpLink
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.FollowUpPending
 import com.swpp.licenseplanner.domain.calendarTimeCommitOrder
 import com.swpp.licenseplanner.domain.CalendarTimeEdit
@@ -892,9 +893,18 @@ class PlanFormViewModel(
     }
 
     /** A different certification discards the loaded questions and answers; dates, level and availability stay. */
-    fun selectCertification(id: String) = edit(CreationStep.CERTIFICATION) {
-        if (it.certificationId == id) it.copy(certificationId = id)
-        else it.copy(certificationId = id, questions = emptyList(), answers = emptyMap())
+    fun selectCertification(id: String) {
+        val before = _form.value.certificationId
+        edit(CreationStep.CERTIFICATION) {
+            if (Certifications.available(BuildConfig.DEMO_MODE).none { certification -> certification.id == id }) it
+            else if (it.certificationId == id) it.copy(certificationId = id)
+            else it.copy(certificationId = id, questions = emptyList(), attempt = null, answers = emptyMap())
+        }
+        if (_form.value.certificationId != before) {
+            _questionLoad.value = QuestionLoadState.Idle
+            _questionIndex.value = 0
+            checkpointQuestion = 0
+        }
     }
     fun setPreparationStart(date: LocalDate) = editDates { it.copy(preparationStart = date) }
     fun setExamDate(date: LocalDate) = editDates { it.copy(examDate = date) }
@@ -902,7 +912,15 @@ class PlanFormViewModel(
 
     fun answer(questionId: Int, choiceKey: String) = edit(CreationStep.QUESTIONS, _form.value.questions.indexOfFirst { it.id == questionId }) { state ->
         if (state.questions.none { it.id == questionId }) state
-        else state.copy(answers = state.answers + (questionId to choiceKey))
+        else {
+            val changed = state.answers + (questionId to choiceKey)
+            val group = state.attempt?.groups?.firstOrNull { it.anchorId == questionId }
+            val answers = if (group != null && state.answers[questionId] != null &&
+                com.swpp.licenseplanner.domain.Scoring.isCorrect(state.questions.first { it.id == questionId }, state.answers[questionId]) !=
+                com.swpp.licenseplanner.domain.Scoring.isCorrect(state.questions.first { it.id == questionId }, choiceKey))
+                changed - group.easierId - group.harderId else changed
+            state.copy(answers = answers)
+        }
     }
 
     /*
@@ -1043,7 +1061,7 @@ class PlanFormViewModel(
      * going back to earlier questions only changes the shown one. Returns whether it changed.
      */
     fun showQuestion(index: Int): Boolean {
-        if (index !in _form.value.questions.indices) return false
+        if (index !in _form.value.presentedQuestions.indices) return false
         _questionIndex.value = index
         when {
             _creationStep.value.ordinal < CreationStep.QUESTIONS.ordinal -> {
@@ -1232,9 +1250,11 @@ class PlanFormViewModel(
         val certificationId = _form.value.certificationId ?: return
         _questionLoad.value = QuestionLoadState.Loading
         viewModelScope.launch {
-            when (val outcome = questionRepository.load(certificationId)) {
+            val outcome = questionRepository.load(certificationId)
+            if (_form.value.certificationId != certificationId) return@launch
+            when (outcome) {
                 is QuestionOutcome.Loaded -> {
-                    _form.update { it.copy(questions = outcome.questions, answers = emptyMap()) }
+                    _form.update { it.copy(questions = outcome.questions, attempt = outcome.attempt, answers = emptyMap()) }
                     _questionLoad.value = QuestionLoadState.Loaded
                     _questionIndex.value = 0
                     checkpointQuestion = 0
@@ -1475,6 +1495,7 @@ class PlanFormViewModel(
                             return@launch
                         }
                         val replacement = SessionPlan.register(review.source.ordinal, request, outcome.response, review.source.isDemo)
+                            .copy(originalScoringMode = review.source.originalScoringMode)
                         val candidate = review.envelope!!.copy(plans = review.envelope.plans.map {
                             if (it.ordinal == replacement.ordinal) replacement else it
                         })
@@ -1484,6 +1505,7 @@ class PlanFormViewModel(
                         _generation.value = GenerationState.Idle
                     } else {
                         val plan = SessionPlan.register(nextOrdinal++, request, outcome.response, outcome.isDemo)
+                            .copy(originalScoringMode = _form.value.attempt?.mode ?: "fixed")
                         _plans.update { it + plan }
                         _generatedPlan.value = plan.ordinal
                         _inputEditSource.value = null
@@ -1882,7 +1904,7 @@ class PlanFormViewModel(
             _reassessment.value = when (outcome) {
                 is ReassessmentQuestionsOutcome.Loaded ->
                     if (outcome.questions.isEmpty()) ReassessmentState.LoadFailure(source, ApiError.InvalidResponse("no questions"))
-                    else ReassessmentState.Quiz(source, outcome.questions)
+                    else ReassessmentState.Quiz(source, outcome.questions, assessmentAttempt = outcome.attempt)
                 ReassessmentQuestionsOutcome.ServerNeedsUpdate -> ReassessmentState.ServerNeedsUpdate(source)
                 is ReassessmentQuestionsOutcome.Failure -> ReassessmentState.LoadFailure(source, outcome.error)
             }
@@ -1898,12 +1920,19 @@ class PlanFormViewModel(
         val quiz = _reassessment.value as? ReassessmentState.Quiz ?: return
         val question = quiz.questions.firstOrNull { it.question.id == questionId }?.question ?: return
         if (choiceKey != UNKNOWN_KEY && choiceKey !in question.answerChoices) return
-        _reassessment.value = quiz.copy(answers = quiz.answers + (questionId to choiceKey))
+        var answers = quiz.answers + (questionId to choiceKey)
+        val group = quiz.assessmentAttempt?.groups?.firstOrNull { it.anchorId == questionId }
+        if (group != null && quiz.answers[questionId] != null &&
+            com.swpp.licenseplanner.domain.Scoring.isCorrect(question, quiz.answers[questionId]) !=
+            com.swpp.licenseplanner.domain.Scoring.isCorrect(question, choiceKey)) {
+            answers = answers - group.easierId - group.harderId
+        }
+        _reassessment.value = quiz.copy(answers = answers)
     }
 
     fun showReassessmentQuestion(index: Int) {
         val quiz = _reassessment.value as? ReassessmentState.Quiz ?: return
-        if (index in quiz.questions.indices) _reassessment.value = quiz.copy(index = index)
+        if (index in quiz.presented.indices) _reassessment.value = quiz.copy(index = index)
     }
 
     /** Shows results only when every question is answered; otherwise shows the first unanswered one. */
@@ -1917,11 +1946,12 @@ class PlanFormViewModel(
             _reassessment.value = ReassessmentState.Invalid(quiz.source, REASSESSMENT_PLAN_CHANGED)
             return false
         }
-        val input = ReassessmentInput(quiz.source, quiz.questions, quiz.answers, currentMinute())
+        if (!quiz.allAnswered) return false
+        val input = ReassessmentInput(quiz.source, quiz.presented, quiz.answers, currentMinute(), attempt = quiz.assessmentAttempt)
         val record = reassessmentRecord(input, currentDate())
         val savedSource = quiz.source.copy(reassessments = quiz.source.reassessments + record)
         updatePlan(savedSource.ordinal) { savedSource }
-        val results = ReassessmentState.Results(savedSource, quiz.questions, quiz.answers, MoveSave.Saving)
+        val results = ReassessmentState.Results(savedSource, quiz.presented, quiz.answers, MoveSave.Saving, quiz.assessmentAttempt)
         _reassessment.value = results
         _storage.value = PlanStorage.Saving
         val pending = PendingLocalWrite(PlanSnapshot(_plans.value, creationDraft = _committedDraft.value, nextOrdinal = nextOrdinal),
@@ -1940,19 +1970,21 @@ class PlanFormViewModel(
     fun previewReassessment(): Boolean {
         val results = _reassessment.value as? ReassessmentState.Results
         if (results != null && results.save != MoveSave.Saved) return false
-        val (source, questions, answers) = when (val state = _reassessment.value) {
-            is ReassessmentState.Results -> Triple(state.source, state.questions, state.answers)
+        val prior = when (val state = _reassessment.value) {
+            is ReassessmentState.Results -> ReassessmentInput(state.source, state.questions, state.answers, currentMinute(), attempt = state.assessmentAttempt)
             is ReassessmentState.Stopped -> if (state.canPreviewAgain) {
-                Triple(state.source, state.input.questions, state.input.answers)
+                state.input
             } else return false
             else -> return false
         }
+        val source = prior.source
         val start = WireDateTime.parseOrNull(source.original.preparationStart)
         if (start == null || plan(source.ordinal) != source || !regenerationSaveReady()) {
             _reassessment.value = ReassessmentState.Invalid(source, REASSESSMENT_PLAN_CHANGED)
             return false
         }
-        val input = ReassessmentInput(source, questions, answers, maxOf(currentMinute().withSecond(0).withNano(0), start))
+        val input = ReassessmentInput(source, prior.questions, prior.answers,
+            maxOf(currentMinute().withSecond(0).withNano(0), start), attempt = prior.attempt)
         val previewing = ReassessmentState.Previewing(input, ++reassessmentAttempt)
         _reassessment.value = previewing
         val attempt = startTask(TrackedTask.ReassessPreview)

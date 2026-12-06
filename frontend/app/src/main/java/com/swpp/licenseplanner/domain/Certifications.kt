@@ -93,10 +93,47 @@ object Certifications {
         ),
     )
 
-    val all: List<Certification> = listOf(computerSpecialistLevel2)
+    private val professionalLevels = mapOf(
+        CurrentLevel.BEGINNER to "처음 공부하는 초보입니다.",
+        CurrentLevel.INTERMEDIATE to "기본 내용을 알지만 연습이 필요합니다.",
+        CurrentLevel.ADVANCED to "시험 범위에 익숙합니다.",
+    )
+
+    private val realEstate = Certification(
+        id = "real_estate_agent_first_exam", name = "공인중개사 1차",
+        cardOverline = "국가전문자격 · 1차", cardBody = "부동산학개론, 민법 및 민사특별법", cardSymbol = "⌂",
+        examDateLabel = "1차 시험일", scopeNote = "1차 시험 준비만 다뤄요.", examInfoTitle = "1차 시험 안내",
+        examInfo = listOf("과목" to "부동산학개론, 민법 및 민사특별법"),
+        levelPrompt = "현재 어느 정도 알고 있나요? 고른 설명을 계획 요청에 함께 보내요.",
+        selfAssessments = professionalLevels, planScopePrefix = "1차 시험 준비", exportSuffix = " · 공인중개사 1차",
+        topics = CertificationTopics(
+            byQuestionId = listOf(20251002, 20251005, 20251007, 20251008, 20251013, 20251019, 20251023, 20251028, 20251032, 20251037)
+                .associateWith { "부동산학개론" } +
+                listOf(20251041, 20251043, 20251048, 20251053, 20251058, 20251062, 20251063, 20251067, 20251072, 20251077)
+                    .associateWith { "민법 및 민사특별법 중 부동산중개에 관련되는 규정" },
+            order = listOf("부동산학개론", "민법 및 민사특별법 중 부동산중개에 관련되는 규정", LocalTopics.UNCLASSIFIED),
+        ),
+    )
+    private val housingManager = Certification(
+        id = "housing_manager_assistant_first_exam", name = "주택관리사보 1차",
+        cardOverline = "국가전문자격 · 1차", cardBody = "회계원리, 공동주택시설개론, 민법", cardSymbol = "▦",
+        examDateLabel = "1차 시험일", scopeNote = "1차 시험 준비만 다뤄요.", examInfoTitle = "1차 시험 안내",
+        examInfo = listOf("과목" to "회계원리, 공동주택시설개론, 민법"),
+        levelPrompt = "현재 어느 정도 알고 있나요? 고른 설명을 계획 요청에 함께 보내요.",
+        selfAssessments = professionalLevels, planScopePrefix = "1차 시험 준비", exportSuffix = " · 주택관리사보 1차",
+        topics = CertificationTopics(
+            byQuestionId = listOf(20251002, 20251009, 20251012, 20251022, 20251029, 20251035).associateWith { "회계원리" } +
+                listOf(20251042, 20251043, 20251052, 20251058, 20251068, 20251075).associateWith { "공동주택시설개론" } +
+                listOf(20252002, 20252005, 20252012, 20252020, 20252027, 20252035).associateWith { "민법" },
+            order = listOf("회계원리", "공동주택시설개론", "민법", LocalTopics.UNCLASSIFIED),
+        ),
+    )
+
+    val all: List<Certification> = listOf(computerSpecialistLevel2, realEstate, housingManager)
+    fun available(demo: Boolean): List<Certification> = if (demo) listOf(computerSpecialistLevel2) else all
 
     /** Note under the certificate step's list. */
-    const val supportNote = "지금은 컴퓨터활용능력 2급 필기만 지원해요. 진단 결과를 바탕으로 학습 순서를 구성해요."
+    const val supportNote = "진단 결과를 바탕으로 학습 순서를 구성해요. 전문자격은 1차 시험을 다뤄요."
 
     fun byId(id: String?): Certification? = id?.let { wanted -> all.firstOrNull { it.id == wanted } }
 

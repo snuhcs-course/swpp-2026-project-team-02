@@ -30,6 +30,8 @@ data class ReassessmentRecordAnswer(
     val topic: String,
     val possibleScore: Double,
     val explanation: String,
+    val source: String? = null,
+    val role: String = "baseline",
 )
 
 /** A completed reassessment kept on its plan: the day, the score and every question as it was shown. */
@@ -39,6 +41,7 @@ data class ReassessmentRecord(
     val total: Int,
     val topics: List<ReassessmentTopicScore>,
     val answers: List<ReassessmentRecordAnswer>,
+    val scoringMode: String = "fixed",
 ) {
     /** Whole-number percent of correct answers, rounded half up; 0 without questions. */
     val scorePercent: Int get() = if (total <= 0) 0 else (correct * 200 + total) / (2 * total)

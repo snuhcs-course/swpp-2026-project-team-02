@@ -70,7 +70,30 @@ class LiveReassessmentRepositoryTest {
         assertEquals(listOf(22, 19), loaded.questions.map { it.question.id })
         assertEquals(listOf("매크로 활용", "스프레드시트 기본"), loaded.questions.map { it.topic })
         assertEquals("e19", loaded.questions[1].explanation)
-        assertEquals("/api/v1/certifications/${Certifications.all.first().id}/reassessment-questions", server.takeRequest().path)
+        assertEquals("/api/v1/certifications/${Certifications.all.first().id}/reassessment-questions?attempt=1", server.takeRequest().path)
+    }
+
+    @Test fun attemptTokenAndSourceAreReadAndMalformedEnvelopeIsRejected() {
+        val body = """{"certification_id":"${Certifications.all.first().id}","questions":[
+            {"id":19,"prompt":"p","choices":{"A":"a","B":"b"},"correct_answer":"A","possible_score":1,"topic":"t","explanation":"e","source":"s"}]"""
+        server.enqueue(MockResponse().setBody(body + """, "attempt":{"mode":"fixed","groups":[],"attempt_token":"issued"}}"""))
+        val loaded = runBlocking { repository().questions(Certifications.all.first().id) } as ReassessmentQuestionsOutcome.Loaded
+        assertEquals("issued", loaded.attempt?.token)
+        assertEquals("s", loaded.questions.single().question.source)
+        server.enqueue(MockResponse().setBody(body + """, "attempt":{"mode":"fixed","groups":[]}}"""))
+        assertTrue(runBlocking { repository().questions(Certifications.all.first().id) } is ReassessmentQuestionsOutcome.Failure)
+    }
+
+    @Test fun previewAndCommitSendSameIssuedTokenAndAnswers() {
+        val issued = input.copy(attempt = AssessmentAttempt("fixed", emptyList(), "issued-token"))
+        enqueue(response("reassessment_preview"))
+        runBlocking { repository().preview(issued) }
+        val first = ApiJson.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject.getValue("assessment_results")
+        enqueue(response("reassessed"))
+        runBlocking { repository().commit(issued.copy(previewToken = "signed-test-preview"), revised) }
+        val second = ApiJson.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject.getValue("assessment_results")
+        assertEquals(first, second)
+        assertEquals("issued-token", first.jsonObject.getValue("attempt_token").jsonPrimitive.content)
     }
 
     @Test fun missingRouteNeedsAServerUpdateAndOtherFailuresStayFailures() {

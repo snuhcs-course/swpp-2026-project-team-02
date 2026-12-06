@@ -12,12 +12,18 @@ class CertificationsTest {
     private val level2 = "computer_specialist_level_2"
 
     @Test fun theCatalogListsTheSupportedCertificationFirstAndLooksItUpById() {
-        assertEquals(listOf(level2), Certifications.all.map { it.id })
-        assertSame(Certifications.all.single(), Certifications.byId(level2))
+        assertEquals(listOf(level2, "real_estate_agent_first_exam", "housing_manager_assistant_first_exam"), Certifications.all.map { it.id })
+        assertEquals(listOf(level2), Certifications.available(demo = true).map { it.id })
+        assertSame(Certifications.all.first(), Certifications.byId(level2))
         assertNull(Certifications.byId("unknown_cert"))
         assertNull(Certifications.byId(null))
         assertEquals("컴퓨터활용능력 2급", Certifications.nameFor(level2))
         assertEquals("unknown_cert", Certifications.nameFor("unknown_cert"))
+    }
+
+    @Test fun professionalExamAdaptiveAnchorHasCivilLawTopic() {
+        assertEquals("민법 및 민사특별법 중 부동산중개에 관련되는 규정",
+            LocalTopics.labelFor("real_estate_agent_first_exam", 20251062))
     }
 
     @Test fun levelTwoLabelsAndOrderAreUnchanged() {

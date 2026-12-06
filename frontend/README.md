@@ -3,6 +3,9 @@
 Android app for the License Planner MVP (Kotlin, Jetpack Compose, single `:app`
 module, minSdk 26, target SDK 36).
 
+Live supports 컴퓨터활용능력 2급 필기, 공인중개사 1차 and 주택관리사보 1차.
+Demo supports 컴퓨터활용능력 2급 필기.
+
 **Shared visual style.** Information screens use a light gray background and
 white 20dp cards without decorative borders (the selected soft-card style).
 Selection, validation and conflict outlines retain their semantic roles. Shared

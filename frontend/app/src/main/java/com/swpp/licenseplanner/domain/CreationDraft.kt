@@ -29,6 +29,7 @@ data class CreationDraft(
         get() {
             if (form.certificationId != null && Certifications.byId(form.certificationId) == null) return false
             val questions = form.questions
+            if (form.attempt?.validFor(questions) == false) return false
             if (questions.map { it.id }.toSet().size != questions.size) return false
             val byId = questions.associateBy { it.id }
             val answersOk = form.answers.all { (id, key) ->
@@ -36,7 +37,8 @@ data class CreationDraft(
                 key == UNKNOWN_KEY || key in question.answerChoices
             }
             if (!answersOk) return false
-            val indexOk = if (questions.isEmpty()) questionIndex == 0 else questionIndex in questions.indices
+            if (form.attempt?.mode == "adaptive" && form.answers.keys.any { id -> form.presentedQuestions.none { it.id == id } }) return false
+            val indexOk = if (questions.isEmpty()) questionIndex == 0 else questionIndex in form.presentedQuestions.indices
             if (!indexOk) return false
             if (availabilityWeek != null && availabilityWeek.dayOfWeek != DayOfWeek.MONDAY) return false
             if (!form.availability.isEditorWeek()) return false

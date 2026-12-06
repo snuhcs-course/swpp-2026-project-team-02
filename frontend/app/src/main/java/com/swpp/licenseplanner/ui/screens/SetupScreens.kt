@@ -53,7 +53,8 @@ import java.time.ZoneOffset
 fun CertificationScreen(
     form: PlanFormState, onSelect: (String) -> Unit, onBack: () -> Unit, onContinue: () -> Unit, onClose: (() -> Unit)? = null,
 ) {
-    val anySelected = Certifications.byId(form.certificationId) != null
+    val available = Certifications.available(com.swpp.licenseplanner.BuildConfig.DEMO_MODE)
+    val anySelected = available.any { it.id == form.certificationId }
     CreationFrame(
         stage = CreationStage.Certificate,
         title = "어떤 자격증을 준비하나요?",
@@ -62,7 +63,7 @@ fun CertificationScreen(
         action = CreationAction("다음", enabled = anySelected, onClick = onContinue,
             error = null, note = null),
     ) {
-        Certifications.all.forEach { entry ->
+        available.forEach { entry ->
             CreationChoice(selected = form.certificationId == entry.id, onClick = { onSelect(entry.id) }, title = entry.name,
                 overline = entry.cardOverline, body = entry.cardBody, symbol = entry.cardSymbol)
         }

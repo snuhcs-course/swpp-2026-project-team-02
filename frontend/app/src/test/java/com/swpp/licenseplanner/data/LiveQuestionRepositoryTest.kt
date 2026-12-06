@@ -43,10 +43,20 @@ class LiveQuestionRepositoryTest {
         val outcome = load(TestFixtures.publicResponseJson()) as QuestionOutcome.Loaded
         val recorded = server.takeRequest()
         assertEquals("GET", recorded.method)
-        assertEquals("/api/v1/certifications/computer_specialist_level_2/questions", recorded.path)
+        assertEquals("/api/v1/certifications/computer_specialist_level_2/questions?attempt=1", recorded.path)
         assertEquals(0L, recorded.bodySize)
         assertEquals((1..18).toList(), outcome.questions.map { it.id })
         assertEquals(TestFixtures.publicQuestions(), outcome.questions)
+    }
+
+    @Test fun adaptiveMetadataAndSourceAreDecodedAndMalformedMetadataRejected() {
+        val items = q("1").replace("\"possible_score\":1", "\"possible_score\":1,\"source\":\"출처\"") + "," + q("2") + "," + q("3")
+        val base = bank(items).dropLast(1)
+        val outcome = load(base + ""","attempt":{"mode":"adaptive","groups":[{"anchor_id":1,"easier_id":2,"harder_id":3}]}}""") as QuestionOutcome.Loaded
+        assertEquals("출처", outcome.questions.first().source)
+        assertEquals("adaptive", outcome.attempt?.mode)
+        assertInvalid(base + ""","attempt":{"mode":"adaptive","groups":[{"anchor_id":1,"easier_id":1,"harder_id":3}]}}""")
+        assertInvalid(base + ""","attempt":{"mode":"fixed","groups":null}}""")
     }
 
     @Test

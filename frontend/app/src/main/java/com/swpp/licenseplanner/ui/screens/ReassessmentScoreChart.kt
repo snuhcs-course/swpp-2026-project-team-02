@@ -37,12 +37,16 @@ internal data class ReassessmentChartPoint(val historyIndex: Int, val record: Re
 internal fun reassessmentChartPoints(records: List<ReassessmentRecord>): List<ReassessmentChartPoint> =
     records.withIndex().filter { it.value.total > 0 }.takeLast(7).map { ReassessmentChartPoint(it.index, it.value) }
 
+internal fun reassessmentChartSeries(points: List<ReassessmentChartPoint>): Map<String, List<IndexedValue<ReassessmentChartPoint>>> =
+    listOf("fixed", "adaptive").associateWith { mode -> points.withIndex().filter { it.value.record.scoringMode == mode } }
+
 /** Prototype placement: dates, recent diagnostic graph, then replanning actions. */
 @Composable
 internal fun ReassessmentScoreChart(records: List<ReassessmentRecord>, isDemo: Boolean,
     onOpenRecord: (Int) -> Unit, onShowAll: () -> Unit) {
     val points = reassessmentChartPoints(records)
     val green = Color(0xFF518967)
+    val adaptiveColor = Color(0xFF536DB1)
     Row(Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Text("최근 자가 진단 결과", Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
@@ -52,6 +56,7 @@ internal fun ReassessmentScoreChart(records: List<ReassessmentRecord>, isDemo: B
     }
     DetailCard {
         Text("최근 7회 · 정답률", fontSize = 11.sp, color = Color(0xFF999999))
+        if (points.isNotEmpty()) Text("고정 진단 · 초록   적응형 진단 · 파랑", fontSize = 11.sp, color = Color(0xFF66736B))
         if (points.isEmpty()) {
             Text(REASSESSMENT_HISTORY_EMPTY, Modifier.padding(vertical = 24.dp), fontSize = 13.sp, color = Color(0xFF999999))
             Text("자가 진단을 완료하면 결과가 여기에 쌓여요.", fontSize = 11.sp, color = Color(0xFF999999))
@@ -70,15 +75,16 @@ internal fun ReassessmentScoreChart(records: List<ReassessmentRecord>, isDemo: B
                         drawLine(Color(0xFFE6ECE8), Offset(left, y(value)), Offset(right, y(value)), 1.dp.toPx(),
                             pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 4.dp.toPx())))
                     }
-                    if (points.size > 1) {
-                        val path = Path().apply { points.forEachIndexed { index, point ->
-                            if (index == 0) moveTo(x(index), y(point.percent)) else lineTo(x(index), y(point.percent))
+                    for ((mode, series) in reassessmentChartSeries(points)) {
+                        val path = Path().apply { series.forEachIndexed { position, point ->
+                            if (position == 0) moveTo(x(point.index), y(point.value.percent))
+                            else lineTo(x(point.index), y(point.value.percent))
                         } }
-                        drawPath(path, green, style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round))
+                        drawPath(path, if (mode == "fixed") green else adaptiveColor, style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round))
                     }
                     points.forEachIndexed { index, point ->
                         drawCircle(Color.White, 6.dp.toPx(), Offset(x(index), y(point.percent)))
-                        drawCircle(green, 4.dp.toPx(), Offset(x(index), y(point.percent)))
+                        drawCircle(if (point.record.scoringMode == "fixed") green else adaptiveColor, 4.dp.toPx(), Offset(x(index), y(point.percent)))
                     }
                 }
                 listOf(0, 50, 100).forEach { value ->
@@ -89,7 +95,7 @@ internal fun ReassessmentScoreChart(records: List<ReassessmentRecord>, isDemo: B
                     Text("${point.percent}%", Modifier.align(Alignment.TopStart).offset {
                         IntOffset((x(index) - 20.dp.toPx()).roundToInt(), (y(point.percent) - 23.dp.toPx()).roundToInt())
                     }.width(40.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        fontSize = 10.sp, color = green, fontWeight = FontWeight.SemiBold)
+                        fontSize = 10.sp, color = if (point.record.scoringMode == "fixed") green else adaptiveColor, fontWeight = FontWeight.SemiBold)
                     Text("${point.attempt}차", Modifier.offset { IntOffset((x(index) - 20.dp.toPx()).roundToInt(), 150.dp.roundToPx()) }
                         .width(40.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         fontSize = 10.sp, color = Color(0xFF999999))

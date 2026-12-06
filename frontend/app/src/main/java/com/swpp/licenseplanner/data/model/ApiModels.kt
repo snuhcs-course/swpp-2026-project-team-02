@@ -26,6 +26,7 @@ data class QuestionDto(
     val choices: Map<String, String>,
     @SerialName("correct_answer") val correctAnswer: String,
     @SerialName("possible_score") val possibleScore: Double,
+    val source: String? = null,
 )
 
 /** `POST /study-plans` request. */
@@ -47,6 +48,7 @@ data class StudyPlanRequest(
 data class AssessmentResults(
     @SerialName("certification_id") val certificationId: String,
     val results: List<AssessmentResult>,
+    @SerialName("attempt_token") val attemptToken: String? = null,
 )
 
 @Serializable

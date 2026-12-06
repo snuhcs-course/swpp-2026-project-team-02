@@ -37,7 +37,7 @@ class LiveReassessmentRepository(
     private val client = client.newBuilder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
 
     override suspend fun questions(certificationId: String): ReassessmentQuestionsOutcome {
-        val request = Request.Builder().url(apiUrl(baseUrl, "/certifications/$certificationId/reassessment-questions")).get().build()
+        val request = Request.Builder().url(apiUrl(baseUrl, "/certifications/$certificationId/reassessment-questions?attempt=1")).get().build()
         return when (val outcome = client.executeApi(request, io, operation = ApiOperation.ReassessQuestions, timer = requests)) {
             is HttpOutcome.Failed -> when {
                 outcome.routeNotFound -> ReassessmentQuestionsOutcome.ServerNeedsUpdate
@@ -46,7 +46,8 @@ class LiveReassessmentRepository(
                 else -> ReassessmentQuestionsOutcome.Failure(outcome.error)
             }
             is HttpOutcome.Ok -> try {
-                ReassessmentQuestionsOutcome.Loaded(parseQuestions(outcome.body, certificationId))
+                val questions = parseQuestions(outcome.body, certificationId)
+                ReassessmentQuestionsOutcome.Loaded(questions, QuestionAdapter.attempt(outcome.body, questions.map { it.question }, requireToken = true))
             } catch (error: InvalidQuestionDataException) {
                 ReassessmentQuestionsOutcome.Failure(ApiError.InvalidResponse(error.message))
             }

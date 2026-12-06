@@ -32,6 +32,13 @@ class ReassessmentHistoryScreensTest {
         assertEquals(1, reassessmentChartPoints(records(1)).size)
     }
 
+    @Test fun chartKeepsFixedAndAdaptiveScoresInSeparateSeries() {
+        val points = reassessmentChartPoints(listOf(record(1, 10), record(2, 4, 6).copy(scoringMode = "adaptive"), record(3, 11)))
+        val series = reassessmentChartSeries(points)
+        assertEquals(listOf(0, 2), series.getValue("fixed").map { it.index })
+        assertEquals(listOf(1), series.getValue("adaptive").map { it.index })
+    }
+
     @Test fun sevenRecordsShowTheFiveNewestFirstNumberedFromTheOldest() {
         val rows = reassessmentRows(records(7), isDemo = false, limit = REASSESSMENT_SECTION_LIMIT)
         assertEquals(listOf("7차 재진단", "6차 재진단", "5차 재진단", "4차 재진단", "3차 재진단"), rows.map { it.title })
