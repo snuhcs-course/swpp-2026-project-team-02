@@ -83,7 +83,7 @@ class ReassessmentUpdateViewModelTest {
             return when (val result = resplit(input)) {
                 is ResplitResult.Failed -> ReassessmentOutcome.Rejected(result.failure)
                 is ResplitResult.Revised -> ReassessmentOutcome.Previewed(
-                    Reassessment.preview(input.source.current.schedules, input.keep, input.replanFrom, result.rows))
+                    Reassessment.preview(input.source.original.certificationId, input.source.current.schedules, input.keep, input.replanFrom, result.rows))
             }
         }
 
@@ -189,7 +189,7 @@ class ReassessmentUpdateViewModelTest {
         val repository = object : ReassessmentRepository {
             override suspend fun questions(certificationId: String) = ReassessmentQuestionsOutcome.Loaded(items)
             override suspend fun preview(input: ReassessmentInput) = ReassessmentOutcome.Previewed(
-                Reassessment.preview(input.source.current.schedules, input.keep, input.replanFrom, revised)
+                Reassessment.preview(input.source.original.certificationId, input.source.current.schedules, input.keep, input.replanFrom, revised)
                     .copy(previewToken = "signed-reduction", timeAdjustment = adjustment))
             override suspend fun commit(input: ReassessmentInput, previewed: List<ScheduleRow>): ReassessmentOutcome {
                 assertEquals("signed-reduction", input.previewToken)
@@ -485,6 +485,39 @@ class ReassessmentUpdateViewModelTest {
         }
     }
 
+    @Test fun failedUpdateRecoveryFollowsTheStrictServerFailureRule() = runTest(dispatcher) {
+        val cases = listOf(
+            ApiError.ServerUnavailable("busy") to PlanRecovery.ReloadRequired,
+            ApiError.ServerFailure(500) to PlanRecovery.ReloadRequired,
+            ApiError.RequestTimeout("slow") to PlanRecovery.ReloadRequired,
+            ApiError.Connection to PlanRecovery.ReloadRequired,
+            ApiError.PlanConflict to PlanRecovery.ReloadRequired,
+            ApiError.PlanNotFound to PlanRecovery.Missing,
+            ApiError.Configuration to PlanRecovery.Ready,
+            ApiError.InvalidInput("rejected") to PlanRecovery.Ready,
+        )
+        for ((error, recovery) in cases) {
+            val o = open()
+            o.server.commitFailure = ReassessmentOutcome.Failure(error)
+            preview(o)
+            assertTrue(o.vm.confirmReassessment())
+            advanceUntilIdle()
+            val stopped = o.vm.reassessment.value as ReassessmentState.Stopped
+            assertEquals(error.toString(), ReassessmentStop.CommitFailed, stopped.reason)
+            assertEquals(error, stopped.error)
+            assertEquals(error.toString(), recovery, o.vm.plans.value[0].recovery)
+            assertEquals(error.toString(), recovery, restored(o).plans[0].recovery)
+            assertNull(o.vm.plans.value[0].recoveryScheduleId)
+            assertNull(restored(o).inFlightAdjustmentOrdinal)
+            assertEquals(a.current, o.vm.plans.value[0].current)
+            assertEquals(b, o.vm.plans.value[1])
+            assertCompletedRecord(o)
+            assertEquals(error.toString(), 1, o.server.previews.size)
+            assertEquals(error.toString(), 1, o.server.commits.size)
+            assertEquals(0, o.other.reloads)
+        }
+    }
+
     @Test fun failedSaveStaysUnsavedUntilLocalRetryAndAFreshProcessRestoresTheUpdate() = runTest(dispatcher) {
         val o = open()
         o.store.fail += 3
@@ -606,7 +639,7 @@ class ReassessmentUpdateViewModelTest {
 
     @Test fun demoUpdateIsComputedAndSavedLocallyWithoutARecoveryGate() = runTest(dispatcher) {
         val demo = livePlan(demo = true)
-        val o = open(PlanSnapshot(listOf(demo)), repository = DemoReassessmentRepository(items) { clock })
+        val o = open(PlanSnapshot(listOf(demo)), repository = DemoReassessmentRepository(mapOf(Certifications.all.first().id to items)) { clock })
         results(o)
         assertTrue(o.vm.previewReassessment())
         advanceUntilIdle()
@@ -674,7 +707,7 @@ class ReassessmentUpdateViewModelTest {
     @Test fun topicPercentsCompareWithTheFirstDiagnosticAndLeaveAnUncoveredTopicWithoutABeforeValue() {
         fun first(id: Int, correct: Boolean) = AssessmentResult(id, "문항 $id", mapOf("A" to "가", "B" to "나"), "A",
             if (correct) "A" else "B", correct, 1.0)
-        val source = a.copy(original = a.original.copy(assessmentResults = AssessmentResults(CERTIFICATION_ID,
+        val source = a.copy(original = a.original.copy(assessmentResults = AssessmentResults(Certifications.all.first().id,
             listOf(first(2, true), first(3, false)))))
         fun item(id: Int, topic: String) = ReassessmentQuestion(
             Question(id, "문항 $id", mapOf("A" to "가", "B" to "나"), "A", 1.0), topic, "해설 $id")

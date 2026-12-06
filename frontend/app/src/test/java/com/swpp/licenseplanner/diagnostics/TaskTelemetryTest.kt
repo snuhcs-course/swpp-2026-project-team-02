@@ -32,18 +32,42 @@ internal class RecordingSink : TelemetrySink {
     fun requests() = named(TaskTelemetry.REQUEST_RESULT).map {
         "${it.params[TaskTelemetry.OPERATION]}:${it.params[TaskTelemetry.OUTCOME]}"
     }
+
+    /** `task:source:stage:outcome` for every adjustment stage, in order. */
+    fun stages() = named(TaskTelemetry.STAGE).map {
+        listOf(TaskTelemetry.TASK, TaskTelemetry.SOURCE, TaskTelemetry.STAGE_KEY, TaskTelemetry.OUTCOME)
+            .joinToString(":") { key -> it.params[key].toString() }
+    }
+
+    /** `task:source` of every start, or `task` when it has none. */
+    fun startSources() = named(TaskTelemetry.START).map {
+        listOfNotNull(it.params[TaskTelemetry.TASK], it.params[TaskTelemetry.SOURCE]).joinToString(":")
+    }
+
+    /** `task:source:result[:reason]` of every result that has a source. */
+    fun sourcedResults() = named(TaskTelemetry.RESULT).filter { TaskTelemetry.SOURCE in it.params }.map {
+        listOfNotNull(it.params[TaskTelemetry.TASK], it.params[TaskTelemetry.SOURCE], it.params[TaskTelemetry.RESULT_KEY],
+            it.params[TaskTelemetry.REASON]).joinToString(":")
+    }
+
+    /** `operation:source` of every timed request that has a source. */
+    fun requestSources() = named(TaskTelemetry.REQUEST_RESULT).filter { TaskTelemetry.SOURCE in it.params }.map {
+        "${it.params[TaskTelemetry.OPERATION]}:${it.params[TaskTelemetry.SOURCE]}"
+    }
 }
 
 /** The only parameter keys and label values an event may carry. */
 internal fun assertAllowlisted(events: List<TelemetryEvent>) {
     val labels = TrackedTask.entries.map { it.label } + TaskResult.entries.map { it.label } +
         TaskReason.entries.map { it.label } + TaskContext.entries.map { it.label } + ApiOperation.entries.map { it.label } +
-        RequestOutcome.entries.map { it.label } + listOf("demo", "live", "alpha", "beta", "verify")
+        RequestOutcome.entries.map { it.label } + TaskSource.entries.map { it.label } +
+        AdjustmentStage.entries.map { it.label } + StageOutcome.entries.map { it.label } + listOf("demo", "live", "alpha", "beta", "verify")
     val keys = mapOf(
-        TaskTelemetry.START to setOf("phase", "task", "variant", "context"),
-        TaskTelemetry.RESULT to setOf("phase", "task", "variant", "result", "reason", "elapsed_ms"),
+        TaskTelemetry.START to setOf("phase", "task", "variant", "context", "source"),
+        TaskTelemetry.RESULT to setOf("phase", "task", "variant", "result", "reason", "elapsed_ms", "source"),
         TaskTelemetry.ACTIVE_DAY to setOf("phase"),
-        TaskTelemetry.REQUEST_RESULT to setOf("phase", "operation", "outcome", "elapsed_ms"),
+        TaskTelemetry.REQUEST_RESULT to setOf("phase", "operation", "outcome", "elapsed_ms", "source"),
+        TaskTelemetry.STAGE to setOf("phase", "task", "variant", "source", "stage", "outcome", "elapsed_ms"),
     )
     events.forEach { event ->
         val allowed = keys[event.name] ?: error("unexpected event ${event.name}")
@@ -139,6 +163,68 @@ class TaskTelemetryTest {
             sink.events,
         )
         assertAllowlisted(sink.events)
+    }
+
+    @Test fun aSourceIsCarriedOnStartResultAndRequestAndOmittedWhenAbsent() {
+        val telemetry = telemetry()
+        val attempt = telemetry.start(TrackedTask.AdjustAuto, source = TaskSource.CalendarAuto)
+        now += 40_000_000L
+        telemetry.finish(attempt, TaskResult.ExpectedRejection, TaskReason.Unavailable)
+        telemetry.start(TrackedTask.AdjustManual)
+        val call = telemetry.startRequest(ApiOperation.AdjustManual, TaskSource.UserChosen)
+        call!!.finish(RequestOutcome.Rejected)
+        telemetry.startRequest(ApiOperation.PlanReload)!!.finish(RequestOutcome.Success)
+        assertEquals(
+            listOf(
+                TelemetryEvent("lp_task_start", mapOf("phase" to "alpha", "task" to "adjust_auto", "variant" to "live", "source" to "calendar_auto")),
+                TelemetryEvent("lp_task_result", mapOf("phase" to "alpha", "task" to "adjust_auto", "variant" to "live",
+                    "source" to "calendar_auto", "result" to "expected_rejection", "reason" to "unavailable", "elapsed_ms" to 40L)),
+                TelemetryEvent("lp_task_start", mapOf("phase" to "alpha", "task" to "adjust_manual", "variant" to "live")),
+                TelemetryEvent("lp_request_result", mapOf("phase" to "alpha", "operation" to "adjust_manual", "source" to "user_chosen",
+                    "outcome" to "rejected", "elapsed_ms" to 0L)),
+                TelemetryEvent("lp_request_result", mapOf("phase" to "alpha", "operation" to "plan_reload", "outcome" to "success", "elapsed_ms" to 0L)),
+            ),
+            sink.events,
+        )
+        assertAllowlisted(sink.events)
+    }
+
+    @Test fun aStageCarriesOnlyFixedLabelsAndABoundedSearchTime() {
+        val telemetry = telemetry()
+        telemetry.stage(TrackedTask.AdjustAuto, TaskSource.CalendarAuto, AdjustmentStage.Presentation, StageOutcome.Eligible)
+        val attempt = telemetry.start(TrackedTask.AdjustAuto, source = TaskSource.CalendarAuto)
+        now += 7_000_000L
+        telemetry.stage(TrackedTask.AdjustAuto, TaskSource.CalendarAuto, AdjustmentStage.Search, StageOutcome.Suggested, attempt, timed = true)
+        now += 3 * 86_400_000_000_000L
+        telemetry.stage(TrackedTask.AdjustAuto, TaskSource.CalendarAuto, AdjustmentStage.Search, StageOutcome.Cancelled, attempt, timed = true)
+        telemetry.stage(TrackedTask.AdjustAuto, TaskSource.CalendarAuto, AdjustmentStage.Review, StageOutcome.Accepted, attempt)
+        assertEquals(
+            listOf(
+                TelemetryEvent("lp_adjustment_stage", mapOf("phase" to "alpha", "task" to "adjust_auto", "variant" to "live",
+                    "source" to "calendar_auto", "stage" to "presentation", "outcome" to "eligible")),
+                TelemetryEvent("lp_adjustment_stage", mapOf("phase" to "alpha", "task" to "adjust_auto", "variant" to "live",
+                    "source" to "calendar_auto", "stage" to "search", "outcome" to "suggested", "elapsed_ms" to 7L)),
+                TelemetryEvent("lp_adjustment_stage", mapOf("phase" to "alpha", "task" to "adjust_auto", "variant" to "live",
+                    "source" to "calendar_auto", "stage" to "search", "outcome" to "cancelled", "elapsed_ms" to TaskTelemetry.MAX_ELAPSED_MS)),
+                TelemetryEvent("lp_adjustment_stage", mapOf("phase" to "alpha", "task" to "adjust_auto", "variant" to "live",
+                    "source" to "calendar_auto", "stage" to "review", "outcome" to "accepted")),
+            ),
+            sink.events.filter { it.name == "lp_adjustment_stage" },
+        )
+        assertAllowlisted(sink.events)
+    }
+
+    @Test fun withdrawalAndDeclinedConsentDropStagesOfAnOpenAttempt() {
+        val telemetry = telemetry()
+        val attempt = telemetry.start(TrackedTask.AdjustAuto, source = TaskSource.CalendarAuto)
+        telemetry.withdraw()
+        telemetry.stage(TrackedTask.AdjustAuto, TaskSource.CalendarAuto, AdjustmentStage.Review, StageOutcome.Accepted, attempt)
+        consent = false
+        telemetry.stage(TrackedTask.AdjustAuto, TaskSource.CalendarAuto, AdjustmentStage.Presentation, StageOutcome.Eligible)
+        assertTrue(sink.named("lp_adjustment_stage").isEmpty())
+        // The ordinary build's sink records nothing at all.
+        TaskTelemetry.Off.stage(TrackedTask.AdjustAuto, TaskSource.CalendarAuto, AdjustmentStage.Presentation, StageOutcome.Eligible)
+        assertNull(TaskTelemetry.Off.startRequest(ApiOperation.AdjustManual, TaskSource.UserChosen))
     }
 
     @Test fun anActiveDayIsRecordedOncePerDayAcrossInstancesSharingTheLog() {

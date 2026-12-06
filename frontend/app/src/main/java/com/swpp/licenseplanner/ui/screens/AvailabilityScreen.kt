@@ -325,7 +325,7 @@ private fun TimeNumberField(value: String, onValue: (String) -> Unit, label: Str
  * go to other weekdays; [onConfirm] returns the overlapping weekdays when nothing was added.
  */
 @Composable
-private fun StudyWindowDialog(
+internal fun StudyWindowDialog(
     target: AvailabilityWindowTarget,
     onDismiss: () -> Unit,
     onConfirm: (LocalTime, Int, Set<Weekday>) -> List<Weekday>,

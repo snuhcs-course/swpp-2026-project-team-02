@@ -1,7 +1,7 @@
 package com.swpp.licenseplanner.data
 
 import com.swpp.licenseplanner.TestFixtures
-import com.swpp.licenseplanner.domain.CERTIFICATION_ID
+import com.swpp.licenseplanner.domain.Certifications
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -22,7 +22,7 @@ class LiveQuestionRepositoryTest {
     private fun load(body: String? = null, code: Int = 200, base: String = server.url("/api/v1/").toString(),
                      repo: LiveQuestionRepository = LiveQuestionRepository(base)): QuestionOutcome {
         if (body != null) server.enqueue(MockResponse().setResponseCode(code).setBody(body))
-        return runBlocking { repo.load(CERTIFICATION_ID) }
+        return runBlocking { repo.load(Certifications.all.first().id) }
     }
 
     private fun assertInvalid(body: String) {
@@ -31,7 +31,7 @@ class LiveQuestionRepositoryTest {
             outcome is QuestionOutcome.Failure && outcome.error is ApiError.InvalidResponse)
     }
 
-    private fun bank(questions: String, cert: String = CERTIFICATION_ID) =
+    private fun bank(questions: String, cert: String = Certifications.all.first().id) =
         """{"certification_id":"$cert","certification_name":"컴퓨터활용능력 2급","questions":[$questions]}"""
 
     private fun q(id: String = "1", prompt: String = "\"질문\"", choices: String = """{"A":"가","B":"나"}""",
@@ -43,10 +43,20 @@ class LiveQuestionRepositoryTest {
         val outcome = load(TestFixtures.publicResponseJson()) as QuestionOutcome.Loaded
         val recorded = server.takeRequest()
         assertEquals("GET", recorded.method)
-        assertEquals("/api/v1/certifications/computer_specialist_level_2/questions", recorded.path)
+        assertEquals("/api/v1/certifications/computer_specialist_level_2/questions?attempt=1", recorded.path)
         assertEquals(0L, recorded.bodySize)
         assertEquals((1..18).toList(), outcome.questions.map { it.id })
         assertEquals(TestFixtures.publicQuestions(), outcome.questions)
+    }
+
+    @Test fun adaptiveMetadataAndSourceAreDecodedAndMalformedMetadataRejected() {
+        val items = q("1").replace("\"possible_score\":1", "\"possible_score\":1,\"source\":\"출처\"") + "," + q("2") + "," + q("3")
+        val base = bank(items).dropLast(1)
+        val outcome = load(base + ""","attempt":{"mode":"adaptive","groups":[{"anchor_id":1,"easier_id":2,"harder_id":3}]}}""") as QuestionOutcome.Loaded
+        assertEquals("출처", outcome.questions.first().source)
+        assertEquals("adaptive", outcome.attempt?.mode)
+        assertInvalid(base + ""","attempt":{"mode":"adaptive","groups":[{"anchor_id":1,"easier_id":1,"harder_id":3}]}}""")
+        assertInvalid(base + ""","attempt":{"mode":"fixed","groups":null}}""")
     }
 
     @Test
@@ -58,7 +68,7 @@ class LiveQuestionRepositoryTest {
 
     @Test
     fun unknownFieldsAndMatchingReservedUnknownAreTolerated() {
-        val body = """{"certification_id":"$CERTIFICATION_ID","extra":{"x":1},"questions":[
+        val body = """{"certification_id":"${Certifications.all.first().id}","extra":{"x":1},"questions":[
             {"id":7,"prompt":"p","choices":{"A":"가","B":"나","UNKNOWN":"모르겠음"},"correct_answer":"A","possible_score":1.5,"hint":"h"}]}"""
         val outcome = load(body) as QuestionOutcome.Loaded
         assertEquals(1.5, outcome.questions.single().possibleScore, 0.0)
@@ -89,7 +99,7 @@ class LiveQuestionRepositoryTest {
         assertInvalid(bank("""{"id":1,"prompt":"질문","choices":{"A":"가","B":"나"},"correct_answer":"B"}"""))
         assertInvalid(bank(q(score = "1e308") + "," + q(id = "2", score = "1e308")))
         assertInvalid("{not json")
-        assertInvalid("""{"certification_id":"$CERTIFICATION_ID"}""")
+        assertInvalid("""{"certification_id":"${Certifications.all.first().id}"}""")
     }
 
     @Test

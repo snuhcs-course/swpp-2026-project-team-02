@@ -108,7 +108,7 @@ class ProgressCarryViewModelTest {
         override suspend fun preview(input: ReassessmentInput): ReassessmentOutcome = when (val result = resplit(input)) {
             is ResplitResult.Failed -> ReassessmentOutcome.Rejected(result.failure)
             is ResplitResult.Revised -> ReassessmentOutcome.Previewed(
-                Reassessment.preview(input.source.current.schedules, input.keep, input.replanFrom, result.rows))
+                Reassessment.preview(input.source.original.certificationId, input.source.current.schedules, input.keep, input.replanFrom, result.rows))
         }
         override suspend fun commit(input: ReassessmentInput, previewed: List<ScheduleRow>): ReassessmentOutcome {
             commits++

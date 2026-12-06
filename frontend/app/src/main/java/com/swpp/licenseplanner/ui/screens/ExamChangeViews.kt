@@ -56,6 +56,15 @@ private val ExamGreen = UiColors.Action
 private val ExamInk = UiColors.Ink
 private val ExamMuted = Color(0xFF777777)
 
+/** The calendar preview sheet's eyebrow and summary for a study-time change. */
+internal const val StudyTimePreviewEyebrow = "공부 시간 변경 미리보기"
+
+internal fun studyTimePreviewSummary(moved: Int, placed: Int): String =
+    "새 공부 시간에 맞지 않는 일정 ${moved}개를" + (if (placed != moved) " 일정 ${placed}개로" else "") + " 다시 배치해요."
+
+internal fun studyTimeDoneMessage(placed: Int): String =
+    if (placed > 0) "공부 시간을 바꾸고 일정 ${placed}개를 다시 배치했어요." else "공부 시간을 바꿨어요. 옮긴 일정은 없어요."
+
 /** Said when the new exam leaves sessions with no remaining study time after it. */
 internal const val ExamKeptNotice = "남은 공부 시간이 없는 일정은 시험일 뒤에 있어도 그대로 둬요."
 
@@ -257,6 +266,7 @@ internal class CalendarNewPlanPreview(
     val error: String?,
     val onConfirm: () -> Unit,
     val name: String = "계획 $ordinal",
+    val certificationName: String,
     val onBack: (() -> Unit)? = null,
     val agentSummary: String? = null,
 )
@@ -267,7 +277,7 @@ internal fun NewPlanSheet(preview: CalendarNewPlanPreview) {
         color = Color.White, shadowElevation = 14.dp) {
         Column(Modifier.calendarPanelNavigationPadding().padding(start = UiMetrics.PageInset, end = UiMetrics.PageInset, top = 18.dp, bottom = UiMetrics.PreviewActionBottomInset)) {
             Text("새 학습 계획 미리보기", fontSize = UiMetrics.PreviewCaption, lineHeight = UiMetrics.PreviewCaptionLine, color = ExamGreen, fontWeight = FontWeight.SemiBold)
-            Text("${com.swpp.licenseplanner.domain.CERTIFICATION_NAME} · ${preview.name}", Modifier.padding(top = 4.dp),
+            Text("${preview.certificationName} · ${preview.name}", Modifier.padding(top = 4.dp),
                 fontSize = UiMetrics.PreviewTitle, lineHeight = UiMetrics.PreviewTitleLine, letterSpacing = (-0.5).sp, fontWeight = FontWeight.SemiBold, color = ExamInk)
             val period = listOfNotNull(preview.first, preview.exam).takeIf { it.size == 2 }
                 ?.let { (from, to) -> " · ${from.monthValue}월 ${from.dayOfMonth}일 – 시험일 ${to.monthValue}월 ${to.dayOfMonth}일" }.orEmpty()

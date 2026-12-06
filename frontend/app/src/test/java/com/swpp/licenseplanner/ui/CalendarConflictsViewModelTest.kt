@@ -662,7 +662,7 @@ class CalendarConflictsViewModelTest {
 
     private fun TestScope.creation(vm: PlanFormViewModel) {
         advanceUntilIdle()
-        vm.selectCertification(CERTIFICATION_ID)
+        vm.selectCertification(Certifications.all.first().id)
         vm.setExamDate(day.plusWeeks(6))
         vm.setLevel(CurrentLevel.INTERMEDIATE)
         vm.loadQuestions()
@@ -1312,7 +1312,7 @@ class CalendarConflictsViewModelTest {
     }
 
     @Test fun invalidOriginalIsExplainedWithoutReadQuestionFetchOrReplacement() = runTest(dispatcher) {
-        val invalid = source.copy(plans = listOf(source.plans[0].copy(original = request.copy(assessmentResults = AssessmentResults(CERTIFICATION_ID, emptyList())))))
+        val invalid = source.copy(plans = listOf(source.plans[0].copy(original = request.copy(assessmentResults = AssessmentResults(Certifications.all.first().id, emptyList())))))
         val reader = Reader()
         val planning = Planning()
         val vm = model(Store(invalid), reader, planning)

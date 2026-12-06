@@ -103,3 +103,14 @@ attribution, which clients must show with the question.
 python -m assessment_questionnaire.import_professional_exams <csv_path>  # rebuild from the CSV
 python -m assessment_questionnaire.import_professional_exams --reselect  # recompute selections only
 ```
+# Adaptive professional-exam selections
+
+`adaptive_professional_exams.json` is a separate opt-in overlay for the two
+professional exams. It records the captured CBT rates, paper mapping and exact
+bank-content fingerprints. The three adaptive replacements are reviewed in the
+overlay; their base-bank records remain drafts. Importer reselection only updates
+the fixed bank and never writes the overlay. After any bank or fixed-selection
+change, recheck the source, rate, review and fingerprint before updating the
+overlay. A missing, malformed or stale overlay falls back to the fixed selection;
+fixed routes and planning remain available. Only validated onboarding replacements
+are eligible for reviewed onboarding result matching.

@@ -60,7 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.swpp.licenseplanner.domain.CERTIFICATION_NAME
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.PlanGrouping
 import com.swpp.licenseplanner.domain.PlanStatistics
 import com.swpp.licenseplanner.domain.PlanStudy
@@ -102,6 +102,9 @@ internal class PlanDetailActions(
     val onLocate: (PlanStudy) -> Unit,
     /** Opens the exam-date dialog; null where the exam cannot be changed. */
     val onEditExam: (() -> Unit)? = null,
+    /** Opens the study-time editor; null where the times cannot be changed. */
+    val onEditStudyTimes: (() -> Unit)? = null,
+    val studyTimeReason: String? = null,
     val onRename: (() -> Unit)? = null,
     val onDelete: (() -> Unit)? = null,
     val onRegenerate: (() -> Unit)? = null,
@@ -180,6 +183,12 @@ internal fun PlanDetailScreen(plan: SessionPlan, stats: PlanStatistics, today: L
         SectionHeading("계획 관리")
         Card {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                actions.onEditStudyTimes?.let { edit ->
+                    OutlineAction("공부 시간 바꾸기", actions.studyTimeReason == null, edit)
+                    actions.studyTimeReason?.let { reason ->
+                        Text(reason, fontSize = UiMetrics.Caption, lineHeight = 18.sp, color = NoteGray)
+                    }
+                }
                 ReplanButton(overall.behind, actions.remainingStudyReason == null, actions.onRemainingStudy)
                 OutlineAction("자가 진단", actions.reassessmentReason == null, actions.onReassess)
                 OutlineAction("캘린더로 내보내기", actions.exportEnabled, actions.onExport, icon = CalendarIcon.Calendar)
@@ -306,7 +315,7 @@ private fun PlanHeading(plan: SessionPlan, title: String?, overline: String? = n
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
             Box(Modifier.size(31.dp, 33.dp).clip(RoundedCornerShape(8.dp)).background(Color.White),
                 contentAlignment = Alignment.Center) { CertificateIcon() }
-            Text(CERTIFICATION_NAME, fontSize = 12.sp, color = Color(0xFF7C8580))
+            Text(Certifications.nameFor(plan.original.certificationId), fontSize = 12.sp, color = Color(0xFF7C8580))
         }
         Spacer(Modifier.height(12.dp))
         if (overline != null) Text(overline, Modifier.padding(bottom = 8.dp), fontSize = 12.sp, color = Color(0xFF777777))

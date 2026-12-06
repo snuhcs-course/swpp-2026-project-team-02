@@ -8,11 +8,11 @@ import java.time.LocalDateTime
 
 class CalendarDayEditTest {
     private val date = java.time.LocalDate.of(2026, 12, 12)
-    private val request = StudyPlanRequest(CERTIFICATION_ID, "2026/12/01/00/00", "2026/12/31/00/00", "beginner",
-        AssessmentResults(CERTIFICATION_ID, emptyList()), 1, emptyMap())
+    private val request = StudyPlanRequest(Certifications.all.first().id, "2026/12/01/00/00", "2026/12/31/00/00", "beginner",
+        AssessmentResults(Certifications.all.first().id, emptyList()), 1, emptyMap())
     private val rows = listOf(ScheduleRow("study-1", "2026/12/12/18/00", "2026/12/12/19/00", "함수"),
         ScheduleRow("study-2", "2026/12/12/19/00", "2026/12/12/20/00", "차트"))
-    private val first = SessionPlan.register(1, request, StudyPlanResponse(rows), true)
+    private val first: SessionPlan = SessionPlan.register(1, request, StudyPlanResponse(rows), true)
         .copy(checkIns = mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Partly, 43)))
     private val second = SessionPlan.register(2, request, StudyPlanResponse(rows.take(1)), true)
     private val sources = listOf(first, second)

@@ -5,6 +5,7 @@ import com.swpp.licenseplanner.data.ReassessmentInput
 import com.swpp.licenseplanner.data.ReassessmentQuestion
 import com.swpp.licenseplanner.data.model.ScheduleRow
 import com.swpp.licenseplanner.domain.LocalTopics
+import com.swpp.licenseplanner.domain.AssessmentAttempt
 import com.swpp.licenseplanner.domain.ReassessmentRecord
 import com.swpp.licenseplanner.domain.ReassessmentRecordAnswer
 import com.swpp.licenseplanner.domain.ReassessmentResult
@@ -39,10 +40,17 @@ sealed interface ReassessmentState {
         val questions: List<ReassessmentQuestion>,
         val answers: Map<Int, String> = emptyMap(),
         val index: Int = 0,
+        val assessmentAttempt: AssessmentAttempt? = null,
     ) : ReassessmentState {
-        val allAnswered: Boolean get() = Scoring.allAnswered(questions.map { it.question }, answers)
+        val presented: List<ReassessmentQuestion> get() {
+            val visible = assessmentAttempt?.presented(questions.map { it.question }, answers) ?: questions.map { it.question }
+            val byId = questions.associateBy { it.question.id }
+            return visible.mapNotNull { byId[it.id] }
+        }
+        val allAnswered: Boolean get() = Scoring.allAnswered(presented.map { it.question }, answers) &&
+            (assessmentAttempt?.mode != "adaptive" || presented.size == assessmentAttempt.groups.size * 2)
         /** Position of the first question without a valid answer, or null when every one is answered. */
-        val firstUnanswered: Int? get() = questions.indexOfFirst {
+        val firstUnanswered: Int? get() = presented.indexOfFirst {
             !Scoring.allAnswered(listOf(it.question), answers)
         }.takeIf { it >= 0 }
     }
@@ -51,6 +59,7 @@ sealed interface ReassessmentState {
         val questions: List<ReassessmentQuestion>,
         val answers: Map<Int, String>,
         val save: MoveSave = MoveSave.Saved,
+        val assessmentAttempt: AssessmentAttempt? = null,
     ) : ReassessmentState
 
     /** A preview request is out; it cannot change anything, and a late answer after leaving is dropped. */
@@ -112,18 +121,19 @@ data class TopicComparison(val topic: String, val earned: Double, val possible: 
  * labeled by their onboarding topics; a topic it did not cover has no first percent.
  */
 internal fun topicComparisons(state: ReassessmentState.Results): List<TopicComparison> =
-    topicComparisons(state.source, state.questions, state.answers)
+    topicComparisons(state.source, state.questions, state.answers, state.assessmentAttempt)
 
-internal fun topicComparisons(source: SessionPlan, questions: List<ReassessmentQuestion>, answers: Map<Int, String>): List<TopicComparison> {
-    val first = source.original.assessmentResults.results.groupBy { LocalTopics.labelFor(it.problemId) }
+internal fun topicComparisons(source: SessionPlan, questions: List<ReassessmentQuestion>, answers: Map<Int, String>, attempt: AssessmentAttempt? = null): List<TopicComparison> {
+    val first = source.original.assessmentResults.results.groupBy { LocalTopics.labelFor(source.original.certificationId, it.problemId) }
         .mapValues { (_, items) ->
             val possible = items.sumOf { it.possibleScore }
             if (possible > 0) percent(items.filter { it.isCorrect }.sumOf { it.possibleScore }, possible) else null
         }
-    return questions.groupBy { it.topic }.map { (topic, items) ->
+    val baseline = questions.filter { attempt?.mode != "adaptive" || it.question.id in attempt.groups.map { group -> group.anchorId } }
+    return baseline.groupBy { it.topic }.map { (topic, items) ->
         val possible = items.sumOf { it.question.possibleScore }
         val earned = items.filter { Scoring.isCorrect(it.question, answers[it.question.id]) }.sumOf { it.question.possibleScore }
-        TopicComparison(topic, earned, possible, first[topic], if (possible > 0) percent(earned, possible) else 0)
+        TopicComparison(topic, earned, possible, first[topic].takeIf { source.originalScoringMode == (attempt?.mode ?: "fixed") }, if (possible > 0) percent(earned, possible) else 0)
     }
 }
 
@@ -146,15 +156,18 @@ internal fun reassessmentRecord(input: ReassessmentInput, date: LocalDate): Reas
             topic = item.topic,
             possibleScore = question.possibleScore,
             explanation = item.explanation,
+            source = question.source,
+            role = if (input.attempt?.mode == "adaptive" && input.attempt.groups.none { it.anchorId == question.id }) "follow_up" else "baseline",
         )
     }
     return ReassessmentRecord(
         date = date,
-        correct = answers.count { it.result == ReassessmentResult.CORRECT },
-        total = answers.size,
-        topics = topicComparisons(input.source, input.questions, input.answers)
+        correct = answers.count { it.role == "baseline" && it.result == ReassessmentResult.CORRECT },
+        total = answers.count { it.role == "baseline" },
+        topics = topicComparisons(input.source, input.questions, input.answers, input.attempt)
             .map { ReassessmentTopicScore(it.topic, it.firstPercent, it.newPercent) },
         answers = answers,
+        scoringMode = input.attempt?.mode ?: "fixed",
     )
 }
 

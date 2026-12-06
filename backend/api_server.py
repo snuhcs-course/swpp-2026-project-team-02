@@ -316,13 +316,13 @@ def make_handler(config: dict[str, Any], admission: AdmissionLimiter | None = No
                     if not certification_id or "/" in certification_id:
                         self._send_json(404, ROUTE_NOT_FOUND)
                         return
-                    self._send_json(200, get_reassessment_questions(certification_id))
+                    self._send_json(200, get_reassessment_questions(certification_id, attempt=parse_qs(url.query).get("attempt") == ["1"]))
                 elif path.startswith(f"{API_PREFIX}/certifications/") and path.endswith("/questions"):
                     certification_id = path[len(f"{API_PREFIX}/certifications/"):-len("/questions")].strip("/")
                     if not certification_id or "/" in certification_id:
                         self._send_json(404, {"error": {"code": "NOT_FOUND", "message": "API route not found"}})
                         return
-                    self._send_json(200, get_public_questions(certification_id))
+                    self._send_json(200, get_public_questions(certification_id, attempt=parse_qs(url.query).get("attempt") == ["1"]))
                 elif path == f"{API_PREFIX}/study-plans":
                     selected = parse_qs(url.query, keep_blank_values=True).get("schedule_csv_file")
                     try:

@@ -26,8 +26,8 @@ import com.swpp.licenseplanner.data.RequestMapper
 import com.swpp.licenseplanner.data.model.ScheduleRow
 import com.swpp.licenseplanner.data.model.StudyPlanRequest
 import com.swpp.licenseplanner.data.model.StudyPlanResponse
-import com.swpp.licenseplanner.domain.CERTIFICATION_ID
 import com.swpp.licenseplanner.domain.CalendarEvent
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.CurrentLevel
 import com.swpp.licenseplanner.domain.PlanRecovery
 import com.swpp.licenseplanner.domain.SessionPlan
@@ -492,7 +492,7 @@ class StudyCheckInViewModelTest {
         vm.closeCalendarExport()
 
         // A generation in flight.
-        vm.selectCertification(CERTIFICATION_ID)
+        vm.selectCertification(Certifications.all.first().id)
         vm.setExamDate(LocalDate.of(2026, 11, 16))
         vm.setLevel(CurrentLevel.INTERMEDIATE)
         vm.loadQuestions()

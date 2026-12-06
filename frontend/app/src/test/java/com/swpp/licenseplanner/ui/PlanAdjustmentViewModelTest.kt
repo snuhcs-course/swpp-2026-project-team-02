@@ -1,5 +1,6 @@
 package com.swpp.licenseplanner.ui
 
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.PlanGrouping
 import com.swpp.licenseplanner.TestFixtures
 import com.swpp.licenseplanner.data.AdjustmentInput
@@ -34,7 +35,6 @@ import com.swpp.licenseplanner.data.model.ScheduleRow
 import com.swpp.licenseplanner.data.model.StudyPlanRequest
 import com.swpp.licenseplanner.data.model.StudyPlanResponse
 import com.swpp.licenseplanner.data.model.TimeWindow
-import com.swpp.licenseplanner.domain.CERTIFICATION_ID
 import com.swpp.licenseplanner.domain.CurrentLevel
 import com.swpp.licenseplanner.domain.ManualMoveRejection
 import com.swpp.licenseplanner.domain.PlanRecovery
@@ -163,7 +163,7 @@ class PlanAdjustmentViewModelTest {
         calendarReadRepository = ClearCalendarForTest,
         currentMinute = minute ?: { LocalDateTime.now(java.time.ZoneId.of("Asia/Seoul")).withSecond(0).withNano(0) },
     ).apply {
-            selectCertification(CERTIFICATION_ID)
+            selectCertification(Certifications.all.first().id)
             setExamDate(LocalDate.of(2026, 11, 16))
             setLevel(CurrentLevel.INTERMEDIATE)
             loadQuestions()
@@ -2132,6 +2132,46 @@ class PlanAdjustmentViewModelTest {
         assertEquals(PlanRecovery.ReloadRequired to "study-1", vm.plan(1).recovery to vm.plan(1).recoveryScheduleId)
         assertEquals(reportedRows, vm.plan(1).current.schedules)
         assertEquals(PlanRecovery.ReloadRequired, route.store.snapshot.plans.single().recovery)
+    }
+
+    @Test fun batchMoveRecoveryFollowsTheOrdinaryAdjustmentRule() = runTest(dispatcher) {
+        val failures = listOf(
+            ApiError.ServerUnavailable("busy") to PlanRecovery.Ready,
+            ApiError.ServerFailure(500) to PlanRecovery.Ready,
+            ApiError.InvalidInput("rejected") to PlanRecovery.Ready,
+            ApiError.Configuration to PlanRecovery.Ready,
+            ApiError.ServerFailure(409) to PlanRecovery.ReloadRequired,
+            ApiError.RequestTimeout("slow") to PlanRecovery.ReloadRequired,
+            ApiError.Connection to PlanRecovery.ReloadRequired,
+            ApiError.InvalidResponse("different rows") to PlanRecovery.ReloadRequired,
+            ApiError.PlanNotFound to PlanRecovery.Missing,
+        )
+        for ((error, recovery) in failures) {
+            val route = Route(routePlan(reportedRows, setOf("study-1")), at(15, 0))
+            route.edit.reply = { _, _, _ -> PlanEditOutcome.Failure(error) }
+            val vm = with(route) { open() }
+            dragOnCalendar(vm, "study-1", at(8, 0))
+
+            assertEquals(error.toString(), 1, route.edit.moves.size)
+            assertTrue(route.adjustment.inputs.isEmpty())
+            assertEquals(AdjustmentState.Failure(error), vm.adjustment.value.state)
+            val retained = "study-1".takeIf { recovery == PlanRecovery.ReloadRequired }
+            assertEquals(error.toString(), route.initial.plans.single().copy(recovery = recovery, recoveryScheduleId = retained), vm.plan(1))
+            assertEquals(error.toString(), recovery, route.store.snapshot.plans.single().recovery)
+            assertNull(route.store.snapshot.inFlightAdjustmentOrdinal)
+            assertEquals(reportedRows, vm.plan(1).current.schedules)
+            // A definitive or retryable failure keeps the reviewed move, and only an explicit retry sends it again.
+            assertEquals(error.toString(), recovery == PlanRecovery.Ready, vm.adjustment.value.manual != null)
+            if (recovery == PlanRecovery.Ready) {
+                route.edit.reply = null
+                vm.retryAdjustment()
+                vm.onManualPermission(true)
+                advanceUntilIdle()
+                assertEquals(error.toString(), 2, route.edit.moves.size)
+                assertEquals(route.edit.moves[0], route.edit.moves[1])
+                assertEquals(movedRows(reportedRows, "study-1", at(8, 0)), vm.plan(1).current.schedules)
+            }
+        }
     }
 
     /** A refused move whose cleanup write fails: the store keeps the unresolved record. */

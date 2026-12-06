@@ -18,8 +18,37 @@ class ReassessmentViewModelTest {
     private val busyReason = "진행 중인 작업을 마친 뒤 다시 시도해 주세요."
     private val recreateReason = "최신 계획을 확인하거나 새 계획을 만들어 주세요."
 
+    @Test fun adaptiveBranchChangeDropsHiddenAnswer() = runTest(dispatcher) {
+        val opened = open()
+        val attempt = AssessmentAttempt("adaptive", listOf(AssessmentGroup(items[0].question.id, items[1].question.id, items[2].question.id)), "token")
+        opened.questions.outcomes.add(ReassessmentQuestionsOutcome.Loaded(items.take(3), attempt))
+        quiz(opened)
+        opened.vm.answerReassessment(items[0].question.id, "A")
+        opened.vm.answerReassessment(items[1].question.id, "B")
+        opened.vm.answerReassessment(items[0].question.id, "B")
+        val state = opened.vm.reassessment.value as ReassessmentState.Quiz
+        assertFalse(state.answers.containsKey(items[1].question.id))
+        assertEquals(listOf(items[0].question.id, items[2].question.id), state.presented.map { it.question.id })
+        assertFalse(state.allAnswered)
+    }
+
+    @Test fun adaptiveComparisonUsesSavedCivilLawBaselineAndKeepsModesSeparate() {
+        val cert = "real_estate_agent_first_exam"
+        val topic = "민법 및 민사특별법 중 부동산중개에 관련되는 규정"
+        val q = Question(20251062, "저당권", mapOf("A" to "가", "B" to "나"), "A", 1.0)
+        val original = a.original.copy(certificationId = cert, assessmentResults = AssessmentResults(cert,
+            listOf(AssessmentResult(q.id, q.prompt, q.choicesWithUnknown(), "A", "A", true, 1.0))))
+        val source = a.copy(original = original, originalScoringMode = "adaptive")
+        val item = ReassessmentQuestion(q.copy(id = 111), topic, "설명")
+        val attempt = AssessmentAttempt("adaptive", listOf(AssessmentGroup(111, 112, 113)), "token")
+        val comparison = topicComparisons(source, listOf(item), mapOf(111 to "A"), attempt).single()
+        assertEquals(topic, comparison.topic)
+        assertEquals(100, comparison.firstPercent)
+        assertNull(topicComparisons(source.copy(originalScoringMode = "fixed"), listOf(item), mapOf(111 to "A"), attempt).single().firstPercent)
+    }
+
     /** First diagnostic: 1, 4, 6 and 7 correct, everything else wrong. */
-    private val firstDiagnostic = AssessmentResults(CERTIFICATION_ID, TestFixtures.publicQuestions().map { question ->
+    private val firstDiagnostic = AssessmentResults(Certifications.all.first().id, TestFixtures.publicQuestions().map { question ->
         val answer = if (question.id in setOf(1, 4, 6, 7)) question.correctAnswer else "A".takeIf { it != question.correctAnswer } ?: "C"
         AssessmentResult(question.id, question.prompt, question.choicesWithUnknown(), question.correctAnswer, answer,
             answer == question.correctAnswer, question.possibleScore)

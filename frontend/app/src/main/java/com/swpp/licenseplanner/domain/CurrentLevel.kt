@@ -1,14 +1,18 @@
 package com.swpp.licenseplanner.domain
 
-/** The three level choices and their fixed self-assessment sentences. */
-enum class CurrentLevel(val label: String, val selfAssessment: String) {
-    BEGINNER("처음 공부해요", "엑셀을 처음 공부하는 초보입니다."),
-    INTERMEDIATE("기본 기능은 알아요", "기본 기능은 알지만 함수와 차트는 연습이 필요합니다."),
-    ADVANCED("익숙해요", "엑셀 기능에 익숙합니다."),
+/**
+ * The three level choices and their short labels. The self-assessment sentence for each choice
+ * depends on the certification and lives in its [Certification] entry.
+ */
+enum class CurrentLevel(val label: String) {
+    BEGINNER("처음 공부해요"),
+    INTERMEDIATE("기본 내용은 알아요"),
+    ADVANCED("익숙해요"),
     ;
 
     companion object {
-        fun fromSelfAssessment(sentence: String?): CurrentLevel? =
-            entries.firstOrNull { it.selfAssessment == sentence }
+        /** The level whose sentence for [certificationId] equals [sentence], or null for an unknown certification or sentence. */
+        fun fromSelfAssessment(certificationId: String?, sentence: String?): CurrentLevel? =
+            Certifications.byId(certificationId)?.selfAssessments?.entries?.firstOrNull { it.value == sentence }?.key
     }
 }

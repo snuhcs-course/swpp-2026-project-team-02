@@ -4,15 +4,18 @@ import com.swpp.licenseplanner.TestFixtures
 import com.swpp.licenseplanner.data.model.ScheduleRow
 import com.swpp.licenseplanner.data.model.StudyPlanRequest
 import com.swpp.licenseplanner.diagnostics.RecordingSink
+import com.swpp.licenseplanner.diagnostics.RequestSource
+import com.swpp.licenseplanner.diagnostics.TaskSource
 import com.swpp.licenseplanner.diagnostics.TaskTelemetry
 import com.swpp.licenseplanner.diagnostics.assertAllowlisted
-import com.swpp.licenseplanner.domain.CERTIFICATION_ID
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.RemainingStudy
 import com.swpp.licenseplanner.domain.RemainingStudyFixtures
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -82,7 +85,7 @@ class LiveRequestTimingTest {
 
     @Test fun everyLiveCallIsTimedOnceUnderItsOwnOperation() = runBlocking {
         repeat(10) { enqueue(500, error("INTERNAL_ERROR", "x")) }
-        LiveQuestionRepository(base, client(), requests = telemetry).load(CERTIFICATION_ID)
+        LiveQuestionRepository(base, client(), requests = telemetry).load(Certifications.all.first().id)
         planning().generate(request)
         adjustment().adjust(autoMove)
         adjustment().adjust(manualMove)
@@ -90,7 +93,7 @@ class LiveRequestTimingTest {
         adjustment().delete(file)
         LiveRemainingStudyRepository(base, client(), requests = telemetry).replan(remaining)
         val reassess = LiveReassessmentRepository(base, client(), requests = telemetry)
-        reassess.questions(CERTIFICATION_ID)
+        reassess.questions(Certifications.all.first().id)
         reassess.preview(reassessment)
         // A commit needs the signed preview token, or it is rejected before any request is sent.
         reassess.commit(reassessment.copy(previewToken = "signed-test-preview"), rows)
@@ -161,6 +164,46 @@ class LiveRequestTimingTest {
 
         assertEquals(1, server.requestCount)
         assertTrue(sink.events.isEmpty())
+    }
+
+    @Test fun aFlowSourceLabelsEveryCallItMakesAndNothingElse() = runBlocking {
+        repeat(5) { enqueue(200, "{}") }
+        withContext(RequestSource(TaskSource.CalendarAuto)) {
+            adjustment().adjust(manualMove)
+            adjustment().reload(file)
+        }
+        withContext(RequestSource(TaskSource.CheckInFollowUp)) {
+            LiveRemainingStudyRepository(base, client(), requests = telemetry).replan(remaining)
+        }
+        // The same repositories outside any flow, for a different purpose, carry no source.
+        adjustment().reload(file)
+        planning().generate(request)
+
+        assertEquals(listOf("adjust_manual:success", "plan_reload:success", "remaining_study:success", "plan_reload:success",
+            "generate:success"), sink.requests())
+        assertEquals(listOf("adjust_manual:calendar_auto", "plan_reload:calendar_auto", "remaining_study:check_in_follow_up"),
+            sink.requestSources())
+        assertAllowlisted(sink.events)
+    }
+
+    @Test fun theSourceSurvivesARejectionATimeoutAndACancellation() = runBlocking {
+        enqueue(422, error("VALIDATION_ERROR", "x"))
+        enqueue(MockResponse().setBody("{}").setHeadersDelay(2, TimeUnit.SECONDS))
+        enqueue(MockResponse().setBody("{}").setHeadersDelay(1, TimeUnit.SECONDS))
+        val short = client().newBuilder().readTimeout(200, TimeUnit.MILLISECONDS).callTimeout(300, TimeUnit.MILLISECONDS).build()
+        withContext(RequestSource(TaskSource.UserChosen)) {
+            adjustment().adjust(manualMove)
+            LiveAdjustmentRepository(base, short, requests = telemetry).adjust(manualMove)
+        }
+        val waiting = launch(Dispatchers.IO + RequestSource(TaskSource.WholePlanReplan)) { planning().generate(request) }
+        assertNotNull(server.takeRequest(2, TimeUnit.SECONDS)) // the rejected move
+        assertNotNull(server.takeRequest(2, TimeUnit.SECONDS)) // the timed-out move
+        assertNotNull(server.takeRequest(2, TimeUnit.SECONDS)) // the generation waiting
+        waiting.cancelAndJoin()
+        Thread.sleep(1_500)
+
+        assertEquals(listOf("adjust_manual:rejected", "adjust_manual:timeout", "generate:cancelled"), sink.requests())
+        assertEquals(listOf("adjust_manual:user_chosen", "adjust_manual:user_chosen", "generate:whole_plan_replan"), sink.requestSources())
     }
 
     private companion object {

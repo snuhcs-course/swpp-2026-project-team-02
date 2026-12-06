@@ -14,6 +14,7 @@ data class Question(
     val choices: Map<String, String>,
     val correctAnswer: String,
     val possibleScore: Double,
+    val source: String? = null,
 ) {
     /** Answer options shown as cards; UNKNOWN has its own button. */
     val answerChoices: Map<String, String>

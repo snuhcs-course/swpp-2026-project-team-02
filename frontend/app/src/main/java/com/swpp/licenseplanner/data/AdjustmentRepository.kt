@@ -3,6 +3,7 @@ package com.swpp.licenseplanner.data
 import com.swpp.licenseplanner.data.model.ScheduleRow
 import com.swpp.licenseplanner.data.model.StudyPlanRequest
 import com.swpp.licenseplanner.data.model.StudyPlanResponse
+import com.swpp.licenseplanner.data.model.AvailabilitySnapshot
 import java.time.LocalDateTime
 
 /**
@@ -48,7 +49,8 @@ sealed interface AdjustmentOutcome {
 /** Reading one plan's latest saved rows back from the server. */
 sealed interface ReloadOutcome {
     /** The single exactly matching plan's validated rows; may hold no study rows at all. */
-    data class Loaded(val schedules: List<ScheduleRow>) : ReloadOutcome
+    data class Loaded(val schedules: List<ScheduleRow>, val examDate: String? = null,
+        val availabilitySnapshot: AvailabilitySnapshot? = null) : ReloadOutcome
     /** A valid plan list without the requested identity. */
     data object Missing : ReloadOutcome
     data class Failure(val error: ApiError) : ReloadOutcome

@@ -1,0 +1,5 @@
+{
+  "remaining_session_minutes": 30,
+  "reassessment_piece_minutes": 15,
+  "plan_metrics": {"M1a": 0, "M1b": 0.15, "M2_lo": 0.5, "M2_hi": 0.85, "M3": 0.1, "M5a": 0.9, "M6": 0.8, "M7": 0.5, "M8": 0.25}
+}

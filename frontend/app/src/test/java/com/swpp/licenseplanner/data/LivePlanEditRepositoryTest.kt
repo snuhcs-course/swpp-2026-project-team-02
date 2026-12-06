@@ -11,6 +11,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -60,6 +61,13 @@ class LivePlanEditRepositoryTest {
 
     @Test fun batchOmitsTheKeepListWithoutAnExamDate() {
         assertFalse(applied(null, listOf("study-1")).containsKey("keep_after_exam_ids"))
+    }
+
+    @Test fun examDateAndRemainingBatchesCarryNoAvailability() {
+        for (body in listOf(applied(newExam, listOf("study-1")), applied(null, emptyList()))) {
+            assertFalse(body.containsKey("weekly_availability"))
+            assertFalse(body.containsKey("availability_overrides"))
+        }
     }
 
     private val moveBack = "2026/11/18/08/00"
@@ -174,5 +182,44 @@ class LivePlanEditRepositoryTest {
         val before = server.requestCount
         assertEquals(PlanEditOutcome.Failure(ApiError.PlanConflict), moveOutcome())
         assertEquals(1, server.requestCount - before)
+    }
+    /** Redirects, retry-eligible statuses and a drop after sending: each reaches the server once and is not replayed. */
+    private fun unrepeatableResponses(target: MockWebServer) = listOf(
+        MockResponse().setResponseCode(307).setHeader("Location", target.url("/api/v1/schedules/adjust")),
+        MockResponse().setResponseCode(308).setHeader("Location", target.url("/api/v1/schedules/adjust")),
+        MockResponse().setResponseCode(408).setHeader("Retry-After", "0"),
+        MockResponse().setResponseCode(503).setHeader("Retry-After", "0"),
+        MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST),
+    )
+
+    @Test fun everyEditRequestIsSentOnceAndNeverReplayed() {
+        val start = java.time.LocalDateTime.of(2026, 11, 18, 8, 0)
+        val placement = PlanEditPlacement("study-3", "study-1", start, start.plusHours(1), "함수")
+        val calls = mapOf<String, suspend (PlanEditRepository) -> PlanEditOutcome<*>>(
+            "preview" to { it.previewExamChange(plan, newExam, listOf(PlanEditSource("study-1", 60)), start, emptyList()) },
+            "apply" to { it.applyExamChange(plan, newExam, null, emptyList(), emptyList()) },
+            "move" to { it.moveSession(plan, "study-2", start, false, false, emptyList()) },
+            "edit" to { it.editSessions(plan, listOf(placement), emptyList(), false, false, emptyList()) },
+        )
+        for ((name, call) in calls) {
+            val count = unrepeatableResponses(server).size
+            for (index in 0 until count) {
+                val isolated = MockWebServer().apply { start() }
+                try {
+                    isolated.enqueue(MockResponse().setBody(
+                        """{"plans":[{"schedule_csv_file":"plans/a.csv","revision":"r1","schedules":${rowsJson()}}]}"""))
+                    isolated.enqueue(unrepeatableResponses(isolated)[index])
+                    // A replay would take this answer instead of ending the call.
+                    isolated.enqueue(MockResponse().setResponseCode(200).setBody("{}"))
+                    val outcome = runBlocking { call(LivePlanEditRepository(isolated.url("/api/v1").toString())) }
+                    assertTrue("$name $index -> $outcome", outcome is PlanEditOutcome.Failure)
+                    assertEquals("$name $index", 2, isolated.requestCount)
+                    assertEquals("GET", isolated.takeRequest().method)
+                    assertEquals("POST", isolated.takeRequest().method)
+                } finally {
+                    isolated.shutdown()
+                }
+            }
+        }
     }
 }

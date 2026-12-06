@@ -3,7 +3,7 @@ package com.swpp.licenseplanner.data
 import com.swpp.licenseplanner.TestFixtures
 import com.swpp.licenseplanner.data.model.ScheduleRow
 import com.swpp.licenseplanner.data.model.StudyPlanRequest
-import com.swpp.licenseplanner.domain.CERTIFICATION_ID
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.DayAvailability
 import com.swpp.licenseplanner.domain.Weekday
 import com.swpp.licenseplanner.domain.defaultAvailability
@@ -194,7 +194,7 @@ class ApiHttpTest {
         server.enqueue(closing("200 OK", adjusted(target = "study-2", rowsJson = movedRowsJson.replace(
             "2026/10/07/18/00\",\"end_date\":\"2026/10/07/19/00", "2026/10/14/18/00\",\"end_date\":\"2026/10/14/19/00"))))
 
-        val questions = runBlocking { LiveQuestionRepository(base, client).load(CERTIFICATION_ID) }
+        val questions = runBlocking { LiveQuestionRepository(base, client).load(Certifications.all.first().id) }
         assertTrue(questions is QuestionOutcome.Loaded)
         val plan = (runBlocking { LivePlanningRepository(base, client).generate(originalA) } as PlanOutcome.Success).response
         val adjustments = LiveAdjustmentRepository(base, client)
@@ -207,7 +207,7 @@ class ApiHttpTest {
         val recorded = List(4) { takeRequest() }
         assertEquals(
             listOf(
-                "GET /api/v1/certifications/$CERTIFICATION_ID/questions",
+                "GET /api/v1/certifications/${Certifications.all.first().id}/questions?attempt=1",
                 "POST /api/v1/study-plans",
                 "POST /api/v1/schedules/adjust",
                 "POST /api/v1/schedules/adjust",

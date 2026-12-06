@@ -427,7 +427,17 @@ python -m scenarios.run_license_planner_test_cases --case-id license_planner_cas
 
 ## 자격증 추가와 확장
 
-새 시험을 추가하려면 `config/certifications.json`의 `certifications` 배열에 고유 ID, 표시 이름, Topic 목록을 추가합니다. 문항 결과는 Agent가 해당 자격증 목록의 Topic 여러 개에 비중으로 연결합니다. 도구 스키마의 자격증 ID와 Topic enum은 JSON 설정에서 자동으로 생성됩니다. 새 시험의 assessment JSON 및 테스트 케이스도 추가합니다.
+새 시험을 추가할 때 백엔드에서 함께 바꾸는 파일은 다음과 같습니다. 도구 스키마의 자격증 ID와 Topic enum은 계획 카탈로그에서 자동으로 생성되고, 문항 결과는 Agent가 해당 자격증 목록의 Topic 여러 개에 비중으로 연결합니다.
+
+| 파일 | 추가할 내용 |
+| --- | --- |
+| `config/certifications.json` | 계획 카탈로그: 고유 `id`, `display_name`, `topics`, `passing_score`. 서버 시작 때 한 번 읽으므로 바꾸면 재시작합니다 |
+| `certification_selector/certifications.json` | 앱에 제공하는 목록: 같은 `id`와 `name`, `exam_authority`, `schedule_url`, `enabled: true`. 준비가 끝난 뒤에만 켭니다 |
+| `assessment_questionnaire/<bank>.json` | 문항 은행: `certification_id`가 같고 `onboarding_question_ids`가 있으며, `reviewed` 문항의 `topic`이 계획 카탈로그에 있어야 합니다(위 문항 은행 유지보수 참고) |
+| `assessment_questionnaire/question_banks.json` | 자격증 ID에서 은행 파일 이름으로 가는 매핑 |
+| `tests/license_planner_tests/test_certification_consistency.py` | 위 세 파일이 서로 맞는지 확인하는 테스트(`test_support/catalog_consistency.py`의 `catalog_problems`). 활성화된 ID의 계획 항목·매핑·은행 파일 누락이나 은행 검증 실패를 ID와 함께 보고하며, 새 항목을 추가한 뒤 `backend/`에서 `python -m unittest discover -s tests/license_planner_tests -v`로 실행합니다 |
+
+새 시험의 assessment JSON과 테스트 케이스도 추가합니다. Android 앱 쪽 단계(카탈로그 항목, Topic 매핑, demo 문항 fixture)는 `frontend/README.md`의 "Adding a certification" 절을 따릅니다.
 
 향후 점수 기준을 확정하려면 진단 문제와 문제 난이도 자료가 필요합니다. 공식 시험 범위나 학습 자료를 온라인에서 가져오려면 출처가 검증되는 별도 데이터 도구를 추가해야 하며, 현재 코드는 온라인 검색을 수행하지 않습니다.
 

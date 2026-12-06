@@ -155,8 +155,8 @@ class LoadingScreensCaptureTest {
         }
     }
     private val today = LocalDate.of(2026, 12, 5)
-    private val request = StudyPlanRequest(CERTIFICATION_ID, "2026/12/05/00/00", "2026/12/31/00/00", "beginner",
-        AssessmentResults(CERTIFICATION_ID, emptyList()), 7,
+    private val request = StudyPlanRequest(Certifications.all.first().id, "2026/12/05/00/00", "2026/12/31/00/00", "beginner",
+        AssessmentResults(Certifications.all.first().id, emptyList()), 7,
         Weekday.entries.associate { it.key to listOf(TimeWindow("18:00", "22:00")) })
     private val plan = SessionPlan.register(1, request, StudyPlanResponse(listOf(
         ScheduleRow("study-1", "2026/12/06/18/00", "2026/12/06/19/00", "함수와 데이터 관리"),
@@ -1172,6 +1172,7 @@ class LoadingScreensCaptureTest {
                 composable("preview") {
                     Calendar(calendar, newPlan = CalendarNewPlanPreview(
                         1, 3, 180, today, today.plusDays(26), false, null, { confirmed = true }, plan.displayName,
+                        certificationName = Certifications.nameFor(plan.original.certificationId),
                         onBack = { if (nav.currentDestination?.route == "preview") {
                             calendar.newPlan = null
                             nav.popBackStack()

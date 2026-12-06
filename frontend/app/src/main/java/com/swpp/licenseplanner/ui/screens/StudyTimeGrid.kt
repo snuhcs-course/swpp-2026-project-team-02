@@ -215,6 +215,7 @@ internal fun StudyTimeGrid(
     footerAction: (@Composable () -> Unit)? = null,
     brush: TimeBrush = TimeBrush.Weekly,
     existingBusy: List<com.swpp.licenseplanner.domain.AvailabilityBusy> = emptyList(),
+    showDates: Boolean = true,
 ) {
     val cellHeight = if (fullscreen) 30.dp else CellHeight
     val railWidth = if (fullscreen) 38.dp else RailWidth
@@ -276,7 +277,7 @@ internal fun StudyTimeGrid(
                         Weekday.SATURDAY -> Color(0xFF628DBB)
                         else -> Color(0xFF777777)
                     })
-                    if (monday != null) Text("${monday.plusDays(index.toLong()).dayOfMonth}", Modifier.padding(top = 4.dp),
+                    if (showDates && monday != null) Text("${monday.plusDays(index.toLong()).dayOfMonth}", Modifier.padding(top = 4.dp),
                         fontSize = if (fullscreen) 17.sp else 11.sp, color = Color(0xFF777777))
                 }
             }
@@ -294,7 +295,11 @@ internal fun StudyTimeGrid(
                     }
                 }
                 Canvas(Modifier.weight(1f).height(cellHeight * CELLS)
-                    .semantics { contentDescription = gridDescription(shown) + existingBusy.joinToString(prefix = "; 읽기 전용: ") { "${it.title} ${it.start}–${it.end}" } }
+                    .semantics {
+                        // Semantics getters throw, so build the whole description before assigning it once.
+                        contentDescription = gridDescription(shown) + if (existingBusy.isEmpty()) "" else
+                            existingBusy.joinToString(prefix = "; 읽기 전용: ") { "${it.title} ${it.start}–${it.end}" }
+                    }
                     .pointerInput(enabled, current, brush, monday) {
                         if (!enabled || monday == null) return@pointerInput
                         awaitEachGesture {

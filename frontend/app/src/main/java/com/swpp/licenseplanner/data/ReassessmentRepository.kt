@@ -5,6 +5,7 @@ import com.swpp.licenseplanner.data.model.AssessmentResults
 import com.swpp.licenseplanner.data.model.ScheduleRow
 import com.swpp.licenseplanner.data.model.StudyPlanResponse
 import com.swpp.licenseplanner.domain.Question
+import com.swpp.licenseplanner.domain.AssessmentAttempt
 import com.swpp.licenseplanner.domain.Reassessment
 import com.swpp.licenseplanner.domain.ReassessmentFailure
 import com.swpp.licenseplanner.domain.ReassessmentPreview
@@ -17,7 +18,7 @@ import java.time.LocalDateTime
 data class ReassessmentQuestion(val question: Question, val topic: String, val explanation: String)
 
 sealed interface ReassessmentQuestionsOutcome {
-    data class Loaded(val questions: List<ReassessmentQuestion>) : ReassessmentQuestionsOutcome
+    data class Loaded(val questions: List<ReassessmentQuestion>, val attempt: AssessmentAttempt? = null) : ReassessmentQuestionsOutcome
     /** The server has no reassessment route or mode yet; nothing is substituted. */
     data object ServerNeedsUpdate : ReassessmentQuestionsOutcome
     data class Failure(val error: ApiError) : ReassessmentQuestionsOutcome
@@ -37,16 +38,18 @@ data class ReassessmentInput(
     val keep: Set<String> = Reassessment.keepIds(source, replanFrom),
     val firstNewStudyId: String = Reassessment.firstNewStudyId(source),
     val previewToken: String? = null,
+    val attempt: AssessmentAttempt? = null,
 ) {
     val topicAnswers: List<TopicAnswer>
-        get() = questions.map { TopicAnswer(it.topic, it.question.possibleScore, Scoring.isCorrect(it.question, answers[it.question.id])) }
+        get() = questions.filter { attempt?.mode != "adaptive" || it.question.id in attempt.groups.map { group -> group.anchorId } }
+            .map { TopicAnswer(it.topic, it.question.possibleScore, Scoring.isCorrect(it.question, answers[it.question.id])) }
 
     fun assessmentResults(certificationId: String): AssessmentResults = AssessmentResults(certificationId, questions.map { item ->
         val question = item.question
         val answer = answers.getValue(question.id)
         AssessmentResult(question.id, question.prompt, question.choicesWithUnknown(), question.correctAnswer, answer,
             Scoring.isCorrect(question, answer), question.possibleScore)
-    })
+    }, attempt?.token)
 }
 
 sealed interface ReassessmentOutcome {
@@ -82,7 +85,7 @@ internal fun reassessmentResponseProblem(input: ReassessmentInput, response: Stu
     if (response.availabilitySnapshot?.let { AvailabilityWire.context(it) != context } == true) return "windows changed"
     val adjustment = response.reassessmentTimeAdjustment
     if (adjustment != null) {
-        val minutes = Reassessment.preview(source.current.schedules, input.keep, input.replanFrom, response.schedules)
+        val minutes = Reassessment.preview(source.original.certificationId, source.current.schedules, input.keep, input.replanFrom, response.schedules)
         val scores = Reassessment.scores(input.topicAnswers)
         val threshold = adjustment.thresholdPercent
         val group = when {

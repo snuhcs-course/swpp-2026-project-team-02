@@ -2,6 +2,7 @@ package com.swpp.licenseplanner.data
 
 import com.swpp.licenseplanner.data.model.QuestionBankResponse
 import com.swpp.licenseplanner.domain.Question
+import com.swpp.licenseplanner.domain.AssessmentAttempt
 import com.swpp.licenseplanner.domain.UNKNOWN_KEY
 import com.swpp.licenseplanner.domain.UNKNOWN_LABEL
 import kotlinx.serialization.SerializationException
@@ -49,6 +50,7 @@ object QuestionAdapter {
             if (!choices.values.all { it.isString() }) invalid("choice labels must be strings")
             if (!question["correct_answer"].isString()) invalid("correct_answer must be a string")
             if (!question["possible_score"].isNumber()) invalid("possible_score must be a number")
+            question["source"]?.let { if (!it.isString()) invalid("source must be a string") }
         }
     }
 
@@ -71,9 +73,34 @@ object QuestionAdapter {
                 if (label != UNKNOWN_LABEL) invalid("choice UNKNOWN conflicts with the reserved label for id ${dto.id}")
             }
             if (!dto.possibleScore.isFinite() || dto.possibleScore <= 0) invalid("possible_score must be positive for id ${dto.id}")
-            Question(dto.id, dto.prompt, LinkedHashMap(dto.choices), dto.correctAnswer, dto.possibleScore)
+            Question(dto.id, dto.prompt, LinkedHashMap(dto.choices), dto.correctAnswer, dto.possibleScore, dto.source)
         }
         if (!questions.sumOf { it.possibleScore }.isFinite()) invalid("total possible_score is not finite")
         return questions
+    }
+
+    fun attempt(body: String, questions: List<Question>, requireToken: Boolean = false): AssessmentAttempt? {
+        val root = try { ApiJson.parseToJsonElement(body) as JsonObject } catch (_: Exception) {
+            throw InvalidQuestionDataException("invalid response")
+        }
+        val element = root["attempt"] ?: return null
+        try {
+            val obj = element as? JsonObject ?: throw IllegalArgumentException()
+            val mode = obj["mode"] as? JsonPrimitive ?: throw IllegalArgumentException()
+            if (!mode.isString || obj["groups"] !is JsonArray) throw IllegalArgumentException()
+            for (group in obj["groups"] as JsonArray) {
+                val values = group as? JsonObject ?: throw IllegalArgumentException()
+                for (key in listOf("anchor_id", "easier_id", "harder_id")) {
+                    val value = values[key] as? JsonPrimitive ?: throw IllegalArgumentException()
+                    if (value.isString || value.content.toIntOrNull()?.let { it > 0 } != true) throw IllegalArgumentException()
+                }
+            }
+            obj["attempt_token"]?.let { if (it !is JsonPrimitive || !it.isString) throw IllegalArgumentException() }
+            val attempt = ApiJson.decodeFromJsonElement(AssessmentAttempt.serializer(), element)
+            if (!attempt.validFor(questions, requireToken)) throw IllegalArgumentException()
+            return attempt
+        } catch (_: Exception) {
+            throw InvalidQuestionDataException("invalid attempt metadata")
+        }
     }
 }

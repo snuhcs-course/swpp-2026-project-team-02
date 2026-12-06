@@ -46,7 +46,7 @@ class ReassessmentTest {
     }
 
     @Test fun previewListsTopicMinutesAndOnlyTheChangedSession() {
-        val preview = Reassessment.preview(rows, keep, replanFrom, revised())
+        val preview = Reassessment.preview(Certifications.all.first().id, rows, keep, replanFrom, revised())
         assertEquals(listOf(
             TopicMinutes(LocalTopics.SPREADSHEET_BASICS, 90, 30),
             TopicMinutes(LocalTopics.CHARTS_AND_ANALYSIS, 60, 75),
@@ -64,7 +64,7 @@ class ReassessmentTest {
         val twoTopics = answers.filter { it.topic != LocalTopics.MACROS }
         val result = Reassessment.resplit(same, emptySet(), twoTopics, replanFrom, replanFrom, "study-5") as ResplitResult.Revised
         assertEquals(same, result.rows)
-        assertFalse(Reassessment.preview(same, emptySet(), replanFrom, result.rows).hasChanges)
+        assertFalse(Reassessment.preview(Certifications.all.first().id, same, emptySet(), replanFrom, result.rows).hasChanges)
     }
 
     @Test fun keptRowsAreReportedFutureRowsAndNewIdsAvoidRetainedKeys() {

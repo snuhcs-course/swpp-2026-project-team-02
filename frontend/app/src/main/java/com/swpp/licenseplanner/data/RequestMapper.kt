@@ -5,6 +5,7 @@ import com.swpp.licenseplanner.data.model.AssessmentResults
 import com.swpp.licenseplanner.data.model.AvailabilitySnapshot
 import com.swpp.licenseplanner.data.model.StudyPlanRequest
 import com.swpp.licenseplanner.data.model.TimeWindow
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.PlanFormState
 import com.swpp.licenseplanner.domain.Scoring
 import com.swpp.licenseplanner.domain.StudyAvailability
@@ -32,13 +33,15 @@ object RequestMapper {
         val examDate = state.examDate ?: return MappingResult.Incomplete("exam date missing")
         if (state.datesError != null) return MappingResult.Incomplete("dates are invalid")
         val level = state.level ?: return MappingResult.Incomplete("level not selected")
+        val selfAssessment = Certifications.selfAssessment(certificationId, level)
+            ?: return MappingResult.Incomplete("certification not supported")
         if (state.questions.isEmpty()) return MappingResult.Incomplete("questions not loaded")
         if (!state.allAnswered) return MappingResult.Incomplete("assessment incomplete")
         if (state.availabilityError != null) return MappingResult.Incomplete("availability invalid")
 
         val context = state.studyAvailability
 
-        val results = state.questions.map { question ->
+        val results = state.baselineQuestions.map { question ->
             val answer = state.answers.getValue(question.id)
             AssessmentResult(
                 problemId = question.id,
@@ -56,7 +59,7 @@ object RequestMapper {
                 certificationId = certificationId,
                 preparationStart = WireDateTime.formatDate(state.preparationStart),
                 examDate = WireDateTime.formatDate(examDate),
-                selfAssessment = level.selfAssessment,
+                selfAssessment = selfAssessment,
                 assessmentResults = AssessmentResults(certificationId, results),
                 studyDaysPerWeek = context.weekdaysWithWindows().size,
                 weeklyAvailability = AvailabilityWire.week(context.base),

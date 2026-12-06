@@ -3,6 +3,7 @@ package com.swpp.licenseplanner.data
 import com.swpp.licenseplanner.TestFixtures
 import com.swpp.licenseplanner.data.model.ScheduleRow
 import com.swpp.licenseplanner.data.model.StudyPlanRequest
+import com.swpp.licenseplanner.data.model.TimeWindow
 import com.swpp.licenseplanner.domain.DayAvailability
 import com.swpp.licenseplanner.domain.Weekday
 import com.swpp.licenseplanner.domain.defaultAvailability
@@ -17,6 +18,7 @@ import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -423,6 +425,40 @@ class LiveAdjustmentRepositoryTest {
             ReloadOutcome.Loaded(listOf(ScheduleRow("external-1", "2026/10/08/18/00", "2026/10/08/19/00", "회의"))),
             reload("""{"plans":[${item(file, external)}]}"""),
         )
+    }
+
+    private val storedContext = """"exam_date":"2026/12/05/00/00","availability_snapshot":{"weekly_availability":""" +
+        """{"monday":[{"start":"19:00","duration_minutes":120}]},"availability_overrides":{}}"""
+
+    private fun itemWith(context: String) = item(file, rowsJsonA).replace("\"future\":{}", context)
+
+    @Test
+    fun reloadCarriesTheStoredExamDateAndAvailabilityWhenPresent() {
+        val loaded = reload("""{"plans":[${itemWith(storedContext)}]}""") as ReloadOutcome.Loaded
+        assertEquals("2026/12/05/00/00", loaded.examDate)
+        assertEquals(mapOf("monday" to listOf(TimeWindow("19:00", durationMinutes = 120))), loaded.availabilitySnapshot?.weeklyAvailability)
+        assertEquals(emptyMap<String, Map<String, List<TimeWindow>>>(), loaded.availabilitySnapshot?.availabilityOverrides)
+    }
+
+    @Test
+    fun reloadWithoutStoredContextCarriesNeitherField() {
+        val loaded = reload("""{"plans":[${item(file, rowsJsonA)}]}""") as ReloadOutcome.Loaded
+        assertNull(loaded.examDate)
+        assertNull(loaded.availabilitySnapshot)
+    }
+
+    @Test
+    fun reloadWithPartialOrInvalidStoredContextIsAFailure() {
+        val windows = storedContext.substringAfter("\"availability_snapshot\":")
+        for (context in listOf(
+            "\"exam_date\":\"2026/12/05/00/00\"",
+            "\"availability_snapshot\":$windows",
+            storedContext.replace("2026/12/05/00/00", "soon"),
+            storedContext.replace("19:00", "25:00"),
+        )) {
+            val outcome = reload("""{"plans":[${itemWith(context)}]}""")
+            assertTrue("$context -> $outcome", outcome is ReloadOutcome.Failure && outcome.error is ApiError.InvalidResponse)
+        }
     }
 
     @Test

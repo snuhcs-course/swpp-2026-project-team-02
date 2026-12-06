@@ -34,7 +34,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.swpp.licenseplanner.domain.CERTIFICATION_NAME
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.SessionPlan
 import com.swpp.licenseplanner.ui.components.SecondaryButton
 import com.swpp.licenseplanner.ui.reloadMessage
@@ -298,7 +298,7 @@ private fun DrawerPlanRow(
                 Column(Modifier.padding(start = 8.dp).weight(1f)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text(CERTIFICATION_NAME, Modifier.weight(1f, fill = false), fontSize = 15.sp,
+                        Text(Certifications.nameFor(plan.original.certificationId), Modifier.weight(1f, fill = false), fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold, color = UiColors.Ink, maxLines = 1)
                         CalendarIconGlyph(CalendarIcon.Next, color = Color(0xFF999999), size = 16.dp)
                     }

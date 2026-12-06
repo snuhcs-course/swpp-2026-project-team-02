@@ -19,9 +19,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
-import okio.BufferedSink
 import java.time.Duration
 import java.util.Locale
 
@@ -39,7 +37,7 @@ class LiveReassessmentRepository(
     private val client = client.newBuilder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
 
     override suspend fun questions(certificationId: String): ReassessmentQuestionsOutcome {
-        val request = Request.Builder().url(apiUrl(baseUrl, "/certifications/$certificationId/reassessment-questions")).get().build()
+        val request = Request.Builder().url(apiUrl(baseUrl, "/certifications/$certificationId/reassessment-questions?attempt=1")).get().build()
         return when (val outcome = client.executeApi(request, io, operation = ApiOperation.ReassessQuestions, timer = requests)) {
             is HttpOutcome.Failed -> when {
                 outcome.routeNotFound -> ReassessmentQuestionsOutcome.ServerNeedsUpdate
@@ -48,7 +46,8 @@ class LiveReassessmentRepository(
                 else -> ReassessmentQuestionsOutcome.Failure(outcome.error)
             }
             is HttpOutcome.Ok -> try {
-                ReassessmentQuestionsOutcome.Loaded(parseQuestions(outcome.body, certificationId))
+                val questions = parseQuestions(outcome.body, certificationId)
+                ReassessmentQuestionsOutcome.Loaded(questions, QuestionAdapter.attempt(outcome.body, questions.map { it.question }, requireToken = true))
             } catch (error: InvalidQuestionDataException) {
                 ReassessmentQuestionsOutcome.Failure(ApiError.InvalidResponse(error.message))
             }
@@ -110,7 +109,7 @@ class LiveReassessmentRepository(
                 when {
                     problem != null -> ReassessmentOutcome.Failure(ApiError.InvalidResponse(problem))
                     commit -> ReassessmentOutcome.Committed(response)
-                    else -> ReassessmentOutcome.Previewed(Reassessment.preview(source.current.schedules, input.keep,
+                    else -> ReassessmentOutcome.Previewed(Reassessment.preview(source.original.certificationId, source.current.schedules, input.keep,
                         input.replanFrom, response.schedules).copy(previewToken = parsed.previewToken, rationale = parsed.agentSummary,
                             timeAdjustment = parsed.timeAdjustment))
                 }
@@ -141,13 +140,6 @@ class LiveReassessmentRepository(
                 ?: throw InvalidQuestionDataException("$key is missing for id ${question.id}")
             ReassessmentQuestion(question, text("topic"), text("explanation"))
         }
-    }
-
-    private class OneShotBody(private val delegate: RequestBody) : RequestBody() {
-        override fun contentType() = delegate.contentType()
-        override fun contentLength() = delegate.contentLength()
-        override fun writeTo(sink: BufferedSink) = delegate.writeTo(sink)
-        override fun isOneShot() = true
     }
 }
 

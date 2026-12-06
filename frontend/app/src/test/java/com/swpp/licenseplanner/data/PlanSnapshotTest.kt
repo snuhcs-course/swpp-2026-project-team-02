@@ -8,8 +8,8 @@ import com.swpp.licenseplanner.data.model.ScheduleRow
 import com.swpp.licenseplanner.data.model.StudyPlanRequest
 import com.swpp.licenseplanner.data.model.StudyPlanResponse
 import com.swpp.licenseplanner.data.model.TimeWindow
-import com.swpp.licenseplanner.domain.CERTIFICATION_ID
 import com.swpp.licenseplanner.domain.CarriedWork
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.CreationStep
 import com.swpp.licenseplanner.domain.FollowUpLink
 import com.swpp.licenseplanner.domain.FollowUpPending
@@ -49,16 +49,65 @@ class PlanSnapshotTest {
     private val liveX = PlanStorageScope.of(demo = false, apiBaseUrl = urlX)
     private val demo = PlanStorageScope.of(demo = true, apiBaseUrl = "")
 
+    @Test fun adaptiveRecordAndSourcedDraftRoundTripWithLegacyHistory() {
+        val answer = { id: Int, role: String -> ReassessmentRecordAnswer(id, "문항 $id", mapOf("A" to "정답", "B" to "오답"),
+            "A", "A", ReassessmentResult.CORRECT, "민법", 1.0, "설명", "출처", role) }
+        val adaptive = ReassessmentRecord(LocalDate.of(2026, 11, 20), 6, 6,
+            listOf(ReassessmentTopicScore("민법", null, 100)),
+            (1..6).map { answer(it, "baseline") } + (7..12).map { answer(it, "follow_up") }, "adaptive")
+        val legacy = ReassessmentRecord(LocalDate.of(2026, 11, 19), 1, 1,
+            listOf(ReassessmentTopicScore("민법", 50, 100)), listOf(answer(30, "baseline").copy(source = null)))
+        val saved = planA.copy(reassessments = listOf(legacy, adaptive), originalScoringMode = "fixed")
+        val questions = (1..3).map { com.swpp.licenseplanner.domain.Question(it, "문항 $it", mapOf("A" to "정답", "B" to "오답"), "A", 1.0, "출처") }
+        val attempt = com.swpp.licenseplanner.domain.AssessmentAttempt("adaptive", listOf(com.swpp.licenseplanner.domain.AssessmentGroup(1, 2, 3)))
+        val form = com.swpp.licenseplanner.domain.PlanFormState(certificationId = Certifications.all.first().id,
+            preparationStart = LocalDate.of(2026, 11, 18), questions = questions, attempt = attempt, answers = mapOf(1 to "B", 2 to "A"))
+        val draft = com.swpp.licenseplanner.domain.CreationDraft(form, CreationStep.QUESTIONS, questionIndex = 1)
+        val snapshot = PlanSnapshot(listOf(saved), creationDraft = draft)
+        val restored = (decode(encoded(snapshot)) as PlanStoreLoad.Loaded).snapshot
+        assertEquals(saved, restored.plans.single())
+        assertEquals(draft, restored.creationDraft)
+        assertEquals(listOf(1, 2), restored.creationDraft!!.form.presentedQuestions.map { it.id })
+        assertEquals(6, restored.plans.single().reassessments.last().total)
+        assertEquals(12, restored.plans.single().reassessments.last().answers.size)
+        val oldDraft = encoded(PlanSnapshot(emptyList(), creationDraft = draft.copy(form = form.copy(attempt = null))))
+            .replace(",\"source\":\"출처\"", "")
+        val oldRestored = (decode(oldDraft) as PlanStoreLoad.Loaded).snapshot.creationDraft!!
+        assertTrue(oldRestored.form.questions.all { it.source == null })
+        assertEquals(listOf(1, 2, 3), oldRestored.form.presentedQuestions.map { it.id })
+    }
+
+    @Test fun professionalPlansRetainCertificationAndAdaptiveCivilLawBaseline() {
+        for (cert in listOf("real_estate_agent_first_exam", "housing_manager_assistant_first_exam")) {
+            val result = AssessmentResult(20251062, "저당권", mapOf("A" to "가", "B" to "나"), "A", "A", true, 1.0)
+            val original = planA.original.copy(certificationId = cert, assessmentResults = AssessmentResults(cert, listOf(result)))
+            val saved = planA.copy(original = original, originalScoringMode = "adaptive")
+            val restored = (decode(encoded(PlanSnapshot(listOf(saved)))) as PlanStoreLoad.Loaded).snapshot.plans.single()
+            assertEquals(cert, restored.original.certificationId)
+            assertEquals("adaptive", restored.originalScoringMode)
+            if (cert == "real_estate_agent_first_exam") {
+                val topic = "민법 및 민사특별법 중 부동산중개에 관련되는 규정"
+                assertEquals(topic, com.swpp.licenseplanner.domain.LocalTopics.labelFor(cert, restored.original.assessmentResults.results.single().problemId))
+                val question = com.swpp.licenseplanner.domain.Question(111, "문항", mapOf("A" to "가", "B" to "나"), "A", 1.0)
+                val attempt = com.swpp.licenseplanner.domain.AssessmentAttempt("adaptive", listOf(com.swpp.licenseplanner.domain.AssessmentGroup(111, 112, 113)))
+                val comparison = com.swpp.licenseplanner.ui.topicComparisons(restored,
+                    listOf(ReassessmentQuestion(question, topic, "설명")), mapOf(111 to "A"), attempt).single()
+                assertEquals(topic, comparison.topic)
+                assertEquals(100, comparison.firstPercent)
+            }
+        }
+    }
+
     private val mondayWindows = mapOf("monday" to listOf(TimeWindow("18:00", "20:00")))
     private val wednesdayWindows = mapOf("wednesday" to listOf(TimeWindow("18:00", "19:00")))
 
     private fun request(windows: Map<String, List<TimeWindow>>) = StudyPlanRequest(
-        certificationId = CERTIFICATION_ID,
+        certificationId = Certifications.all.first().id,
         preparationStart = "2026/10/05/00/00",
         examDate = "2026/11/16/00/00",
         selfAssessment = "intermediate",
         assessmentResults = AssessmentResults(
-            CERTIFICATION_ID,
+            Certifications.all.first().id,
             listOf(
                 AssessmentResult(1, "합계 함수는?", mapOf("A" to "=COUNT", "B" to "=SUM"), "B", "B", true, 1.0),
                 AssessmentResult(2, "새 문항", mapOf("A" to "가", "B" to "나"), "A", "unknown", false, 1.5),

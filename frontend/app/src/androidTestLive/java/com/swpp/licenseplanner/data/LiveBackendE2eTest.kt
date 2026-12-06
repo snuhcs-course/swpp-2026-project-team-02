@@ -12,7 +12,7 @@ import com.swpp.licenseplanner.data.model.AssessmentResults
 import com.swpp.licenseplanner.data.model.StudyPlanRequest
 import com.swpp.licenseplanner.data.model.StudyPlanResponse
 import com.swpp.licenseplanner.data.model.TimeWindow
-import com.swpp.licenseplanner.domain.CERTIFICATION_ID
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.Scoring
 import com.swpp.licenseplanner.domain.Question
 import com.swpp.licenseplanner.domain.SessionPlan
@@ -70,7 +70,7 @@ class LiveBackendE2eTest {
             lateinit var viewModel: PlanFormViewModel
             activity.onActivity {
                 viewModel = ViewModelProvider(it, PlanFormViewModel.Factory)[PlanFormViewModel::class.java]
-                viewModel.selectCertification(CERTIFICATION_ID)
+                viewModel.selectCertification(Certifications.all.first().id)
                 viewModel.loadQuestions()
             }
             val state = withTimeout(15_000) {
@@ -141,7 +141,7 @@ class LiveBackendE2eTest {
     fun generatedBufferLetsLiveAdjustmentMoveAMissedSessionAndPersistTheResult() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val tokens = DeviceTokenSource { DeviceTokenStore.open(context).token() }
-        val questions = (FlavorRepositories.questionRepository(tokens).load(CERTIFICATION_ID) as QuestionOutcome.Loaded).questions
+        val questions = (FlavorRepositories.questionRepository(tokens).load(Certifications.all.first().id) as QuestionOutcome.Loaded).questions
         val request = fixtureRequest(questions)
         val plan = generate(tokens, request)
         val identity = requireNotNull(plan.scheduleCsvFile) { "fixture must return a saved-plan identity" }
@@ -179,7 +179,7 @@ class LiveBackendE2eTest {
         assertTrue(BuildConfig.API_BASE_URL.toHttpUrl().host in setOf("127.0.0.1", "10.0.2.2"))
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val tokens = DeviceTokenSource { DeviceTokenStore.open(context).token() }
-        val questions = (FlavorRepositories.questionRepository(tokens).load(CERTIFICATION_ID) as QuestionOutcome.Loaded).questions
+        val questions = (FlavorRepositories.questionRepository(tokens).load(Certifications.all.first().id) as QuestionOutcome.Loaded).questions
         val request = fixtureRequest(questions)
         val response = generate(tokens, request)
         val scope = PlanStorageScope.of(demo = false, apiBaseUrl = BuildConfig.API_BASE_URL)
@@ -233,11 +233,11 @@ class LiveBackendE2eTest {
         assertEquals(18.0, results.sumOf { it.possibleScore }, 0.0)
         assertTrue(results.any { it.userAnswer == UNKNOWN_KEY && !it.isCorrect })
         return StudyPlanRequest(
-            certificationId = CERTIFICATION_ID,
+            certificationId = Certifications.all.first().id,
             preparationStart = "2026/10/19/18/00",
             examDate = "2026/11/30/18/00",
             selfAssessment = "스프레드시트는 익숙하지만 컴퓨터 일반은 처음입니다.",
-            assessmentResults = AssessmentResults(CERTIFICATION_ID, results),
+            assessmentResults = AssessmentResults(Certifications.all.first().id, results),
             studyDaysPerWeek = 3,
             weeklyAvailability = mapOf(
                 "monday" to listOf(TimeWindow("18:00", "20:00")),

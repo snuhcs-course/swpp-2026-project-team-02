@@ -1,0 +1,10 @@
+{
+  "case_source": {"tag": "iter4-uat-20261115", "path": "docs/iter3-ai-eval/cases.json", "sha256": "048d2ea903faaca7a35b96284eb414ba34d1a2185dceb9f682c5a38a01bb5fc9"},
+  "clock": "start of first study row at or after midpoint between preparation start and exam",
+  "missed_sessions": {"last_past_rows_missed": 3, "fourth_last_past_row_completion_fraction": 0.5},
+  "reduced_availability": "remove the weekday with most future study minutes; ties Monday first; replace future unreported rows outside effective windows",
+  "poor_reassessment": "lowest achievable score on two highest initial score topics, ties by topic name; nearest achievable initial score for others, ties lower",
+  "poor_reassessment_topic_count": 2,
+  "earlier_exam_days": -5,
+  "later_exam_days": 7
+}

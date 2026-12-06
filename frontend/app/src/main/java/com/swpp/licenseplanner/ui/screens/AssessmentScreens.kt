@@ -89,7 +89,7 @@ fun QuestionsScreen(
     onClose: (() -> Unit)? = null,
 ) {
     LaunchedEffect(Unit) { onLoad() }
-    val questions = form.questions
+    val questions = form.presentedQuestions
     val loaded = loadState == QuestionLoadState.Loaded && questions.isNotEmpty()
     BackHandler(enabled = loaded && index > 0) { onShowQuestion(index - 1) }
 
@@ -115,7 +115,8 @@ fun QuestionsScreen(
     CreationFrame(
         stage = CreationStage.Diagnosis,
         title = "예시 문항으로 확인해요",
-        description = "예시로 만든 문항이에요. 실제 기출이나 검증된 진단이 아니에요. 모르면 ‘잘 모르겠어요’를 골라 주세요. 0점으로 계산돼요.",
+        description = if (questions.any { it.source != null }) "출처가 표시된 기출 연습 문항이에요. 모르면 ‘잘 모르겠어요’를 골라 주세요."
+            else "예시로 만든 문항이에요. 실제 기출이나 검증된 진단이 아니에요. 모르면 ‘잘 모르겠어요’를 골라 주세요. 0점으로 계산돼요.",
         onBack = { if (loaded && form.answers.isNotEmpty()) confirmClose = true else onExit() },
         onClose = onClose,
         action = if (loaded && question != null) CreationAction(
@@ -138,7 +139,7 @@ fun QuestionsScreen(
                 SecondaryButton("이전으로", onExit)
             }
             !loaded || question == null -> LoadingBlock("예시 문항을 불러오는 중이에요")
-            else -> CreationQuestion(question, index, questions.size, LocalTopics.labelFor(question.id), selected, onAnswer)
+            else -> CreationQuestion(question, index, questions.size, LocalTopics.labelFor(form.certificationId, question.id), selected, onAnswer)
         }
     }
 }
@@ -169,6 +170,7 @@ internal fun CreationQuestion(
             fontWeight = FontWeight.SemiBold)
         Text(question.prompt, fontSize = 15.sp, lineHeight = 25.sp, fontWeight = FontWeight.SemiBold, color = CreationInk)
     }
+    question.source?.let { Text("출처: $it", fontSize = 11.sp, color = CreationMuted, modifier = Modifier.padding(bottom = 8.dp)) }
     Column(Modifier.selectableGroup()) {
         (question.answerChoices.toList() + (UNKNOWN_KEY to UNKNOWN_CHOICE_TEXT)).forEach { (key, choice) ->
             val chosen = selected == key
@@ -213,6 +215,7 @@ internal fun QuizQuestion(
         ProgressTrack((index + 1).toFloat() / count)
     }
     Text(question.prompt, style = MaterialTheme.typography.titleLarge, color = Ink)
+    question.source?.let { Text("출처: $it", style = MaterialTheme.typography.bodySmall, color = InkBody) }
     // The answer cards and “모르겠음” form one single-choice group driven by the caller's answers.
     Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -237,7 +240,8 @@ internal fun QuizQuestion(
  */
 @Composable
 fun ResultsScreen(form: PlanFormState, onBack: () -> Unit, onContinue: () -> Unit, onClose: (() -> Unit)? = null) {
-    val questions = form.questions
+    val questions = form.baselineQuestions
+    val presented = form.presentedQuestions
     val correct = questions.count { Scoring.isCorrect(it, form.answers[it.id]) }
     CreationFrame(
         stage = CreationStage.Diagnosis,
@@ -255,7 +259,7 @@ fun ResultsScreen(form: PlanFormState, onBack: () -> Unit, onContinue: () -> Uni
             "진단에서 점수가 낮은 단원을 먼저 학습하도록 구성해요.")
         CreationSection("단원별 점수", "단원별 예시 문항 점수예요. 공부 계획의 단원 구분은 이 결과와 다를 수 있어요.") {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                for (score in Scoring.topicScores(questions, form.answers)) {
+                for (score in Scoring.topicScores(form.certificationId, questions, form.answers)) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(score.topic, fontSize = 12.sp, color = CreationInk, modifier = Modifier.weight(1f))
@@ -266,11 +270,13 @@ fun ResultsScreen(form: PlanFormState, onBack: () -> Unit, onContinue: () -> Uni
                 }
             }
         }
-        if (Scoring.allAnswered(questions, form.answers)) {
+        if (form.allAnswered) {
             CreationSection("문항별 결과") {
-                questions.forEachIndexed { index, question ->
+                presented.forEachIndexed { index, question ->
                     if (index > 0) HorizontalDivider(color = Divider)
+                    if (question !in questions) Text("추가 확인 문항", fontSize = 11.sp, color = CreationMuted)
                     QuestionResultRow(index + 1, question.prompt, Scoring.questionResult(question, form.answers.getValue(question.id)))
+                    question.source?.let { Text("출처: $it", fontSize = 11.sp, color = CreationMuted) }
                 }
             }
         }

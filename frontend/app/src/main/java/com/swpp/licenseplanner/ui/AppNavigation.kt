@@ -60,6 +60,7 @@ import androidx.navigation.navArgument
 import com.swpp.licenseplanner.data.CalendarAccess
 import com.swpp.licenseplanner.data.CalendarReadOutcome
 import com.swpp.licenseplanner.domain.CalendarExport
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.CreationStep
 import com.swpp.licenseplanner.domain.PlanGrouping
 import com.swpp.licenseplanner.domain.SessionPlan
@@ -91,7 +92,12 @@ import com.swpp.licenseplanner.ui.screens.AddSessionDialog
 import com.swpp.licenseplanner.ui.screens.CalendarNewPlanPreview
 import com.swpp.licenseplanner.ui.screens.ExamDateDialog
 import com.swpp.licenseplanner.ui.screens.RemainingReplanDialog
+import com.swpp.licenseplanner.data.AvailabilityWire
 import com.swpp.licenseplanner.ui.screens.ExamKeptNotice
+import com.swpp.licenseplanner.ui.screens.StudyTimeEditor
+import com.swpp.licenseplanner.ui.screens.StudyTimePreviewEyebrow
+import com.swpp.licenseplanner.ui.screens.studyTimeDoneMessage
+import com.swpp.licenseplanner.ui.screens.studyTimePreviewSummary
 import com.swpp.licenseplanner.ui.screens.ExamPick
 import com.swpp.licenseplanner.ui.screens.calendarLongDate
 import com.swpp.licenseplanner.domain.WireDateTime
@@ -670,15 +676,24 @@ fun AppNavigation(
         examReturn = null
         if (ordinal != null && viewModel.plans.value.any { it.ordinal == ordinal }) nav.go(Routes.planDetail(ordinal))
         if (done != null) viewModel.calendarHome.complete(
-            if (done.kind == PlanEditKind.Remaining) CalendarSuccess.StudyReassigned else CalendarSuccess.ExamChanged)
+            when (done.kind) {
+                PlanEditKind.Remaining -> CalendarSuccess.StudyReassigned
+                PlanEditKind.ExamDate -> CalendarSuccess.ExamChanged
+                PlanEditKind.StudyTimes -> CalendarSuccess.PlanUpdated
+            })
     }
     when (val state = examChange) {
         is ExamChangeState.Done -> AlertDialog(
             onDismissRequest = ::finishExamChange,
             confirmButton = { TextButton(onClick = ::finishExamChange) { Text("확인") } },
-            title = { Text(if (state.kind == PlanEditKind.Remaining) "남은 공부를 다시 배치했어요" else "시험일을 변경했어요") },
+            title = { Text(when (state.kind) {
+                PlanEditKind.Remaining -> "남은 공부를 다시 배치했어요"
+                PlanEditKind.StudyTimes -> "공부 시간을 변경했어요"
+                PlanEditKind.ExamDate -> "시험일을 변경했어요"
+            }) },
             text = {
-                Text(if (state.kind == PlanEditKind.Remaining) "남은 공부를 일정 ${state.placed}개로 배치했어요."
+                Text(if (state.kind == PlanEditKind.StudyTimes) studyTimeDoneMessage(state.placed)
+                else if (state.kind == PlanEditKind.Remaining) "남은 공부를 일정 ${state.placed}개로 배치했어요."
                 else "새 시험일은 ${calendarLongDate(state.examDate)}이에요." +
                     (if (state.placed > 0) " 학습 일정 ${state.placed}개를 새 시험일 전으로 옮겼어요." else "") +
                     (if (state.kept > 0) " $ExamKeptNotice" else ""))
@@ -687,7 +702,11 @@ fun AppNavigation(
         is ExamChangeState.Failed -> AlertDialog(
             onDismissRequest = ::finishExamChange,
             confirmButton = { TextButton(onClick = ::finishExamChange) { Text("확인") } },
-            title = { Text(if (state.kind == PlanEditKind.Remaining) "남은 공부를 다시 배치하지 못했어요" else "시험일을 바꾸지 못했어요") },
+            title = { Text(when (state.kind) {
+                PlanEditKind.Remaining -> "남은 공부를 다시 배치하지 못했어요"
+                PlanEditKind.StudyTimes -> "공부 시간을 바꾸지 못했어요"
+                PlanEditKind.ExamDate -> "시험일을 바꾸지 못했어요"
+            }) },
             text = { Text(state.message) },
         )
         else -> Unit
@@ -785,6 +804,7 @@ fun AppNavigation(
                 onMoveRecheck = { viewModel.submitManualMove() },
                 onMoveRetry = viewModel::retryAdjustment,
                 onMoveCancel = viewModel::cancelManualMove,
+                onMoveClosed = viewModel::dismissAutoMove,
                 onReturnToSession = { ordinal, id -> nav.go("session/$ordinal/${Uri.encode(id)}") },
                 onReturnToPlan = { routes -> routes.forEach { nav.go(it) } },
                 deletedSession = sessionDeletion?.let { it.ordinal to it.scheduleId },
@@ -805,7 +825,9 @@ fun AppNavigation(
                             error = null,
                             onConfirm = { viewModel.calendarHome.newPlan = null; previewedNewPlan = null;
                                 viewModel.calendarHome.complete(CalendarSuccess.PlanCreated); onNewPlanConfirmed?.invoke() },
-                            name = plan.displayName, onBack = onNewPlanBack, agentSummary = plan.current.agentSummary)
+                            name = plan.displayName,
+                            certificationName = Certifications.nameFor(plan.original.certificationId),
+                            onBack = onNewPlanBack, agentSummary = plan.current.agentSummary)
                     }
                 },
                 examPreview = reassessReturn?.let { ordinal ->
@@ -831,7 +853,11 @@ fun AppNavigation(
                         before, shown.examDate, shown.moved.size, shown.preview.shortened.size,
                         saving = examChange is ExamChangeState.Saving,
                         onApply = { viewModel.applyExamChange() }, onCancel = ::finishExamChange,
-                        remaining = shown.kind == PlanEditKind.Remaining, kept = shown.split.keep.size, agentSummary = shown.preview.summary)
+                        remaining = shown.kind != PlanEditKind.ExamDate, kept = shown.split.keep.size,
+                        eyebrow = StudyTimePreviewEyebrow.takeIf { shown.kind == PlanEditKind.StudyTimes },
+                        summary = studyTimePreviewSummary(shown.moved.size, shown.preview.placements.size)
+                            .takeIf { shown.kind == PlanEditKind.StudyTimes },
+                        agentSummary = shown.preview.summary)
                 },
             )
             val reportPrompt = evaluator?.reportPrompt?.collectAsStateWithLifecycle()?.value == true
@@ -981,10 +1007,14 @@ fun AppNavigation(
                         fixSearching = true
                         fixMessage = null
                         fixScope.launch {
-                            val result = viewModel.calendarAutoFix(ordinal, scheduleId)
-                            fixSearching = false
+                            val result = try {
+                                viewModel.searchAutoMove(ordinal, scheduleId)
+                            } finally {
+                                fixSearching = false
+                            }
                             when (result) {
-                                is CalendarAutoFix.Suggested -> if (nav.canGoBack(entry)) openOnCalendar(result.start)
+                                is CalendarAutoFix.Suggested ->
+                                    if (nav.canGoBack(entry)) openOnCalendar(result.start) else viewModel.dismissAutoMove()
                                 CalendarAutoFix.NoTime -> fixMessage = "시험일 전까지 옮길 빈 시간을 찾지 못했어요. 직접 수정해 주세요."
                                 CalendarAutoFix.Unavailable -> fixMessage = "지금은 이 학습 일정을 옮길 수 없어요."
                             }
@@ -997,11 +1027,15 @@ fun AppNavigation(
                 val movable = listed.firstOrNull { it.planOrdinal == ordinal && it.id == scheduleId }
                     ?.let { canStartCalendarMove(it, plan, viewModel.currentLocalDateTime()) &&
                         (storage == PlanStorage.Ready || storage == PlanStorage.Saving) } == true
+                // One exposure each time the enabled automatic action is shown for a newly opened detail.
+                val autoShown = movable || fix.canMove
+                LaunchedEffect(ordinal, scheduleId, autoShown) { if (autoShown) viewModel.autoMoveShown() }
                 SessionDetailScreen(
                     conflict = conflict,
                     conflictFix = fix,
                     ordinal = ordinal,
                     planName = plan?.displayName,
+                    certificationId = plan?.original?.certificationId,
                     session = sessions.firstOrNull { it.scheduleId == scheduleId && !it.isExternal } ?: receipt?.source,
                     report = report,
                     canReport = viewModel.canReport(ordinal, scheduleId),
@@ -1286,6 +1320,7 @@ fun AppNavigation(
                 val stats = remember(plan, today) { PlanStats.of(plan, today) }
                 val route = Routes.planDetail(plan.ordinal)
                 var examDialog by rememberSaveable { mutableStateOf(false) }
+                var studyTimeDialog by rememberSaveable { mutableStateOf(false) }
                 var replanDialog by rememberSaveable { mutableStateOf(false) }
                 var renameDialog by rememberSaveable { mutableStateOf(false) }
                 var deleteDialog by rememberSaveable { mutableStateOf(false) }
@@ -1307,6 +1342,8 @@ fun AppNavigation(
                     onReassessmentHistory = { nav.go(Routes.reassessmentHistory(plan.ordinal)) },
                     onLocate = { locateFromPlan(plan.ordinal, it, listOf(route)) },
                     onEditExam = { examDialog = true },
+                    onEditStudyTimes = if (plan.isDemo) null else ({ studyTimeDialog = true }),
+                    studyTimeReason = viewModel.remainingStudyBlockReason(plan.ordinal),
                     onRegenerate = { viewModel.startRegeneration(plan.ordinal) },
                     regenerationReason = viewModel.regenerationBlockReason(plan.ordinal),
                     onEditInputs = if (generatedPlan == plan.ordinal) ({
@@ -1329,12 +1366,20 @@ fun AppNavigation(
                 LaunchedEffect(examChange) {
                     if (examChange.let { it is ExamChangeState.Preview || it is ExamChangeState.Done || it is ExamChangeState.Failed }) {
                         examDialog = false
+                        studyTimeDialog = false
                         replanDialog = false
                     }
                 }
                 if (replanDialog && replanSummary != null) RemainingReplanDialog(replanSummary.sources, replanSummary.minutes,
                     replanSummary.unreportedPast, busy = examChange is ExamChangeState.Loading,
                     onCancel = { replanDialog = false }, onConfirm = { viewModel.startRemainingReplan(plan.ordinal) })
+                val studyTimeContext = remember(plan) { AvailabilityWire.context(plan.original) }
+                if (studyTimeDialog && !plan.isDemo && studyTimeContext != null) StudyTimeEditor(
+                    initial = studyTimeContext.base, overrides = studyTimeContext.overrides, today = today,
+                    impact = { week -> viewModel.studyTimeImpact(plan.ordinal, week) },
+                    busy = examChange.let { it is ExamChangeState.Loading || it is ExamChangeState.Saving },
+                    onCancel = { studyTimeDialog = false },
+                    onConfirm = { week -> viewModel.startStudyTimeChange(plan.ordinal, week) })
                 if (examDialog && exam != null) ExamDateDialog(exam, today,
                     impact = { date ->
                         when (val impact = viewModel.examChangeImpact(plan.ordinal, date)) {

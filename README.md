@@ -1,6 +1,50 @@
 # License Planner
 
-This repository is organized into separate application areas:
+License Planner is an Android app for certification exam preparation. It builds
+a study calendar from a diagnostic assessment, an exam date, and weekly
+availability. Learners can record progress and revise their plans as they study.
+
+## Install or build the app
+
+**Install the signed Android APK.** On Android 8.0 (API 26) or later, install
+`app-live-release.apk` from the team's `Prod APK` workflow artifact. The
+workflow requires GitHub access to download its artifacts. See the
+[release APK guide](deploy/README.md#release-apk) for download and installation.
+The release connects to the deployed API configured when it was built.
+
+**Build from source.** Open `frontend/` in Android Studio and sync Gradle. Use
+JDK 25, Android SDK Platform 36, and Build-Tools 36.0.0. Start an Android
+emulator or connect an Android device with USB debugging enabled.
+
+- For the offline build, select `demoDebug` and run `app`, or run
+  `./gradlew installDemoDebug` from `frontend/`.
+- For the backend-connected build, start the [local API](#backend), select
+  `liveDebug`, and run `app` on the emulator. The emulator build defaults to
+  `http://10.0.2.2:8000/api/v1`. For a phone or a different API, see the
+  [live build instructions](frontend/README.md#live-backend).
+
+## Features
+
+The live app in this checkout supports 컴퓨터활용능력 2급 필기, 공인중개사 1차,
+and 주택관리사보 1차. The offline build covers 컴퓨터활용능력 2급 필기.
+The 컴퓨터활용능력 diagnostic uses authored practice questions.
+
+- **Study planning.** Take a diagnostic assessment, set weekly study windows
+  with per-week changes, and generate a plan. Plan setup can be saved as a draft.
+- **Calendar and progress.** View schedules by year, month, week, or day. Check
+  for conflicts with device calendar events and copy study sessions to a chosen
+  calendar. Record how much of a session you completed and see progress by
+  plan and topic or across all visible plans.
+- **Schedule changes.** Move sessions, find free time for follow-up study,
+  replan unfinished work, or change an exam date.
+- **Reassessment.** Review past diagnostic attempts and preview how a new
+  assessment changes the topics of future unreported sessions while keeping
+  their scheduled times.
+
+See the [Android guide](frontend/README.md) for behavior by build flavor and
+[known limitations](frontend/README.md#known-limitations).
+
+## Repository layout
 
 ```text
 project/
@@ -36,9 +80,10 @@ paths in its documentation are relative to that directory. Start by reading
 [`backend/README.md`](backend/README.md) and
 [`backend/FRONTEND_INTEGRATION_GUIDE.md`](backend/FRONTEND_INTEGRATION_GUIDE.md).
 
-To run the API locally:
+Run the API from the repository root with Python 3.14, the version used in CI.
+Activate the `swpp` Conda environment first if you use it for this project.
 
-```powershell
+```bash
 cd backend
 python api_server.py
 ```
@@ -50,32 +95,6 @@ Manual moves and the remaining-work batch use deterministic server placement. Co
 `OPENROUTER_API_KEY` in the backend process environment or `backend/.env`. Never
 put API keys in frontend files. `.env` files and local
 availability profiles are excluded from Git.
-
-## Frontend (Android)
-
-[`frontend/`](frontend/) contains the Android app for the MVP, covering
-preparation for the 컴퓨터활용능력 2급 written exam (필기) with authored example
-questions, not an official or validated assessment. The default `demo` build
-runs without a backend. The `live` build calls the API: local debug builds
-default to this checkout's backend at `http://10.0.2.2:8000/api/v1` from the
-Android Emulator, and release builds require an `https://` URL, normally the
-public endpoint under [Deployment](#deployment).
-
-The app opens on a calendar with year, month, week and day views and a plan
-drawer. Plans are created through an example-question assessment and weekly
-study windows painted on a grid, with per-week changes and device-local drafts.
-Each plan has a detail page with progress against the expected pace, time per
-topic, reassessment history, rename, deletion and exam-date change; a combined
-page sums progress across the plans shown. A learner records how much of each
-study session they did; a missed or partly done session can be followed up in
-free time, its remaining study re-planned, or the session moved by drag or
-removed. A learner can [reassess during a plan](frontend/README.md#reassessment-during-a-plan)
-and, after a preview and confirmation, change the topics of future unreported
-sessions without moving their times. The app reads calendar conflicts and
-copies study sessions to a chosen device calendar. Behavior, build and
-verification instructions are in [`frontend/README.md`](frontend/README.md#checks),
-and its [known limitations](frontend/README.md#known-limitations) list what
-remains unsupported or undecided.
 
 ## Continuous integration
 

@@ -5,11 +5,11 @@ import com.swpp.licenseplanner.data.model.StudyPlanRequest
 import com.swpp.licenseplanner.data.model.StudyPlanResponse
 import com.swpp.licenseplanner.data.model.ScheduleRow
 import com.swpp.licenseplanner.data.model.TimeWindow
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.DayAvailability
 import com.swpp.licenseplanner.domain.Weekday
 import com.swpp.licenseplanner.domain.WindowSpec
 import com.swpp.licenseplanner.domain.defaultAvailability
-import com.swpp.licenseplanner.domain.CERTIFICATION_ID
 import com.swpp.licenseplanner.domain.CurrentLevel
 import com.swpp.licenseplanner.domain.UNKNOWN_KEY
 import com.swpp.licenseplanner.domain.WireDateTime
@@ -35,13 +35,25 @@ class RequestMapperTest {
     private fun toJson(request: StudyPlanRequest): JsonObject =
         ApiJson.parseToJsonElement(ApiJson.encodeToString(StudyPlanRequest.serializer(), request)).jsonObject
 
+    @Test fun adaptivePlanningSendsOnlyBaselineIncludingCivilLawAnchor() {
+        val cert = "real_estate_agent_first_exam"
+        val ids = listOf(20251062, 20251063, 20251067)
+        val questions = ids.map { com.swpp.licenseplanner.domain.Question(it, "문항 $it", mapOf("A" to "가", "B" to "나"), "A", 1.0, "출처") }
+        val attempt = com.swpp.licenseplanner.domain.AssessmentAttempt("adaptive", listOf(com.swpp.licenseplanner.domain.AssessmentGroup(ids[0], ids[1], ids[2])))
+        val state = TestFixtures.completeState().copy(certificationId = cert, questions = questions, attempt = attempt,
+            answers = mapOf(ids[0] to "A", ids[2] to "B"))
+        val request = ready(RequestMapper.map(state))
+        assertEquals(listOf(ids[0]), request.assessmentResults.results.map { it.problemId })
+        assertEquals("민법 및 민사특별법 중 부동산중개에 관련되는 규정", com.swpp.licenseplanner.domain.LocalTopics.labelFor(cert, ids[0]))
+    }
+
     @Test
     fun gen01DatesWindowsAndCounts() {
         val json = toJson(ready(RequestMapper.map(TestFixtures.completeState())))
         assertEquals("computer_specialist_level_2", json["certification_id"]!!.jsonPrimitive.content)
         assertEquals("2026/10/05/00/00", json["preparation_start"]!!.jsonPrimitive.content)
         assertEquals("2026/11/16/00/00", json["exam_date"]!!.jsonPrimitive.content)
-        assertEquals(CurrentLevel.BEGINNER.selfAssessment, json["self_assessment"]!!.jsonPrimitive.content)
+        assertEquals("엑셀을 처음 공부하는 초보입니다.", json["self_assessment"]!!.jsonPrimitive.content)
         assertEquals(3, json["study_days_per_week"]!!.jsonPrimitive.int)
         val windows = json["weekly_availability"]!!.jsonObject
         assertEquals(listOf("monday", "wednesday", "saturday"), windows.keys.toList())
@@ -50,6 +62,12 @@ class RequestMapperTest {
         assertEquals("""[{"start":"10:00","duration_minutes":180}]""", windows["saturday"].toString())
         assertEquals(JsonArray(emptyList()), json["busy_schedules"])
         assertEquals(JsonObject(emptyMap()), json["availability_overrides"])
+    }
+
+    @Test
+    fun aCertificationOutsideTheCatalogIsIncomplete() {
+        val result = RequestMapper.map(TestFixtures.completeState().copy(certificationId = "unknown_cert"))
+        assertTrue(result is MappingResult.Incomplete)
     }
 
     @Test
@@ -120,7 +138,7 @@ class RequestMapperTest {
         val answers = questions.associate { it.id to it.correctAnswer } + mapOf(3 to UNKNOWN_KEY, 5 to UNKNOWN_KEY)
         val json = toJson(ready(RequestMapper.map(TestFixtures.completeState(questions, answers))))
         val assessment = json["assessment_results"]!!.jsonObject
-        assertEquals(CERTIFICATION_ID, assessment["certification_id"]!!.jsonPrimitive.content)
+        assertEquals(Certifications.all.first().id, assessment["certification_id"]!!.jsonPrimitive.content)
         val results = assessment["results"]!!.jsonArray.map { it.jsonObject }
         assertEquals(questions.map { it.id }, results.map { it["problem_id"]!!.jsonPrimitive.int })
         assertEquals((1..18).toList(), results.map { it["problem_id"]!!.jsonPrimitive.int })
@@ -150,7 +168,7 @@ class RequestMapperTest {
 
     @Test
     fun threeQuestionResponseWithUnmappedIdAndScoreTwo() {
-        val loaded = QuestionAdapter.parse(TestFixtures.threeQuestionJson(), CERTIFICATION_ID)
+        val loaded = QuestionAdapter.parse(TestFixtures.threeQuestionJson(), Certifications.all.first().id)
         val answers = mapOf(2 to UNKNOWN_KEY, 42 to "C", 4 to UNKNOWN_KEY)
         val json = toJson(ready(RequestMapper.map(TestFixtures.completeState(loaded, answers))))
         val results = json["assessment_results"]!!.jsonObject["results"]!!.jsonArray.map { it.jsonObject }

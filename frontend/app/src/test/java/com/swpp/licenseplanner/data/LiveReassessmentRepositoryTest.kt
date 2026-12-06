@@ -8,6 +8,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -62,28 +63,51 @@ class LiveReassessmentRepositoryTest {
     private fun commit(previewed: List<ScheduleRow> = revised) = runBlocking { repository().commit(input.copy(previewToken = "signed-test-preview"), previewed) }
 
     @Test fun loadsQuestionsWithTopicAndExplanationInServedOrder() {
-        server.enqueue(MockResponse().setBody("""{"certification_id":"$CERTIFICATION_ID","questions":[
+        server.enqueue(MockResponse().setBody("""{"certification_id":"${Certifications.all.first().id}","questions":[
             {"id":22,"prompt":"p22","choices":{"A":"a","B":"b"},"correct_answer":"A","possible_score":1,"topic":"매크로 활용","explanation":"e22"},
             {"id":19,"prompt":"p19","choices":{"A":"a","B":"b"},"correct_answer":"B","possible_score":1,"topic":"스프레드시트 기본","explanation":"e19"}]}"""))
-        val loaded = runBlocking { repository().questions(CERTIFICATION_ID) } as ReassessmentQuestionsOutcome.Loaded
+        val loaded = runBlocking { repository().questions(Certifications.all.first().id) } as ReassessmentQuestionsOutcome.Loaded
         assertEquals(listOf(22, 19), loaded.questions.map { it.question.id })
         assertEquals(listOf("매크로 활용", "스프레드시트 기본"), loaded.questions.map { it.topic })
         assertEquals("e19", loaded.questions[1].explanation)
-        assertEquals("/api/v1/certifications/$CERTIFICATION_ID/reassessment-questions", server.takeRequest().path)
+        assertEquals("/api/v1/certifications/${Certifications.all.first().id}/reassessment-questions?attempt=1", server.takeRequest().path)
+    }
+
+    @Test fun attemptTokenAndSourceAreReadAndMalformedEnvelopeIsRejected() {
+        val body = """{"certification_id":"${Certifications.all.first().id}","questions":[
+            {"id":19,"prompt":"p","choices":{"A":"a","B":"b"},"correct_answer":"A","possible_score":1,"topic":"t","explanation":"e","source":"s"}]"""
+        server.enqueue(MockResponse().setBody(body + """, "attempt":{"mode":"fixed","groups":[],"attempt_token":"issued"}}"""))
+        val loaded = runBlocking { repository().questions(Certifications.all.first().id) } as ReassessmentQuestionsOutcome.Loaded
+        assertEquals("issued", loaded.attempt?.token)
+        assertEquals("s", loaded.questions.single().question.source)
+        server.enqueue(MockResponse().setBody(body + """, "attempt":{"mode":"fixed","groups":[]}}"""))
+        assertTrue(runBlocking { repository().questions(Certifications.all.first().id) } is ReassessmentQuestionsOutcome.Failure)
+    }
+
+    @Test fun previewAndCommitSendSameIssuedTokenAndAnswers() {
+        val issued = input.copy(attempt = AssessmentAttempt("fixed", emptyList(), "issued-token"))
+        enqueue(response("reassessment_preview"))
+        runBlocking { repository().preview(issued) }
+        val first = ApiJson.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject.getValue("assessment_results")
+        enqueue(response("reassessed"))
+        runBlocking { repository().commit(issued.copy(previewToken = "signed-test-preview"), revised) }
+        val second = ApiJson.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject.getValue("assessment_results")
+        assertEquals(first, second)
+        assertEquals("issued-token", first.jsonObject.getValue("attempt_token").jsonPrimitive.content)
     }
 
     @Test fun missingRouteNeedsAServerUpdateAndOtherFailuresStayFailures() {
         enqueueError(404, "NOT_FOUND", "API route not found")
-        assertEquals(ReassessmentQuestionsOutcome.ServerNeedsUpdate, runBlocking { repository().questions(CERTIFICATION_ID) })
-        enqueueError(404, "NOT_FOUND", "Unsupported certification_id: $CERTIFICATION_ID")
+        assertEquals(ReassessmentQuestionsOutcome.ServerNeedsUpdate, runBlocking { repository().questions(Certifications.all.first().id) })
+        enqueueError(404, "NOT_FOUND", "Unsupported certification_id: ${Certifications.all.first().id}")
         assertEquals(ReassessmentQuestionsOutcome.Failure(ApiError.UnknownFailure(status = 404, rawDiagnostic = null)),
-            runBlocking { repository().questions(CERTIFICATION_ID) })
+            runBlocking { repository().questions(Certifications.all.first().id) })
         server.enqueue(MockResponse().setResponseCode(500))
-        val failed = runBlocking { repository().questions(CERTIFICATION_ID) } as ReassessmentQuestionsOutcome.Failure
+        val failed = runBlocking { repository().questions(Certifications.all.first().id) } as ReassessmentQuestionsOutcome.Failure
         assertTrue(failed.error is ApiError.ServerFailure)
-        server.enqueue(MockResponse().setBody("""{"certification_id":"$CERTIFICATION_ID","questions":[
+        server.enqueue(MockResponse().setBody("""{"certification_id":"${Certifications.all.first().id}","questions":[
             {"id":19,"prompt":"p","choices":{"A":"a","B":"b"},"correct_answer":"A","possible_score":1,"topic":"스프레드시트 기본"}]}"""))
-        val missing = runBlocking { repository().questions(CERTIFICATION_ID) } as ReassessmentQuestionsOutcome.Failure
+        val missing = runBlocking { repository().questions(Certifications.all.first().id) } as ReassessmentQuestionsOutcome.Failure
         assertTrue(missing.error is ApiError.InvalidResponse)
     }
 
@@ -170,5 +194,33 @@ class LiveReassessmentRepositoryTest {
         val outcome = runBlocking { repository().preview(fixture.input(demo = true)) } as ReassessmentOutcome.Failure
         assertTrue(outcome.error is ApiError.InvalidInput)
         assertEquals(0, server.requestCount)
+    }
+    /** Redirects, retry-eligible statuses and a drop after sending: preview and update each reach the server once. */
+    @Test fun redirectsRetryableStatusesAndDroppedConnectionsAreNeverReplayed() {
+        val calls = mapOf<String, suspend (ReassessmentRepository) -> ReassessmentOutcome>(
+            "preview" to { it.preview(input) },
+            "commit" to { it.commit(input.copy(previewToken = "signed-test-preview"), revised) },
+        )
+        for ((name, call) in calls) for (index in 0 until 5) {
+            val isolated = MockWebServer().apply { start() }
+            try {
+                val elsewhere = isolated.url("/api/v1/schedules/adjust")
+                isolated.enqueue(listOf(
+                    MockResponse().setResponseCode(307).setHeader("Location", elsewhere),
+                    MockResponse().setResponseCode(308).setHeader("Location", elsewhere),
+                    MockResponse().setResponseCode(408).setHeader("Retry-After", "0"),
+                    MockResponse().setResponseCode(503).setHeader("Retry-After", "0"),
+                    MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST),
+                )[index])
+                // A replay would take this answer instead of ending the call.
+                isolated.enqueue(MockResponse().setBody("{}"))
+                val outcome = runBlocking { call(LiveReassessmentRepository(isolated.url("/api/v1").toString())) }
+                assertTrue("$name $index -> $outcome", outcome is ReassessmentOutcome.Failure)
+                assertEquals("$name $index", 1, isolated.requestCount)
+                assertEquals("POST", isolated.takeRequest().method)
+            } finally {
+                isolated.shutdown()
+            }
+        }
     }
 }

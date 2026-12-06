@@ -13,9 +13,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
-import okio.BufferedSink
 import java.time.Duration
 
 /**
@@ -179,20 +177,15 @@ class LiveAdjustmentRepository(
         val matches = list.plans.filter { it.scheduleCsvFile == file }
         if (matches.isEmpty()) return ReloadOutcome.Missing
         if (matches.size > 1) return ReloadOutcome.Failure(ApiError.InvalidResponse("duplicate schedule_csv_file"))
-        val rows = matches.single().schedules
+        val stored = matches.single()
+        val rows = stored.schedules
         scheduleRowProblem(rows)?.let { return ReloadOutcome.Failure(ApiError.InvalidResponse(it)) }
-        return ReloadOutcome.Loaded(rows)
-    }
-
-    /**
-     * Stops OkHttp from replaying the adjustment by itself (408/503 `Retry-After: 0` follow-ups,
-     * redirects, recovery after sending); only an explicit retry may send it again.
-     */
-    private class OneShotBody(private val delegate: RequestBody) : RequestBody() {
-        override fun contentType() = delegate.contentType()
-        override fun contentLength() = delegate.contentLength()
-        override fun writeTo(sink: BufferedSink) = delegate.writeTo(sink)
-        override fun isOneShot() = true
+        if ((stored.examDate == null) != (stored.availabilitySnapshot == null) ||
+            (stored.examDate != null && (WireDateTime.parseOrNull(stored.examDate) == null ||
+                stored.availabilitySnapshot?.let { AvailabilityWire.context(it) } == null))) {
+            return ReloadOutcome.Failure(ApiError.InvalidResponse("invalid stored plan context"))
+        }
+        return ReloadOutcome.Loaded(rows, stored.examDate, stored.availabilitySnapshot)
     }
 
     companion object {

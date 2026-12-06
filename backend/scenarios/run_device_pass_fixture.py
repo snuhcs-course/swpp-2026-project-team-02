@@ -14,6 +14,7 @@ import api_server
 import api_service
 from assessment_service import get_reassessment_questions
 from license_planner.models import StudyBlock, ToolTrace
+from license_planner.catalog import get_certification
 from schedule_adjuster import reassessment_agent, reassessment_preview
 from test_support.admission import roomy_admission
 from test_support.fixed_live_e2e_server import WIRE_FORMAT, parse_wire_minute, running_server
@@ -29,7 +30,13 @@ def fixture_rows(case: str, now: datetime, topics: list[str], second_plan: bool)
     def at(day: int, hour: int, minute: int = 0):
         return today + timedelta(days=day, hours=hour, minutes=minute)
 
-    if case == "calendar":
+    if case == "professional-exam":
+        study = [(at(day, 19), 90, topics[0]) for day in range(1, 7)]
+        duration = 90 // (len(topics) - 1)
+        study.extend((at(7, 19) + timedelta(minutes=duration * index), duration, topic)
+                     for index, topic in enumerate(topics[1:]))
+        external = None
+    elif case == "calendar":
         sessions = ([(0, 19, 0, 60), (1, 19, 0, 30)] if second_plan else
                     [(0, 19, 0, 60), (1, 18, 0, 30), (1, 19, 30, 30)])
         study = [(at(day, hour, minute), duration, topics[index])
@@ -88,9 +95,12 @@ class DevicePassReassessmentAgent(ScriptedReassessmentAgent):
 
 @contextmanager
 def device_pass_server(case: str, now: datetime, *, port: int = 0,
-                       request_log: Path | None = None, preview_ttl: int = 900):
-    topics = sorted({question["topic"] for question in
-                     get_reassessment_questions(CERTIFICATION_ID)["questions"]})
+                       request_log: Path | None = None, preview_ttl: int = 900,
+                       certification_id: str = CERTIFICATION_ID):
+    actual_topics = {question["topic"] for question in get_reassessment_questions(certification_id)["questions"]}
+    topics = list(get_certification(certification_id).topics) if case == "professional-exam" else sorted(actual_topics)
+    if set(topics) != actual_topics:
+        raise ValueError("fixture topics do not match reassessment questions")
     original_create = api_server.create_study_plan
     original_adjust = api_server.adjust_schedule
     creation_lock = Lock()
@@ -101,6 +111,8 @@ def device_pass_server(case: str, now: datetime, *, port: int = 0,
 
         def create_plan(payload, store, **options):
             # Preserve the app's ordinary creation response and per-device ownership.
+            if case == "professional-exam" and payload.get("certification_id") != certification_id:
+                raise ValueError("certification_id does not match the fixture")
             with creation_lock:
                 owner_plans = created.setdefault(store.directory, [])
                 blocks, busy = fixture_rows(case, now, topics, len(owner_plans) % 2 == 1)
@@ -143,7 +155,8 @@ def device_pass_server(case: str, now: datetime, *, port: int = 0,
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("case", choices=("calendar", "reassessment"))
+    parser.add_argument("case", choices=("calendar", "reassessment", "professional-exam"))
+    parser.add_argument("--certification-id", default=CERTIFICATION_ID)
     parser.add_argument("--now", type=parse_wire_minute, required=True)
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--request-log", type=Path)
@@ -151,8 +164,10 @@ def main() -> None:
     args = parser.parse_args()
     if args.preview_ttl < 1:
         parser.error("--preview-ttl must be at least one second")
+    if args.case == "professional-exam" and args.certification_id not in ("real_estate_agent_first_exam", "housing_manager_assistant_first_exam"):
+        parser.error("professional-exam requires a supported professional certification")
     with device_pass_server(args.case, args.now, port=args.port, request_log=args.request_log,
-                            preview_ttl=args.preview_ttl) as server:
+                            preview_ttl=args.preview_ttl, certification_id=args.certification_id) as server:
         print(f"API: {server.api_base_url}\nTemporary storage: {server.storage_dir}", flush=True)
         if args.case == "calendar":
             print(f"Arm the second plan's next batch with: touch "

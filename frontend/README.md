@@ -3,6 +3,9 @@
 Android app for the License Planner MVP (Kotlin, Jetpack Compose, single `:app`
 module, minSdk 26, target SDK 36).
 
+Live supports 컴퓨터활용능력 2급 필기, 공인중개사 1차 and 주택관리사보 1차.
+Demo supports 컴퓨터활용능력 2급 필기.
+
 **Shared visual style.** Information screens use a light gray background and
 white 20dp cards without decorative borders (the selected soft-card style).
 Selection, validation and conflict outlines retain their semantic roles. Shared
@@ -188,6 +191,29 @@ proposal on the calendar and saves it with 적용하기. Demo plans keep the
 previous remaining-study screen. Each session the server places again takes a new
 ID, so the credited minutes of the sessions it replaces stay in progress as carried
 minutes.
+
+공부 시간 바꾸기 on a live plan's detail changes the plan's weekly study times
+(demo plans do not offer it). The editor opens with the plan's current times in
+the half-hour grid, with 분 단위로 직접 입력하기 for exact minutes, and names
+weeks that have their own times: those keep them and are sent back unchanged.
+Only future sessions that no longer lie inside one effective window and still
+have remaining study are placed again, each with its remaining minutes; done,
+past, started and still-fitting sessions stay where they are, and added study
+time is not filled (use 남은 진행도로 일정 다시 짜기 for that). When none is
+affected the new times are saved at once with one `batch`; otherwise
+`remaining_preview` carries the new `weekly_availability` and
+`availability_overrides`, the calendar shows the unsaved proposal, and 적용하기
+saves the times and placements together. Before either request the app compares
+the stored rows, exam date and study times with its own copy; a difference
+requires 다시 불러오기 and sends nothing. A returned `availability_snapshot` that
+is missing or differs from the sent times is an invalid response: the old times
+stay until the plan is reloaded. After a successful save the plan's stored times
+are the new ones, so later adjustment, remaining-study and reassessment requests
+send them. 다시 불러오기 adopts the server's stored exam date and study times
+together with its rows, which also closes the gap after a timed-out exam-date
+change. A readback without them keeps the local ones only when no exam-date or
+study-time change had an uncertain outcome; otherwise the plan must be recreated.
+The change adds no evaluator telemetry event.
 
 `+` → 오늘의 일정 lists today's exam dates and entries; a study session's slider
 (or 못 했어요 / 일부 / 다 했어요) records its progress on release through the same
@@ -723,7 +749,10 @@ with those values in the two configured fields. The tester reviews and submits
 the form there; the app submits and records nothing. If no app can open the
 form, the same details are shown as selectable text with `정보 복사`. Alpha and
 verification builds have no `문제 신고`; Alpha problems go on the observer
-sheet. A Beta build looks like this:
+sheet. The events, report query and export checks, including the automatic-move
+and remaining-study measurements, are described in
+[`docs/evaluator-telemetry-runbook.md`](../docs/evaluator-telemetry-runbook.md).
+A Beta build looks like this:
 
 ```bash
 ./gradlew assembleLiveEvaluator \
@@ -1139,8 +1168,9 @@ nothing fits, the app reports it and keeps the plan and the selected session.
 Submitting the same session again is disabled (다른 일정을 선택해 주세요),
 because it would give the same result. Choosing a different study session
 allows a new attempt, and 목록으로 and 새 계획 만들기 are offered. The plan's
-own windows never change; a new plan can use different study times. Nothing is
-sent to a server; the moved rows are saved on the device like any other change.
+own windows do not change in an adjustment; a demo plan keeps them, and a live plan
+changes them only through 공부 시간 바꾸기. Nothing is sent to a server; the moved
+rows are saved on the device like any other change.
 
 **Chosen time (시간 직접 옮기기).** Next to 선택한 일정 조정하기, the
 adjustment screen offers a separate 시간 직접 옮기기 for the selected study
@@ -1781,7 +1811,7 @@ behavior still need the manual live and emulator checks above.
 Fixed inputs for repeatable plan-quality and performance checks. Use the APKs
 from `assembleDemoDebug`/`assembleLiveDebug` (or CI's `android-debug-apks`
 artifact), and record the APK SHA-256 and the backend commit with each result.
-Both cases choose 기본 기능은 알아요 and answer every example question
+Both cases choose 기본 내용은 알아요 and answer every example question
 correctly, with preparation starting 2026-10-19. The demo results below were
 observed on 2026-10-17 with the earlier five-question build (answers B, B, A, A,
 C) and the earlier demo workload rule; the 18-question bank has more topics and
@@ -2047,6 +2077,42 @@ again. The preview shows a factual summary of the progress supplied to the agent
 unverified model prose is not rendered as a mastery assessment. The backend in
 this checkout implements both endpoints. Live requires deploying that version;
 older servers show **서버 업데이트가 필요해요** and never substitute demo questions.
+
+## Adding a certification
+
+The certificate step, copy, topic labels and demo data all come from one local
+catalog, so a new exam needs these steps (no screen edits):
+
+1. **Catalog entry.** Add a `Certification` to `Certifications.all` in
+   `domain/Certifications.kt`: `id` (the backend's certification ID), `name`,
+   card copy (`cardOverline`, `cardBody`, `cardSymbol`), exam copy
+   (`examDateLabel`, `scopeNote`, `examInfoTitle`, `examInfo`, `planScopePrefix`),
+   the level step (`levelPrompt` and one `selfAssessments` sentence per
+   `CurrentLevel`; the sentence is sent in the plan request), and `exportSuffix`
+   (end of the calendar description's plan line; the export-line regex reads
+   every catalog suffix, so keep it distinct).
+2. **Topic map.** Fill `topics` (`CertificationTopics`): `byQuestionId` maps the
+   bank's onboarding question IDs to local topic labels (add label constants to
+   `LocalTopics` if needed) and `order` lists the labels, ending with
+   `LocalTopics.UNCLASSIFIED`. Question IDs that are not listed show as
+   unclassified. The labels are display assumptions, never sent to the server.
+3. **Demo fixtures** (demo flavor). Add the onboarding questions to
+   `DemoQuestionFixture.byCertification` and the reassessment questions to
+   `DemoReassessmentFixture.byCertification`, both keyed by the same ID. An ID
+   without an entry fails to load with a configuration error; demo never falls
+   back to another certification's questions.
+4. **Support note.** Update `Certifications.supportNote`, the line under the
+   certificate step's list.
+5. **Backend.** Add the plan catalog entry, selector entry, question bank and
+   bank mapping, and run the catalog consistency test, following "자격증 추가와
+   확장" in [`backend/DEVELOPER_GUIDE.md`](../backend/DEVELOPER_GUIDE.md).
+   Enable the selector entry only when the backend is ready.
+
+IDs outside the catalog are rejected: a stored draft or plan with one is not
+restored, and a plan request for one is not built (the form stays incomplete).
+Selecting a different certification clears the loaded questions and answers but
+keeps dates, level and study windows. Add JVM tests for the new topic map and
+fixtures, and run both flavors' unit tests, builds and lints (see Checks).
 
 ## Known limitations
 

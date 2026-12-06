@@ -28,10 +28,15 @@ object CalendarExport {
      * One event per study row across all weeks, earliest first, or null when any study row has a
      * duplicate ID, an unparseable timestamp or an end not after its start: then nothing is exported.
      */
-    fun events(rows: List<ScheduleRow>, planOrdinal: Int, isDemo: Boolean): List<CalendarEvent>? {
+    fun events(
+        rows: List<ScheduleRow>,
+        planOrdinal: Int,
+        isDemo: Boolean,
+        certificationId: String,
+    ): List<CalendarEvent>? {
         val study = studyRows(rows)
         if (study.map { it.scheduleId }.toSet().size != study.size) return null
-        val description = description(planOrdinal, isDemo)
+        val description = description(planOrdinal, isDemo, certificationId)
         val timed = study.map { row ->
             val start = WireDateTime.parseOrNull(row.startDate) ?: return null
             val end = WireDateTime.parseOrNull(row.endDate) ?: return null
@@ -44,16 +49,23 @@ object CalendarExport {
 
     private const val DESCRIPTION_FIRST_LINE = "License Planner에서 내보낸 공부 일정이에요."
     private const val DESCRIPTION_PLAN_PREFIX = "계획 "
-    private const val DESCRIPTION_PLAN_SUFFIX = " · $CERTIFICATION_NAME 필기"
     private const val DESCRIPTION_COPY_WARNING = "앱에서 계획을 조정해도 이 일정은 바뀌지 않아요."
     private const val DESCRIPTION_DEMO_LINE = "로컬 시연 계산: 데모 플래너가 기기 안에서 만든 일정이에요."
+
+    /** Accepts the plan line of any catalog certification, so events exported earlier still match. */
     private val exportedPlanLine = Regex(
-        Regex.escape(DESCRIPTION_PLAN_PREFIX) + "[1-9][0-9]*" + Regex.escape(DESCRIPTION_PLAN_SUFFIX),
+        Regex.escape(DESCRIPTION_PLAN_PREFIX) + "[1-9][0-9]*" +
+            "(?:" + Certifications.all.joinToString("|") { Regex.escape(it.exportSuffix) } + ")",
     )
 
-    fun description(planOrdinal: Int, isDemo: Boolean): String = buildString {
+    fun description(
+        planOrdinal: Int,
+        isDemo: Boolean,
+        certificationId: String,
+    ): String = buildString {
         append(DESCRIPTION_FIRST_LINE).append('\n')
-        append(DESCRIPTION_PLAN_PREFIX).append(planOrdinal).append(DESCRIPTION_PLAN_SUFFIX).append('\n')
+        append(DESCRIPTION_PLAN_PREFIX).append(planOrdinal)
+            .append(Certifications.byId(certificationId)?.exportSuffix.orEmpty()).append('\n')
         append(DESCRIPTION_COPY_WARNING)
         if (isDemo) append('\n').append(DESCRIPTION_DEMO_LINE)
     }

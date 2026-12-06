@@ -295,6 +295,79 @@ class ReassessmentApiTests(unittest.TestCase):
             self.assert_invalid(payload | {"commit": True, "previewed_schedules": preview["schedules"], "preview_token": preview["preview_token"]},
                                 "REASSESSMENT_PREVIEW_EXPIRED")
 
+    def test_issued_attempt_survives_bank_edits_and_binds_confirmation(self):
+        status, issued = self.call(QUESTIONS_PATH + "?attempt=1")
+        self.assertEqual(status, 200, issued)
+        self.assertEqual(issued["attempt"]["mode"], "fixed")
+        payload = self.payload()
+        payload["assessment_results"]["attempt_token"] = issued["attempt"]["attempt_token"]
+        second_token = self.call(QUESTIONS_PATH + "?attempt=1")[1]["attempt"]["attempt_token"]
+        document = level_2_bank()
+        record = next(q for q in document["questions"] if q["id"] == self.questions[0]["id"])
+        record["prompt"] += " 수정"
+        with temporary_question_bank(document) as bank_path:
+            before = self.files()
+            status, preview = self.call("/schedules/adjust", payload)
+            self.assertEqual(status, 200, preview)
+            self.assertEqual(self.files(), before)
+            commit = payload | {"commit": True, "previewed_schedules": preview["schedules"],
+                                "preview_token": preview["preview_token"]}
+            other = copy.deepcopy(commit)
+            other["assessment_results"]["attempt_token"] = second_token
+            self.assert_invalid(other, "REASSESSMENT_PREVIEW_EXPIRED")
+            record["prompt"] += " 다시 수정"
+            bank_path.write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
+            status, saved = self.call("/schedules/adjust", commit)
+            self.assertEqual(status, 200, saved)
+            self.assertEqual(saved["schedules"], preview["schedules"])
+
+    def test_issued_attempt_rejects_invalid_answers_before_provider(self):
+        token = self.call(QUESTIONS_PATH + "?attempt=1")[1]["attempt"]["attempt_token"]
+        payload = self.payload()
+        payload["assessment_results"]["attempt_token"] = token
+        for kind in ("missing", "duplicate", "content", "token"):
+            bad = copy.deepcopy(payload)
+            assessment = bad["assessment_results"]
+            if kind == "missing": assessment["results"].pop()
+            elif kind == "duplicate": assessment["results"].append(assessment["results"][0])
+            elif kind == "content": assessment["results"][0]["question"] += " 수정"
+            else: assessment["attempt_token"] = "invalid"
+            with self.subTest(kind=kind), patch.object(api_service, "ReassessmentAgent", self.forbidden):
+                self.assert_invalid(bad)
+
+    def test_adaptive_attempt_rejects_unselected_and_binds_followup_answer(self):
+        cert = "real_estate_agent_first_exam"
+        issued = self.call(f"/certifications/{cert}/reassessment-questions?attempt=1")[1]
+        groups = issued["attempt"]["groups"]
+        self.assertEqual(len(groups), 6)
+        selected = {g["anchor_id"] for g in groups} | {g["easier_id"] for g in groups}
+        answers = [{"problem_id": q["id"], "question": q["prompt"], "choices": q["choices"] | {"UNKNOWN": "모르겠음"},
+                    "correct_answer": q["correct_answer"], "possible_score": q["possible_score"],
+                    "user_answer": "UNKNOWN", "is_correct": False} for q in issued["questions"] if q["id"] in selected]
+        topic = issued["questions"][0]["topic"]
+        rows = copy.deepcopy(ROWS)
+        for row in rows:
+            if row["schedule_id"].startswith("study-"): row["topic"] = topic
+        plan = self.store.create(render_schedule_csv(parse_schedule_rows(rows)), datetime(2026, 12, 10),
+                                 preparation_start=datetime(2026, 12, 1), availability=self.context, certification_id=cert)
+        payload = self.payload(schedule_csv_file=plan, schedules=rows, assessment_results={"certification_id": cert,
+            "results": answers, "attempt_token": issued["attempt"]["attempt_token"]})
+        extra = next(q for q in issued["questions"] if q["id"] == groups[0]["harder_id"])
+        bad = copy.deepcopy(payload)
+        bad["assessment_results"]["results"].append({"problem_id": extra["id"], "question": extra["prompt"],
+            "choices": extra["choices"] | {"UNKNOWN": "모르겠음"}, "correct_answer": extra["correct_answer"],
+            "possible_score": extra["possible_score"], "user_answer": "UNKNOWN", "is_correct": False})
+        with patch.object(api_service, "ReassessmentAgent", self.forbidden):
+            self.assert_invalid(bad)
+        status, preview = self.call("/schedules/adjust", payload)
+        self.assertEqual(status, 200, preview)
+        commit = copy.deepcopy(payload) | {"commit": True, "previewed_schedules": preview["schedules"],
+                                           "preview_token": preview["preview_token"]}
+        followup = next(item for item in commit["assessment_results"]["results"] if item["problem_id"] == groups[0]["easier_id"])
+        followup.update(user_answer=followup["correct_answer"], is_correct=True)
+        with patch.object(api_service, "ReassessmentAgent", self.forbidden):
+            self.assert_invalid(commit, "REASSESSMENT_PREVIEW_EXPIRED")
+
     def test_correct_answers_and_reversed_result_order(self):
         payload = self.payload()
         for item in payload["assessment_results"]["results"]:
@@ -315,6 +388,14 @@ class ReassessmentApiTests(unittest.TestCase):
 
     def test_stale_client_rows(self):
         payload = self.payload()
+        payload["schedules"][0]["topic"] = "changed"
+        payload["exam_date"] = "2026/12/11/00/00"
+        self.assert_invalid(payload, "PLAN_CONFLICT", 409)
+
+    def test_stale_client_rows_precede_missing_context(self):
+        legacy = self.store.create(self.csv, datetime(2026, 12, 10))
+        payload = self.payload(schedule_csv_file=legacy)
+        self.assert_invalid(payload)
         payload["schedules"][0]["topic"] = "changed"
         self.assert_invalid(payload, "PLAN_CONFLICT", 409)
 

@@ -48,6 +48,32 @@ def as_rows(schedule):
 
 
 class RemainingPlacementTests(unittest.TestCase):
+    def test_preview_groups_consecutive_remainders_to_avoid_stranding_a_short_source(self):
+        schedule = entries([
+            row("study-1", "2026/11/15/09/00", "2026/11/15/09/30", "함수"),
+            row("study-2", "2026/11/15/09/30", "2026/11/15/10/05", "차트"),
+            row("study-3", "2026/11/15/10/05", "2026/11/15/10/40", "서식"),
+            row("study-4", "2026/11/15/10/40", "2026/11/15/11/00", "매크로"),
+        ])
+        availability = parse_availability_context({"weekly_availability": {
+            "monday": [{"start": "18:00", "duration_minutes": 100}],
+            "tuesday": [{"start": "18:00", "duration_minutes": 60}],
+        }})
+        now = datetime(2026, 11, 16, 17)
+        candidate, placements = preview_remaining_placements(
+            schedule, tuple(zip(schedule, (28, 35, 35, 20))), availability=availability,
+            preparation_start=datetime(2026, 11, 15), exam_date=datetime(2026, 11, 18),
+            replan_from=now, now=now, first_new_study_id=5)
+
+        self.assertEqual([item.source_schedule_id for item in placements],
+                         ["study-1", "study-2", "study-3", "study-4"])
+        self.assertEqual(as_rows(candidate), {
+            "study-5": ("2026/11/16/18/00", "2026/11/16/18/28", "함수"),
+            "study-6": ("2026/11/16/18/28", "2026/11/16/19/03", "차트"),
+            "study-7": ("2026/11/17/18/00", "2026/11/17/18/35", "서식"),
+            "study-8": ("2026/11/17/18/35", "2026/11/17/18/55", "매크로"),
+        })
+
     def test_shared_remaining_study_cases(self):
         fixture = Path(__file__).with_name("fixtures") / "remaining_study_parity.json"
         cases = json.loads(fixture.read_text(encoding="utf-8"))["cases"]

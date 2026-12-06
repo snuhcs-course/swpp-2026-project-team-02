@@ -26,7 +26,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.swpp.licenseplanner.domain.CERTIFICATION_NAME
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.PlanGrouping
 import com.swpp.licenseplanner.domain.SessionPlan
 import com.swpp.licenseplanner.domain.WireDateTime
@@ -66,7 +66,7 @@ internal fun GeneratedPlanSummaryScreen(plan: SessionPlan, onBack: () -> Unit, o
             SummaryCard {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     CertificateIcon()
-                    Text(CERTIFICATION_NAME, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = CreationInk)
+                    Text(Certifications.nameFor(plan.original.certificationId), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = CreationInk)
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     SummaryValue("준비 시작", date(plan.original.preparationStart), Modifier.weight(1f))

@@ -1301,6 +1301,41 @@ class BatchEditTests(unittest.TestCase):
             self.assertEqual(result["error"]["message"], api_service.MISSING_BATCH_CONTEXT)
             self.assertEqual(self.readback(legacy)["schedule_csv_file"], legacy)
 
+    def test_stale_revision_precedes_missing_context_in_every_revisioned_mode(self):
+        legacy = self.store.create(render_schedule_csv(parse_schedule_rows(BATCH_ROWS)), MANUAL_EXAM)
+        remaining = {"sources": [{"schedule_id": "study-3", "remaining_minutes": 30}],
+                     "replan_from": "2026/11/20/12/00", "first_new_study_id": "study-10"}
+        requests = (("batch", api_service.MISSING_BATCH_CONTEXT,
+                     {"moves": [{"schedule_id": "study-3", "new_start_date": "2026/11/25/20/00"}]}),
+                    ("remaining_preview", api_service.MISSING_STORED_CONTEXT, remaining),
+                    ("automatic_preview", api_service.MISSING_BATCH_CONTEXT, {"schedule_id": "study-3"}))
+        foreign = owner_store(self.plan_root, OTHER_DEVICE_TOKEN).create(
+            render_schedule_csv(parse_schedule_rows(BATCH_ROWS)), MANUAL_EXAM,
+            preparation_start=MANUAL_PREPARATION, availability=self.context)
+        self.before = self.files()
+        for mode, message, fields in requests:
+            with self.subTest(mode=mode):
+                payload = {"mode": mode, "schedule_csv_file": legacy,
+                           "base_revision": self.readback(legacy)["revision"], **fields}
+                result = self.assert_rejected(payload, 422, "INVALID_INPUT")
+                self.assertEqual(result["error"]["message"], message)
+                self.assert_rejected({**payload, "base_revision": "0" * 64}, 409, "PLAN_CONFLICT")
+                self.assert_rejected({**payload, "schedule_csv_file": foreign}, 404, "PLAN_NOT_FOUND")
+
+    def test_stale_rows_precede_missing_context_in_legacy_remaining_mode(self):
+        legacy = self.store.create(render_schedule_csv(parse_schedule_rows(BATCH_ROWS)), MANUAL_EXAM)
+        self.before = self.files()
+        payload = {"mode": "remaining", "schedule_csv_file": legacy, "schedules": copy.deepcopy(BATCH_ROWS),
+                   "weekly_availability": _every_day(150), "availability_overrides": {},
+                   "preparation_start": "2026/11/16/00/00", "exam_date": "2026/12/07/00/00",
+                   "replan_from": "2026/11/20/12/00",
+                   "remaining_sessions": [{"schedule_id": "study-3", "remaining_minutes": 30,
+                                           "replacement_schedule_id": "study-3"}]}
+        result = self.assert_rejected(payload, 422, "INVALID_INPUT")
+        self.assertEqual(result["error"]["message"], api_service.MISSING_STORED_CONTEXT)
+        payload["schedules"][1]["topic"] = "changed"
+        self.assert_rejected(payload, 409, "PLAN_CONFLICT")
+
     def test_item_rejection_names_the_failing_row(self):
         moves = [{"schedule_id": "study-3", "new_start_date": "2026/11/25/20/00"},
                  {"schedule_id": "study-4", "new_start_date": "2026/11/28/19/30"}]

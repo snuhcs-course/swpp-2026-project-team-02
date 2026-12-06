@@ -8,7 +8,7 @@ import com.swpp.licenseplanner.data.model.AssessmentResults
 import com.swpp.licenseplanner.data.model.ScheduleRow
 import com.swpp.licenseplanner.data.model.StudyPlanRequest
 import com.swpp.licenseplanner.data.model.StudyPlanResponse
-import com.swpp.licenseplanner.domain.CERTIFICATION_ID
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.ManualMoveRejection
 import com.swpp.licenseplanner.domain.PlanRecovery
 import com.swpp.licenseplanner.domain.SessionPlan
@@ -28,8 +28,8 @@ import org.junit.Test
 
 class CalendarMoveTest {
     private val request = StudyPlanRequest(
-        CERTIFICATION_ID, "2026/11/20/00/00", "2026/12/05/00/00", "beginner",
-        AssessmentResults(CERTIFICATION_ID, emptyList()), 1, emptyMap(),
+        Certifications.all.first().id, "2026/11/20/00/00", "2026/12/05/00/00", "beginner",
+        AssessmentResults(Certifications.all.first().id, emptyList()), 1, emptyMap(),
     )
     private val rows = listOf(
         ScheduleRow("study-1", "2026/11/27/18/00", "2026/11/27/19/00", "함수"),

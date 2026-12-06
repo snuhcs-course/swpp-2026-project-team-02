@@ -105,7 +105,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.swpp.licenseplanner.domain.SessionPlan
 import com.swpp.licenseplanner.domain.WireDateTime
-import com.swpp.licenseplanner.domain.CERTIFICATION_NAME
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.ui.AdjustmentSelection
 import com.swpp.licenseplanner.ui.PlanConflictNotice
 import com.swpp.licenseplanner.ui.PlanStorage
@@ -166,6 +166,8 @@ internal fun HomeScreen(
     onMoveRecheck: () -> Unit = {},
     onMoveRetry: () -> Unit = {},
     onMoveCancel: () -> Unit = {},
+    /** The learner closed the move editor, whether or not a time was sent. */
+    onMoveClosed: () -> Unit = {},
     /** Returns to a session's detail after a move opened from its conflict notice ends. */
     onReturnToSession: (ordinal: Int, scheduleId: String) -> Unit = { _, _ -> },
     onReturnToPlan: (routes: List<String>) -> Unit = {},
@@ -360,6 +362,7 @@ internal fun HomeScreen(
     }
     fun closeMove() {
         if (move.submission != null) onMoveCancel()
+        onMoveClosed()
         finishMove(move.draft)
     }
     // Only explicit browsing abandons a proposal. Guided time review below deliberately
@@ -628,7 +631,7 @@ internal fun HomeScreen(
     if (calendar.todayOpen && storage in setOf(PlanStorage.Ready, PlanStorage.Saving, PlanStorage.SaveFailure) && onQuickReport != null) {
         val todayEntries = todayCalendarEntries(entries, today)
         val todayExams = activePlans.filter { WireDateTime.parseOrNull(it.original.examDate)?.toLocalDate() == today }
-            .map { "$CERTIFICATION_NAME ${it.displayName}" }
+            .map { "${Certifications.nameFor(it.original.certificationId)} ${it.displayName}" }
         TodaySessionsDialog(today, todayEntries, todayExams, canReport,
             planName = { plansByOrdinal[it]?.displayName ?: "계획 $it" },
             percentFor = { ordinal, id -> plansByOrdinal[ordinal]?.checkInFor(id)?.percent },

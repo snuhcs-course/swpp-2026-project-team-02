@@ -11,11 +11,12 @@ import java.time.LocalDateTime
 
 class DemoReassessmentRepositoryTest {
     private val fixture = ReassessmentFixtures
-    private val questions = DemoReassessmentFixture.questions
+    private val levelTwoId = Certifications.all.first().id
+    private val questions = DemoReassessmentFixture.byCertification.getValue(levelTwoId)
     private val answers = questions.associate { it.question.id to it.question.correctAnswer } + mapOf(19 to UNKNOWN_KEY, 25 to UNKNOWN_KEY)
     private fun input(demo: Boolean = true, replanFrom: LocalDateTime = fixture.replanFrom) =
         ReassessmentInput(fixture.plan(demo), questions, answers, replanFrom)
-    private fun repository(now: LocalDateTime = fixture.replanFrom) = DemoReassessmentRepository(questions) { now }
+    private fun repository(now: LocalDateTime = fixture.replanFrom) = DemoReassessmentRepository(mapOf(levelTwoId to questions)) { now }
 
     @Test fun bundledSetMatchesTheBankItemsWithTheirTopicsAndExplanations() {
         val bank = File(requireNotNull(System.getProperty("user.dir")))
@@ -30,8 +31,8 @@ class DemoReassessmentRepositoryTest {
             assertEquals(record.getValue("topic").jsonPrimitive.content, item.topic)
             assertEquals(record.getValue("explanation").jsonPrimitive.content, item.explanation)
         }
-        assertEquals(LocalTopics.catalogOrder.toSet() - LocalTopics.UNCLASSIFIED, questions.map { it.topic }.toSet())
-        val onboarding = DemoQuestionFixture.questions.map { it.prompt }.toSet()
+        assertEquals(LocalTopics.catalogOrder(Certifications.all.first().id).toSet() - LocalTopics.UNCLASSIFIED, questions.map { it.topic }.toSet())
+        val onboarding = DemoQuestionFixture.byCertification.getValue(levelTwoId).map { it.prompt }.toSet()
         assertTrue(questions.none { it.question.prompt in onboarding })
     }
 

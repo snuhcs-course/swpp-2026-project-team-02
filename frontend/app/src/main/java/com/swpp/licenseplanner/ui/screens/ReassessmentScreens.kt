@@ -25,7 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.swpp.licenseplanner.data.ApiError
 import com.swpp.licenseplanner.data.model.ScheduleRow
-import com.swpp.licenseplanner.domain.CERTIFICATION_NAME
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.ReassessmentPreview
 import com.swpp.licenseplanner.domain.Scoring
 import com.swpp.licenseplanner.domain.Weekday
@@ -182,7 +182,7 @@ fun ReassessmentScreen(
             SecondaryButton("계획으로 돌아가기", onClose, enabled = storage != PlanStorage.Saving)
         }
         else -> AppScreen("다시 진단하기", navIcon = NavIcon.Close, onNav = onClose) {
-            Heading("${state.source.displayName} · $CERTIFICATION_NAME")
+            Heading("${state.source.displayName} · ${Certifications.nameFor(state.source.original.certificationId)}")
             when (state) {
                 is ReassessmentState.Loading -> LoadingBlock("예시 문항을 불러오는 중이에요")
                 is ReassessmentState.LoadFailure -> {
@@ -230,10 +230,11 @@ private fun ReassessmentQuiz(
     onFinish: () -> Unit,
     onClose: () -> Unit,
 ) {
-    val index = state.index.coerceIn(0, state.questions.lastIndex)
-    val item = state.questions[index]
+    val presented = state.presented
+    val index = state.index.coerceIn(0, presented.lastIndex)
+    val item = presented[index]
     val selected = state.answers[item.question.id]
-    val isLast = index == state.questions.lastIndex
+    val isLast = index == presented.lastIndex
     CreationFrame(
         stage = CreationStage.Diagnosis,
         toolbarTitle = "자가 진단",
@@ -241,7 +242,8 @@ private fun ReassessmentQuiz(
         showStages = false,
         eyebrow = "자가 진단",
         title = "지금 실력을 다시 확인해요",
-        description = REASSESSMENT_QUIZ_LABEL + if (state.source.isDemo) " 로컬 시연 문항 · 서버나 AI를 사용하지 않아요." else "",
+        description = if (presented.any { it.question.source != null }) "처음 진단과 다른 기출 연습 문항이에요. 각 문항의 출처를 확인할 수 있어요."
+            else REASSESSMENT_QUIZ_LABEL + if (state.source.isDemo) " 로컬 시연 문항 · 서버나 AI를 사용하지 않아요." else "",
         onBack = { if (index > 0) onShowQuestion(index - 1) else onClose() },
         onClose = onClose,
         action = CreationAction(
@@ -252,14 +254,15 @@ private fun ReassessmentQuiz(
             secondary = if (index > 0) ("이전 문항" to { onShowQuestion(index - 1) }) else null,
         ),
     ) {
-        CreationCertLabel("${state.source.displayName} · $CERTIFICATION_NAME")
-        CreationQuestion(item.question, index, state.questions.size, item.topic, selected, onAnswer)
+        CreationCertLabel("${state.source.displayName} · ${Certifications.nameFor(state.source.original.certificationId)}")
+        CreationQuestion(item.question, index, presented.size, item.topic, selected, onAnswer)
     }
 }
 
 @Composable
 private fun ReassessmentResults(state: ReassessmentState.Results, storage: PlanStorage, onRetrySave: () -> Unit, onApply: () -> Unit, onClose: () -> Unit) {
-    val questions = state.questions.map { it.question }
+    val questions = state.questions.filter { state.assessmentAttempt?.mode != "adaptive" ||
+        it.question.id in state.assessmentAttempt.groups.map { group -> group.anchorId } }.map { it.question }
     val correct = questions.count { Scoring.isCorrect(it, state.answers[it.id]) }
     CreationFrame(
         stage = CreationStage.Diagnosis,
@@ -310,6 +313,7 @@ private fun ReassessmentResults(state: ReassessmentState.Results, storage: PlanS
                 QuestionResultRow(index + 1, question.prompt, Scoring.questionResult(question, state.answers.getValue(question.id)),
                     correctAnswer = "${question.correctAnswer}. ${question.answerChoices.getValue(question.correctAnswer)}",
                     explanation = item.explanation)
+                question.source?.let { Text("출처: $it", fontSize = 11.sp, color = CreationMuted) }
             }
         }
     }
@@ -331,7 +335,7 @@ private fun ReassessmentShell(
     }
     AppScreen(title, navIcon = if (onNav == null) null else NavIcon.Back, onNav = onNav ?: {},
         aboveAction = if (hasCommentStage) ({ AgentCommentButton(comment, waiting = state is ReassessmentState.Previewing) }) else null) {
-        Heading("${state.source.displayName} · $CERTIFICATION_NAME")
+        Heading("${state.source.displayName} · ${Certifications.nameFor(state.source.original.certificationId)}")
         if (state.source.isDemo) Note("로컬 시연 계산 · 서버나 AI를 사용하지 않아요.")
         content()
     }
@@ -356,7 +360,7 @@ private fun ReassessmentPreviewScreen(
             SecondaryButton("바꾸지 않기", onClose)
         },
     ) {
-        Heading("${state.source.displayName} · $CERTIFICATION_NAME")
+        Heading("${state.source.displayName} · ${Certifications.nameFor(state.source.original.certificationId)}")
         if (state.source.isDemo) Note("로컬 시연 계산 · 서버나 AI를 사용하지 않아요.")
         Text("바꿀 수 있는 남은 공부 ${preview.totalMinutes}분", style = MaterialTheme.typography.titleMedium, color = Ink)
         preview.rationale?.takeIf { it.isNotBlank() }?.let { reason ->

@@ -22,7 +22,10 @@ class CalendarExportTest {
         ScheduleRow("study-3", "2026/10/19/18/00", "2026/10/19/19/00", "함수"),
     )
 
-    private fun events(rows: List<ScheduleRow>, isDemo: Boolean = false) = CalendarExport.events(rows, planOrdinal = 2, isDemo = isDemo)
+    private val levelTwoId = Certifications.all.first().id
+
+    private fun events(rows: List<ScheduleRow>, isDemo: Boolean = false) =
+        CalendarExport.events(rows, planOrdinal = 2, isDemo = isDemo, certificationId = levelTwoId)
 
     private fun millis(text: String) = Instant.parse(text).toEpochMilli()
 
@@ -109,7 +112,7 @@ class CalendarExportTest {
         assertTrue(CalendarExport.isExportedDescription(demoExport.replace("\n", "\r\n")))
         for (ordinal in listOf(1, 9, 12, 105)) {
             for (isDemo in listOf(false, true)) {
-                assertTrue(CalendarExport.isExportedDescription(CalendarExport.description(ordinal, isDemo)))
+                assertTrue(CalendarExport.isExportedDescription(CalendarExport.description(ordinal, isDemo, levelTwoId)))
             }
         }
     }
@@ -127,5 +130,25 @@ class CalendarExportTest {
             "  $liveExport", liveExport.replace("\n", " "),
         )
         for (text in others) assertFalse(text.toString(), CalendarExport.isExportedDescription(text))
+    }
+
+    @Test
+    fun levelTwoDescriptionIsUnchanged() {
+        val id = Certifications.all.first().id
+        assertEquals(liveExport.replace("계획 3", "계획 7"), CalendarExport.description(7, isDemo = false, certificationId = id))
+        assertEquals(demoExport.replace("계획 3", "계획 7"), CalendarExport.description(7, isDemo = true, certificationId = id))
+        assertEquals(liveExport.replace("계획 3", "계획 2"), events(rows).orEmpty().first().description)
+    }
+
+    @Test
+    fun everyCatalogDescriptionIsRecognized() {
+        for (certification in Certifications.all) {
+            for (isDemo in listOf(false, true)) {
+                val text = CalendarExport.description(4, isDemo, certification.id)
+                assertTrue(text, text.contains("계획 4${certification.exportSuffix}"))
+                assertTrue(text, CalendarExport.isExportedDescription(text))
+            }
+            assertFalse(CalendarExport.isExportedDescription(liveExport.replace(Certifications.all.first().exportSuffix, certification.exportSuffix + "!")))
+        }
     }
 }

@@ -3,7 +3,9 @@ package com.swpp.licenseplanner.data
 import com.swpp.licenseplanner.data.model.ApiErrorEnvelope
 import com.swpp.licenseplanner.diagnostics.ApiOperation
 import com.swpp.licenseplanner.diagnostics.RequestOutcome
+import com.swpp.licenseplanner.diagnostics.RequestSource
 import com.swpp.licenseplanner.diagnostics.RequestTimer
+import com.swpp.licenseplanner.diagnostics.TaskSource
 import com.swpp.licenseplanner.diagnostics.TimedRequest
 import com.swpp.licenseplanner.domain.ManualMoveRejection
 import kotlinx.coroutines.CancellationException
@@ -20,7 +22,9 @@ import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.Response
+import okio.BufferedSink
 import kotlin.coroutines.resume
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -95,7 +99,7 @@ internal suspend fun <T> OkHttpClient.executeWithSafeRetry(
     onFailure: (ApiError) -> T,
     cancellable: Boolean = false,
 ): T = withContext(io) {
-    val timed = timer.begin(operation)
+    val timed = timer.begin(operation, currentCoroutineContext()[RequestSource]?.source)
     try {
         for (attempt in 0..1) {
             currentCoroutineContext().ensureActive()
@@ -147,9 +151,20 @@ private suspend fun <T> Call.awaitMappedResponse(map: (Response) -> T): Pair<T, 
     })
 }
 
+/**
+ * Stops OkHttp from replaying a mutation by itself (408/503 `Retry-After: 0` follow-ups, redirects,
+ * recovery after sending); only an explicit retry may send it again.
+ */
+internal class OneShotBody(private val delegate: RequestBody) : RequestBody() {
+    override fun contentType() = delegate.contentType()
+    override fun contentLength() = delegate.contentLength()
+    override fun writeTo(sink: BufferedSink) = delegate.writeTo(sink)
+    override fun isOneShot() = true
+}
+
 /** Starts timing [operation]; a failing timer never affects the call. */
-internal fun RequestTimer.begin(operation: ApiOperation?): TimedRequest? =
-    operation?.let { runCatching { startRequest(it) }.getOrNull() }
+internal fun RequestTimer.begin(operation: ApiOperation?, source: TaskSource? = null): TimedRequest? =
+    operation?.let { runCatching { startRequest(it, source) }.getOrNull() }
 
 /** Finishes this timing, if any; a failing timer never affects the call. */
 internal fun TimedRequest?.end(outcome: RequestOutcome) {

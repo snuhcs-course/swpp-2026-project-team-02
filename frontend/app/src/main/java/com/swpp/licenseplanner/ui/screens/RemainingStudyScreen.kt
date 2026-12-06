@@ -6,7 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import com.swpp.licenseplanner.domain.CERTIFICATION_NAME
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.StudyCheckInStatus
 import com.swpp.licenseplanner.domain.WireDateTime
 import com.swpp.licenseplanner.ui.MoveSave
@@ -63,7 +63,7 @@ fun RemainingStudyScreen(
     BackHandler(enabled = busy) {}
     BackHandler(enabled = !busy, onBack = onClose)
     AppScreen("남은 공부 다시 계획하기", navIcon = if (busy) null else NavIcon.Back, onNav = onClose) {
-        input?.let { Heading("${it.source.displayName} · $CERTIFICATION_NAME") }
+        input?.let { Heading("${it.source.displayName} · ${Certifications.nameFor(it.source.original.certificationId)}") }
         if (input?.source?.isDemo == true) Note("로컬 시연 계산 · 서버나 AI를 사용하지 않아요.")
         when (state) {
             is RemainingStudyState.Review -> {

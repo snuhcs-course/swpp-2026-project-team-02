@@ -11,6 +11,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.swpp.licenseplanner.data.model.ScheduleRow
 import com.swpp.licenseplanner.domain.CalendarExport
+import com.swpp.licenseplanner.domain.Certifications
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -181,7 +182,7 @@ class CalendarProviderIntegrationTest {
             ScheduleRow("study-1", "2031/03/10/18/00", "2031/03/10/19/00", "셀 참조"),
             ScheduleRow("external-1", "2031/03/03/09/00", "2031/03/03/10/00", CALENDAR_BUSY_TOPIC),
         )
-        val events = checkNotNull(CalendarExport.events(rows, planOrdinal = 7, isDemo = true))
+        val events = checkNotNull(CalendarExport.events(rows, planOrdinal = 7, isDemo = true, certificationId = Certifications.all.first().id))
         assertEquals(CalendarWriteOutcome.Complete(1), runBlocking { export.export(destination, events) })
 
         val before = eventCount()
@@ -229,8 +230,8 @@ class CalendarProviderIntegrationTest {
         val conflicts = com.swpp.licenseplanner.domain.CalendarConflicts.compare(targets, first.occurrences)
         assertEquals(listOf("study-1"), conflicts.matches.map { it.target.scheduleId })
         val request = com.swpp.licenseplanner.data.model.StudyPlanRequest(
-            com.swpp.licenseplanner.domain.CERTIFICATION_ID, "2031/03/03/00/00", "2031/03/31/00/00", "intermediate",
-            com.swpp.licenseplanner.data.model.AssessmentResults(com.swpp.licenseplanner.domain.CERTIFICATION_ID, emptyList()),
+            com.swpp.licenseplanner.domain.Certifications.all.first().id, "2031/03/03/00/00", "2031/03/31/00/00", "intermediate",
+            com.swpp.licenseplanner.data.model.AssessmentResults(com.swpp.licenseplanner.domain.Certifications.all.first().id, emptyList()),
             1, mapOf("monday" to listOf(com.swpp.licenseplanner.data.model.TimeWindow("18:00", durationMinutes = 120))),
         )
         val source = com.swpp.licenseplanner.domain.SessionPlan.register(1, request,
@@ -262,7 +263,7 @@ class CalendarProviderIntegrationTest {
         assertEquals(count + 1, eventCount())
         val export = AndroidCalendarExportRepository.create(context)
         val destination = (runBlocking { export.calendars() } as CalendarListOutcome.Loaded).calendars.single { it.id == calendar }
-        assertEquals(CalendarWriteOutcome.Complete(2), runBlocking { export.export(destination, checkNotNull(CalendarExport.events(rows, 1, true))) })
+        assertEquals(CalendarWriteOutcome.Complete(2), runBlocking { export.export(destination, checkNotNull(CalendarExport.events(rows, 1, true, Certifications.all.first().id))) })
         assertEquals(count + 3, eventCount())
         assertEquals(fresh, read()) // owned app copies are excluded from future comparison
     }

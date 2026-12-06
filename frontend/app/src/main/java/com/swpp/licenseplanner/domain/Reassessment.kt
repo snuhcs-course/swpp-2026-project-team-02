@@ -30,6 +30,8 @@ data class ReassessmentRecordAnswer(
     val topic: String,
     val possibleScore: Double,
     val explanation: String,
+    val source: String? = null,
+    val role: String = "baseline",
 )
 
 /** A completed reassessment kept on its plan: the day, the score and every question as it was shown. */
@@ -39,6 +41,7 @@ data class ReassessmentRecord(
     val total: Int,
     val topics: List<ReassessmentTopicScore>,
     val answers: List<ReassessmentRecordAnswer>,
+    val scoringMode: String = "fixed",
 ) {
     /** Whole-number percent of correct answers, rounded half up; 0 without questions. */
     val scorePercent: Int get() = if (total <= 0) 0 else (correct * 200 + total) / (2 * total)
@@ -228,7 +231,7 @@ object Reassessment {
     }
 
     /** Before/after minutes per topic and every changed session, from a current plan and its re-split. */
-    fun preview(current: List<ScheduleRow>, keep: Set<String>, replanFrom: LocalDateTime, revised: List<ScheduleRow>): ReassessmentPreview {
+    fun preview(certificationId: String?, current: List<ScheduleRow>, keep: Set<String>, replanFrom: LocalDateTime, revised: List<ScheduleRow>): ReassessmentPreview {
         val revisable = revisable(current, keep, replanFrom)
         val retained = revised.toSet()
         val currentIds = current.map { it.scheduleId }.toSet()
@@ -238,7 +241,7 @@ object Reassessment {
         val before = revisable.groupBy { it.topic }.mapValues { (_, rows) -> rows.sumOf { minutes(it) } }
         val afterTotals = after.groupBy { it.topic }.mapValues { (_, rows) -> rows.sumOf { minutes(it) } }
         val topics = (before.keys + afterTotals.keys).sortedWith(compareBy<String> {
-            LocalTopics.catalogOrder.indexOf(it).let { index -> if (index < 0) Int.MAX_VALUE else index }
+            LocalTopics.catalogOrder(certificationId).indexOf(it).let { index -> if (index < 0) Int.MAX_VALUE else index }
         }.thenBy { it }).map { TopicMinutes(it, before[it] ?: 0, afterTotals[it] ?: 0) }
         val sessions = replaced.map { row ->
             val start = parse(row.startDate)

@@ -107,8 +107,8 @@ private class RecoveryDemoFixture(private val scenario: Int) : AutoCloseable {
     val posts = AtomicInteger()
     val status = MutableStateFlow("미리보기에서 ‘적용하기’를 눌러 동작을 확인하세요.")
     private val attempts = AtomicInteger()
-    private val original = StudyPlanRequest(CERTIFICATION_ID, "2026/12/01/00/00", "2026/12/31/00/00", "beginner",
-        AssessmentResults(CERTIFICATION_ID, emptyList()), 7,
+    private val original = StudyPlanRequest(Certifications.all.first().id, "2026/12/01/00/00", "2026/12/31/00/00", "beginner",
+        AssessmentResults(Certifications.all.first().id, emptyList()), 7,
         Weekday.entries.associate { it.key to listOf(TimeWindow("18:00", "22:00")) })
     private val initial = (1..2).map { ordinal -> SessionPlan.register(ordinal, original,
         StudyPlanResponse(listOf(

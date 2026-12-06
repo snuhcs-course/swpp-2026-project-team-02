@@ -8,8 +8,8 @@ import java.time.LocalDate
 
 class ConflictBatchPlannerTest {
     private val day = LocalDate.of(2031, 3, 3)
-    private val request = StudyPlanRequest(CERTIFICATION_ID, "2031/03/03/00/00", "2031/03/05/00/00", "beginner",
-        AssessmentResults(CERTIFICATION_ID, emptyList()), 7,
+    private val request = StudyPlanRequest(Certifications.all.first().id, "2031/03/03/00/00", "2031/03/05/00/00", "beginner",
+        AssessmentResults(Certifications.all.first().id, emptyList()), 7,
         Weekday.entries.associate { it.key to listOf(TimeWindow("18:00", "22:00")) })
     private fun plan(ordinal: Int, rows: List<ScheduleRow> = listOf(row("same", 18, 19))) =
         SessionPlan.register(ordinal, request, StudyPlanResponse(rows), true)

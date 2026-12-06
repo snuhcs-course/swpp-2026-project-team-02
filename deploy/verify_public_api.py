@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import argparse
+from http.client import HTTPException
 import json
+import sys
 from urllib.request import urlopen
 
 
@@ -10,8 +12,10 @@ DEFAULT_BASE_URL = "https://team2.swpp-2026-b.snu.ac.kr/api/v1"
 CERTIFICATION_ID = "computer_specialist_level_2"
 
 
-def read_json(url: str, timeout: float) -> dict:
+def read_json(url: str, timeout: float, *, require_direct_response: bool = False) -> dict:
     with urlopen(url, timeout=timeout) as response:
+        if require_direct_response and response.geturl() != url:
+            raise RuntimeError("health endpoint redirected")
         if response.status != 200:
             raise RuntimeError(f"{url} returned HTTP {response.status}")
         content_type = response.headers.get_content_type()
@@ -27,12 +31,21 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-url", default=DEFAULT_BASE_URL)
     parser.add_argument("--timeout", type=float, default=10.0)
+    parser.add_argument("--health-only", action="store_true", help="Check only /health")
     args = parser.parse_args()
     base = args.base_url.rstrip("/")
 
-    health = read_json(f"{base}/health", args.timeout)
-    if health != {"status": "ok"}:
-        raise RuntimeError(f"unexpected health response: {health!r}")
+    try:
+        health = read_json(f"{base}/health", args.timeout, require_direct_response=args.health_only)
+        if health != {"status": "ok"}:
+            raise RuntimeError("unexpected health response")
+    except (HTTPException, OSError, ValueError, RuntimeError) as error:
+        print(f"FAIL: {base}/health: {error}", file=sys.stderr)
+        return 1
+
+    if args.health_only:
+        print(f"PASS: {base}/health")
+        return 0
 
     certifications = read_json(f"{base}/certifications", args.timeout)
     ids = {

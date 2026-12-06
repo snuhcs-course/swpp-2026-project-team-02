@@ -3,9 +3,6 @@ package com.swpp.licenseplanner.domain
 import com.swpp.licenseplanner.data.model.ScheduleRow
 import java.time.LocalDate
 
-const val CERTIFICATION_ID = "computer_specialist_level_2"
-const val CERTIFICATION_NAME = "컴퓨터활용능력 2급"
-
 /** Everything the input flow collects. Immutable; the ViewModel replaces it. */
 data class PlanFormState(
     val certificationId: String? = null,
@@ -14,6 +11,7 @@ data class PlanFormState(
     val level: CurrentLevel? = null,
     /** The successfully loaded question set, kept for the whole form flow. */
     val questions: List<Question> = emptyList(),
+    val attempt: AssessmentAttempt? = null,
     /** Selected choice key by question ID. */
     val answers: Map<Int, String> = emptyMap(),
     /** The recurring base week, including windows the editor does not show. */
@@ -31,7 +29,10 @@ data class PlanFormState(
     val datesError: String? get() = Validation.datesError(preparationStart, examDate)
     val preparationDays: Long?
         get() = examDate?.takeIf { datesError == null }?.let { Validation.preparationDays(preparationStart, it) }
-    val allAnswered: Boolean get() = Scoring.allAnswered(questions, answers)
+    val presentedQuestions: List<Question> get() = attempt?.presented(questions, answers) ?: questions
+    val baselineQuestions: List<Question> get() = attempt?.baseline(questions) ?: questions
+    val allAnswered: Boolean get() = Scoring.allAnswered(presentedQuestions, answers) &&
+        (attempt?.mode != "adaptive" || presentedQuestions.size == attempt.groups.size * 2)
     val availabilityError: String? get() = Validation.availabilityError(availability, availabilityOverrides)
         ?: Validation.availabilityError(availability, effectivePreferenceOverrides())
 

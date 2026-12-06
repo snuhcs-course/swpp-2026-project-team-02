@@ -16,11 +16,11 @@ import org.junit.Test
 
 class StudyCheckInTest {
     private val request = StudyPlanRequest(
-        certificationId = CERTIFICATION_ID,
+        certificationId = Certifications.all.first().id,
         preparationStart = "2026/10/05/00/00",
         examDate = "2026/11/16/00/00",
         selfAssessment = "intermediate",
-        assessmentResults = AssessmentResults(CERTIFICATION_ID, emptyList()),
+        assessmentResults = AssessmentResults(Certifications.all.first().id, emptyList()),
         studyDaysPerWeek = 1,
         weeklyAvailability = mapOf("monday" to listOf(TimeWindow("18:00", "19:00"))),
     )

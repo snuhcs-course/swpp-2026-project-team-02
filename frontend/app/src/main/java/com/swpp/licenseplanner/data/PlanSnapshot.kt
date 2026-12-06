@@ -5,8 +5,8 @@ import com.swpp.licenseplanner.data.model.QuestionDto
 import com.swpp.licenseplanner.data.model.ScheduleRow
 import com.swpp.licenseplanner.data.model.StudyPlanRequest
 import com.swpp.licenseplanner.data.model.StudyPlanResponse
-import com.swpp.licenseplanner.domain.CERTIFICATION_ID
 import com.swpp.licenseplanner.domain.CarriedWork
+import com.swpp.licenseplanner.domain.Certifications
 import com.swpp.licenseplanner.domain.CreationDraft
 import com.swpp.licenseplanner.domain.CreationStep
 import com.swpp.licenseplanner.domain.CurrentLevel
@@ -35,6 +35,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.security.MessageDigest
 import java.time.LocalDate
+import kotlin.math.roundToInt
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
@@ -149,6 +150,8 @@ internal object PlanSnapshotCodec {
                     followUps = plan.followUps.mapValues { (_, link) -> StoredFollowUp.of(link) },
                     carriedWork = plan.carriedWork.mapValues { (_, carried) -> StoredCarried(carried.topic, carried.minutes) },
                     reassessments = plan.reassessments.map { StoredReassessment.of(it) },
+                    uncertainContextEdit = plan.uncertainContextEdit,
+                    originalScoringMode = plan.originalScoringMode,
                 )
             },
             inFlightAdjustmentOrdinal = snapshot.inFlightAdjustmentOrdinal,
@@ -189,6 +192,8 @@ internal object PlanSnapshotCodec {
                 carriedWork = entry.carriedWork.orEmpty().mapValues { (_, carried) -> CarriedWork(carried.topic, carried.minutes) },
                 followUps = entry.followUps.orEmpty().mapValues { (_, link) -> link.domain },
                 reassessments = entry.reassessments.orEmpty().map { it.domain },
+                uncertainContextEdit = entry.uncertainContextEdit,
+                originalScoringMode = entry.originalScoringMode,
             ).withRestoredLegacyReports()
             plan.copy(recoveryScheduleId = entry.recoveryScheduleId?.takeIf { recovery == PlanRecovery.ReloadRequired && plan.isStudy(it) })
         }
@@ -208,6 +213,7 @@ internal object PlanSnapshotCodec {
     }
 
     private fun Entry.isValid(version: Int): Boolean {
+        if (originalScoringMode !in setOf("fixed", "adaptive")) return false
         val identityOk = if (isDemo) {
             scheduleCsvFile == null && recovery == StoredRecovery.Ready
         } else {
@@ -277,6 +283,8 @@ internal object PlanSnapshotCodec {
         @SerialName("follow_ups") val followUps: Map<String, StoredFollowUp>? = null,
         @SerialName("carried_work") val carriedWork: Map<String, StoredCarried>? = null,
         val reassessments: List<StoredReassessment>? = null,
+        @SerialName("uncertain_context_edit") val uncertainContextEdit: Boolean = false,
+        @SerialName("original_scoring_mode") val originalScoringMode: String = "fixed",
     )
 
     /** A follow-up row's link to its source; `pending` is absent once the link is confirmed. */
@@ -317,6 +325,7 @@ internal object PlanSnapshotCodec {
         val total: Int,
         val topics: List<StoredTopicScore>,
         val answers: List<StoredAnswer>,
+        @SerialName("scoring_mode") val scoringMode: String = "fixed",
     ) {
         val domain: ReassessmentRecord
             get() = ReassessmentRecord(
@@ -325,11 +334,27 @@ internal object PlanSnapshotCodec {
                 total = total,
                 topics = topics.map { ReassessmentTopicScore(it.topic, it.beforePercent, it.afterPercent) },
                 answers = answers.map { it.domain },
+                scoringMode = scoringMode,
             )
 
         fun isValid(): Boolean =
-            dateOrNull(date) != null && total == answers.size && correct == answers.count { it.result == "correct" } &&
-                topics.all { it.isValid() } && answers.all { it.isValid() }
+            dateOrNull(date) != null && scoringMode in setOf("fixed", "adaptive") &&
+                (scoringMode != "fixed" || answers.all { it.role == "baseline" }) &&
+                total == answers.count { it.role == "baseline" } &&
+                correct == answers.count { it.role == "baseline" && it.result == "correct" } &&
+                topics.all { it.isValid() } && answers.all { it.isValid() } &&
+                (scoringMode != "adaptive" || adaptiveTopicsValid())
+
+        private fun adaptiveTopicsValid(): Boolean {
+            val baseline = answers.filter { it.role == "baseline" }.groupBy { it.topic }
+            if (topics.map { it.topic }.toSet() != baseline.keys || topics.size != baseline.size) return false
+            return topics.all { topic ->
+                val items = baseline.getValue(topic.topic)
+                val possible = items.sumOf { it.possibleScore }
+                possible > 0 && topic.afterPercent == (items.filter { it.result == "correct" }
+                    .sumOf { it.possibleScore } / possible * 100).roundToInt()
+            }
+        }
 
         companion object {
             fun of(record: ReassessmentRecord) = StoredReassessment(
@@ -338,6 +363,7 @@ internal object PlanSnapshotCodec {
                 total = record.total,
                 topics = record.topics.map { StoredTopicScore(it.topic, it.beforePercent, it.afterPercent) },
                 answers = record.answers.map { StoredAnswer.of(it) },
+                scoringMode = record.scoringMode,
             )
         }
     }
@@ -363,6 +389,8 @@ internal object PlanSnapshotCodec {
         val topic: String,
         @SerialName("possible_score") val possibleScore: Double,
         val explanation: String,
+        val source: String? = null,
+        val role: String = "baseline",
     ) {
         val domain: ReassessmentRecordAnswer
             get() = ReassessmentRecordAnswer(
@@ -372,11 +400,11 @@ internal object PlanSnapshotCodec {
                     "wrong" -> ReassessmentResult.WRONG
                     else -> ReassessmentResult.UNKNOWN
                 },
-                topic, possibleScore, explanation,
+                topic, possibleScore, explanation, source, role,
             )
 
         fun isValid(): Boolean {
-            if (correctAnswer !in options || (chosen != UNKNOWN_KEY && chosen !in options) || !possibleScore.isFinite()) return false
+            if (role !in setOf("baseline", "follow_up") || correctAnswer !in options || (chosen != UNKNOWN_KEY && chosen !in options) || !possibleScore.isFinite()) return false
             val expected = when {
                 chosen == UNKNOWN_KEY -> "unknown"
                 chosen == correctAnswer -> "correct"
@@ -393,7 +421,7 @@ internal object PlanSnapshotCodec {
                     ReassessmentResult.WRONG -> "wrong"
                     ReassessmentResult.UNKNOWN -> "unknown"
                 },
-                answer.topic, answer.possibleScore, answer.explanation,
+                answer.topic, answer.possibleScore, answer.explanation, answer.source, answer.role,
             )
         }
     }
@@ -493,6 +521,7 @@ internal object PlanSnapshotCodec {
         @SerialName("exam_date") val examDate: String? = null,
         val level: StoredLevel? = null,
         val questions: List<StoredQuestion>,
+        val attempt: com.swpp.licenseplanner.domain.AssessmentAttempt? = null,
         /** Selected choice key by decimal question ID. */
         val answers: Map<String, String>,
         val availability: Map<String, StoredDay>,
@@ -509,9 +538,11 @@ internal object PlanSnapshotCodec {
             val loaded = if (questions.isEmpty()) {
                 emptyList()
             } else {
-                val bank = QuestionBankResponse(CERTIFICATION_ID, null, questions.map { it.dto })
+                // A draft saved before a certification was chosen holds the first catalog entry's questions.
+                val bankId = certificationId ?: Certifications.all.first().id
+                val bank = QuestionBankResponse(bankId, null, questions.map { it.dto })
                 try {
-                    QuestionAdapter.validate(bank, CERTIFICATION_ID)
+                    QuestionAdapter.validate(bank, bankId)
                 } catch (_: InvalidQuestionDataException) {
                     return null
                 }
@@ -534,6 +565,7 @@ internal object PlanSnapshotCodec {
                 examDate = exam,
                 level = level?.domain,
                 questions = loaded,
+                attempt = attempt,
                 answers = answerMap,
                 availability = base,
                 availabilityOverrides = overrides,
@@ -561,6 +593,7 @@ internal object PlanSnapshotCodec {
                     examDate = form.examDate?.format(draftDate),
                     level = form.level?.let { StoredLevel.of(it) },
                     questions = form.questions.map { StoredQuestion.of(it) },
+                    attempt = form.attempt,
                     answers = form.answers.entries.sortedBy { it.key }.associate { (id, choice) -> id.toString() to choice },
                     availability = days(form.availability),
                     availabilityOverrides = form.availabilityOverrides.toSortedMap()
@@ -617,12 +650,13 @@ internal object PlanSnapshotCodec {
         val choices: Map<String, String>,
         @SerialName("correct_answer") val correctAnswer: String,
         @SerialName("possible_score") val possibleScore: Double,
+        val source: String? = null,
     ) {
-        val dto: QuestionDto get() = QuestionDto(id, prompt, choices, correctAnswer, possibleScore)
+        val dto: QuestionDto get() = QuestionDto(id, prompt, choices, correctAnswer, possibleScore, source)
 
         companion object {
             fun of(question: Question) =
-                StoredQuestion(question.id, question.prompt, question.choices, question.correctAnswer, question.possibleScore)
+                StoredQuestion(question.id, question.prompt, question.choices, question.correctAnswer, question.possibleScore, question.source)
         }
     }
 

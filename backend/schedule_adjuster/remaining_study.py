@@ -21,7 +21,7 @@ from .models import ScheduleEntry
 from .schedule_logic import ManualMoveError, classify_schedule_id, fits_one_window, intervals_overlap
 from .settings import STUDY_ID_PREFIX
 from .study_sessions import (MIN_STUDY_SESSION_MINUTES, PLACEMENT_STEP_MINUTES, floor_to_step, keeps_study_sessions,
-                             next_placement_start, placement_start)
+                             next_placement_start, placement_start, study_sessions)
 
 NEXT_MINUTE = timedelta(minutes=1)
 Reserve = tuple[datetime | None, frozenset[date]]  # (reserved tail start, reserved buffer dates)
@@ -329,6 +329,68 @@ def _split_placement(minutes: int, lower_bound: datetime, busy: list[ScheduleEnt
     return pieces
 
 
+def _place_consecutive_sources(pairs: list[tuple[ScheduleEntry, int]], kept: list[ScheduleEntry],
+                               free_segments: list[tuple[datetime, datetime]], reserve: Reserve,
+                               first_new_study_id: int) -> list[RemainingPlacement] | None:
+    """Find a placement of whole sources in order, grouping adjacent sources into sessions."""
+    tail, _ = reserve
+    windows = [(start, min(end, tail) if tail is not None else end) for start, end in free_segments]
+    windows = [(start, end) for start, end in windows
+               if start < end and _clear_of_reserve(start, end, reserve)]
+    durations = [timedelta(minutes=minutes) for _, minutes in pairs]
+    if sum(durations, timedelta()) > sum((end - start for start, end in windows), timedelta()):
+        return None
+
+    minimum = timedelta(minutes=MIN_STUDY_SESSION_MINUTES)
+    retained_sessions = study_sessions(kept)
+    before = {end: end - start for start, end in retained_sessions}
+    after = {start: end - start for start, end in retained_sessions}
+    empty = timedelta()
+    # Work backwards so a group is only offered if later windows can place the rest.
+    reachable = {len(pairs)}
+    choices: list[dict[int, tuple[int, datetime]]] = []
+    for start, end in reversed(windows):
+        groups = {}
+        for first in range(len(pairs)):
+            length = timedelta()
+            for last in range(first, len(pairs)):
+                length += durations[last]
+                finish = start + length
+                if finish > end:
+                    break
+                next_source = last + 1
+                if next_source not in reachable:
+                    continue
+                if length + before.get(start, empty) + after.get(finish, empty) >= minimum:
+                    groups[first] = (next_source, start)
+                else:
+                    # A short group can also join a retained session on its right.
+                    latest_start = end - length
+                    if (length + after.get(end, empty) >= minimum
+                            and placement_start(latest_start, kept) == latest_start):
+                        groups[first] = (next_source, latest_start)
+        reachable.update(groups)
+        choices.append(groups)
+
+    if 0 not in reachable:
+        return None
+    placements = []
+    first = 0
+    for groups in reversed(choices):
+        if first not in groups:
+            continue
+        next_source, start = groups[first]
+        for index in range(first, next_source):
+            source, _ = pairs[index]
+            end = start + durations[index]
+            row = ScheduleEntry(f"{STUDY_ID_PREFIX}{first_new_study_id + len(placements)}",
+                                start, end, source.topic)
+            placements.append(RemainingPlacement(row, source.schedule_id))
+            start = end
+        first = next_source
+    return placements
+
+
 def preview_remaining_placements(schedule: tuple[ScheduleEntry, ...],
                                  sources: tuple[tuple[ScheduleEntry, int], ...], *,
                                  availability: AvailabilityContext, preparation_start: datetime,
@@ -346,6 +408,7 @@ def preview_remaining_placements(schedule: tuple[ScheduleEntry, ...],
     A long enough period first keeps its recovery time free (see
     ``place_remaining_sessions``) and then splits into pieces of at most
     60 minutes; if that does not fit, the same placement runs without them.
+    If those passes fail, try placing whole sources in consecutive groups.
     ``sources`` are already validated study rows of ``schedule`` with their
     remaining minutes.  Returns the full proposed schedule and the placements.
     """
@@ -395,7 +458,24 @@ def preview_remaining_placements(schedule: tuple[ScheduleEntry, ...],
                              f"than {MIN_STUDY_SESSION_MINUTES} minutes. Nothing was changed.")
         return candidate, placements
 
-    candidate, placements = _first_that_fits(
-        place, _reserves([*kept, *busy_rows], lower_bound, availability, exam_date))
+    busy = [*kept, *busy_rows]
+    reserves = _reserves(busy, lower_bound, availability, exam_date)
+    try:
+        candidate, placements = _first_that_fits(place, reserves)
+    except ValueError as error:
+        if not str(error).startswith("NOT_ENOUGH_TIME:") or len(pairs) < 2:
+            raise
+        free_segments = sorted(_free_segments(lower_bound, busy, availability, exam_date))
+        future_from = None if allow_shortened_sessions else now
+        for reserve in reserves:
+            grouped = _place_consecutive_sources(pairs, kept, free_segments, reserve, first_new_study_id)
+            if grouped is None:
+                continue
+            candidate = [*kept, *(item.entry for item in grouped)]
+            if keeps_study_sessions(candidate, {item.entry.schedule_id for item in grouped}, schedule, future_from):
+                placements = grouped
+                break
+        else:
+            raise
     placements.sort(key=lambda item: (item.entry.start_datetime, _suffix(item.entry.schedule_id)))
     return tuple(candidate), tuple(placements)
