@@ -258,17 +258,15 @@ internal fun CalendarEntryChip(entry: CalendarEntry, date: LocalDate, today: Loc
                 val measurer = rememberTextMeasurer()
                 val style = LocalTextStyle.current.merge(TextStyle(fontSize = titleSize,
                     lineHeight = titleSize * 1.35f, fontWeight = FontWeight.Medium))
-                // Measure with unconstrained height: never paint a partially clipped title line. A long
-                // title in a short entry falls back to fewer ellipsized lines instead of disappearing.
+                // Use as many ellipsized lines as fit; a title always shows at least one line, clipped by
+                // the entry when even that does not fit, so no study entry is left without a title.
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val shown = fittingTitleLines(maxOf(lines, 2)) { count ->
                         measurer.measure(entry.title, style = style, maxLines = count, overflow = TextOverflow.Ellipsis,
                             constraints = Constraints(maxWidth = constraints.maxWidth)).size.height <= constraints.maxHeight
-                    }
-                    if (shown != null) {
-                        Text(entry.title, titleModifier, style = style, maxLines = shown,
-                            overflow = TextOverflow.Ellipsis, color = textColor)
-                    }
+                    } ?: 1
+                    Text(entry.title, titleModifier, style = style, maxLines = shown,
+                        overflow = TextOverflow.Ellipsis, color = textColor)
                 }
             }
         }
@@ -285,7 +283,7 @@ internal fun CalendarEntryChip(entry: CalendarEntry, date: LocalDate, today: Loc
 
 /**
  * The most title lines, from [maxLines] down to one, whose ellipsized text [fits] the entry;
- * null when not even one line fits, so the entry shows no title rather than a clipped one.
+ * null when not even one line fits, in which case the entry still shows one clipped line.
  */
 internal fun fittingTitleLines(maxLines: Int, fits: (Int) -> Boolean): Int? = (maxLines downTo 1).firstOrNull(fits)
 
