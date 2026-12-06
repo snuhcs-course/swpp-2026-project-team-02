@@ -910,7 +910,7 @@ class PlanFormViewModel(
     fun setExamDate(date: LocalDate) = editDates { it.copy(examDate = date) }
     fun setLevel(level: CurrentLevel) = edit(CreationStep.LEVEL) { it.copy(level = level) }
 
-    fun answer(questionId: Int, choiceKey: String) = edit(CreationStep.QUESTIONS, _form.value.questions.indexOfFirst { it.id == questionId }) { state ->
+    fun answer(questionId: Int, choiceKey: String) = edit(CreationStep.QUESTIONS, _form.value.presentedQuestions.indexOfFirst { it.id == questionId }) { state ->
         if (state.questions.none { it.id == questionId }) state
         else {
             val changed = state.answers + (questionId to choiceKey)

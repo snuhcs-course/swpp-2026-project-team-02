@@ -290,6 +290,20 @@ class PlanFormViewModelTest {
         assertFalse(vm.form.value.allAnswered)
     }
 
+    @Test fun adaptiveDraftUsesTheDisplayedAnchorPosition() = runTest(dispatcher) {
+        val items = (1..3).map { id -> com.swpp.licenseplanner.domain.Question(id, "q$id", mapOf("A" to "a", "B" to "b"), "A", 1.0) }
+        val attempt = com.swpp.licenseplanner.domain.AssessmentAttempt("adaptive", listOf(com.swpp.licenseplanner.domain.AssessmentGroup(3, 1, 2)))
+        val vm = viewModel(FakeQuestions(QuestionOutcome.Loaded(items, attempt)), FakePlanning())
+        advanceUntilIdle()
+        vm.fillBeforeAssessment()
+        vm.loadQuestions()
+        advanceUntilIdle()
+        vm.answer(3, "B")
+        assertTrue(vm.saveDraftAndExit())
+        advanceUntilIdle()
+        assertEquals(0, vm.committedDraft.value!!.questionIndex)
+    }
+
     @Test fun generationBlockedUntilEveryLoadedQuestionIsAnswered() = runTest(dispatcher) {
         val planning = FakePlanning(PlanOutcome.Success(plan, isDemo = false))
         val vm = viewModel(FakeQuestions(QuestionOutcome.Loaded(questions)), planning)
