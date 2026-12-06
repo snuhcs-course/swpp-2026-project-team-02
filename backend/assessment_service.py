@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 import threading
 from collections import OrderedDict
@@ -21,6 +22,7 @@ from license_planner.models import AssessmentItem, ProblemResult
 
 QUESTIONNAIRE_DIR = Path(__file__).resolve().parent / "assessment_questionnaire"
 QUESTION_BANKS_PATH = QUESTIONNAIRE_DIR / "question_banks.json"
+ADAPTIVE_CONFIG_PATH = QUESTIONNAIRE_DIR / "adaptive_professional_exams.json"
 PUBLIC_QUESTION_FIELDS = ("id", "prompt", "choices", "correct_answer", "possible_score")
 # Latest validated snapshot per configured certification and source location; older
 # locations are evicted so temporary or edited sources cannot grow the cache.
@@ -234,16 +236,98 @@ def _onboarding_selection(certification_id: str) -> tuple[dict[str, Any], list[d
     return document, [by_id[question.id] for question in snapshot.selected]
 
 
-def get_public_questions(certification_id: str) -> dict[str, Any]:
+def _adaptive_selection(certification_id: str, snapshot: _BankSnapshot, mode: str):
+    """Validate the optional overlay without changing the fixed-bank snapshot."""
+    try:
+        config = json.loads(ADAPTIVE_CONFIG_PATH.read_text(encoding="utf-8"))["exams"][certification_id]["modes"]
+        document = json.loads(snapshot.document_json)
+        selected = config[mode]
+        fixed = document[mode + "_question_ids"]
+        if selected["fixed_ids"] != fixed:
+            raise ValueError("fixed selection changed")
+        opposite = "reassessment" if mode == "onboarding" else "onboarding"
+        replacements = {int(key): value for key, value in selected["replacements"].items()}
+        ids = [replacements.get(key, key) for key in fixed]
+        other = config[opposite]
+        other_replacements = {int(key): value for key, value in other["replacements"].items()}
+        other_ids = [other_replacements.get(key, key) for key in document[opposite + "_question_ids"]]
+        if (len(ids) != 18 or len(set(ids)) != 18 or set(ids) & (set(other_ids) | set(document[opposite + "_question_ids"]))
+                or set(fixed) & set(other_ids)
+                or not set(replacements).issubset(fixed)):
+            raise ValueError("invalid adaptive selection")
+        records = {record["id"]: record for record in document["questions"]}
+        rates = {item["question_id"]: item for item in selected["items"]}
+        if len(selected["items"]) != 18 or len(rates) != 18 or set(rates) != set(ids):
+            raise ValueError("invalid adaptive rates")
+        subjects = {}
+        assembled = []
+        for key in ids:
+            record = dict(records[key])
+            rate = rates[key]
+            if key in replacements.values():
+                review = selected["reviews"][str(key)]
+                if record["review_status"] != "draft" or review["mode"] != mode:
+                    raise ValueError("invalid adaptive review")
+                record.update(syllabus_section=review["syllabus_section"], explanation=review["explanation"])
+            elif record["review_status"] != "reviewed":
+                raise ValueError("unreviewed adaptive item")
+            check_reviewed_record(record)
+            content = [record["prompt"], record["choices"], record["correct_answer"],
+                       float(record["possible_score"]), record["topic"]]
+            fingerprint = hashlib.sha256(json.dumps(content, ensure_ascii=False, sort_keys=True,
+                                                    separators=(",", ":")).encode()).hexdigest()
+            if key in replacements.values() and review["bank_content_sha256"] != fingerprint:
+                raise ValueError("invalid adaptive review fingerprint")
+            percent = rate["correct_rate_percent"]
+            if (fingerprint != rate["bank_content_sha256"] or rate["mode"] != mode
+                    or rate["subject"] != record["topic"] or record["topic"] not in CERTIFICATIONS[certification_id].topics
+                    or type(percent) not in (int, float) or not 0 <= percent <= 100):
+                raise ValueError("invalid adaptive rate")
+            subjects.setdefault(record["topic"], []).append((percent, key))
+            assembled.append(record)
+        groups = []
+        for items in subjects.values():
+            items.sort()
+            if len(items) % 3:
+                raise ValueError("invalid subject size")
+            third = len(items) // 3
+            for i in range(third):
+                harder, anchor, easier = items[i], items[i + third], items[i + 2 * third]
+                if not harder[0] < anchor[0] < easier[0]:
+                    raise ValueError("adaptive rate tie")
+                groups.append({"anchor_id": anchor[1], "easier_id": easier[1], "harder_id": harder[1]})
+        if len(groups) != 6:
+            raise ValueError("invalid group count")
+        return assembled, groups
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError):
+        return None
+
+
+def _public_record(question: dict[str, Any], reassessment: bool) -> dict[str, Any]:
+    fields = (*PUBLIC_QUESTION_FIELDS, "topic", "explanation") if reassessment else PUBLIC_QUESTION_FIELDS
+    result = {field: question[field] for field in fields}
+    if (source := _external_source(question)) is not None:
+        result["source"] = source
+    return result
+
+
+def get_public_questions(certification_id: str, attempt: bool = False) -> dict[str, Any]:
     """Return the configured onboarding selection's public fields, in configured order.
 
     Internal review metadata, the syllabus version and unselected retained items stay
     server-side. Every served bank needs an explicit valid selection.
     """
     snapshot = _snapshot(certification_id)
+    adaptive = _adaptive_selection(certification_id, snapshot, "onboarding") if attempt else None
+    if adaptive:
+        questions, groups = adaptive
+        return {"certification_id": certification_id, "certification_name": snapshot.certification_name,
+                "questions": [_public_record(question, False) for question in questions],
+                "attempt": {"mode": "adaptive", "groups": groups}}
     return {"certification_id": certification_id,
             "certification_name": snapshot.certification_name,
-            "questions": [question.public() for question in snapshot.selected]}
+            "questions": [question.public() for question in snapshot.selected],
+            **({"attempt": {"mode": "fixed", "groups": []}} if attempt else {})}
 
 
 def parse_assessment_results(certification_id: str, assessment: Any) -> tuple[AssessmentItem, ...]:
@@ -294,12 +378,21 @@ def parse_assessment_results(certification_id: str, assessment: Any) -> tuple[As
     return tuple(submitted)
 
 
-def get_reassessment_questions(certification_id: str) -> dict[str, Any]:
+def get_reassessment_questions(certification_id: str, attempt: bool = False) -> dict[str, Any]:
     """Serve the bank's separate reviewed reassessment selection with topics and explanations.
 
     A bank without a selection has no reassessment set (KeyError, served as 404).
     """
-    return _reassessment_questions(certification_id, _snapshot(certification_id))
+    result = _reassessment_questions(certification_id, _snapshot(certification_id))
+    if attempt:
+        from schedule_adjuster.reassessment_preview import issue_attempt
+        adaptive = _adaptive_selection(certification_id, _snapshot(certification_id), "reassessment")
+        groups = adaptive[1] if adaptive else []
+        if adaptive:
+            result["questions"] = [_public_record(question, True) for question in adaptive[0]]
+        result["attempt"] = {"mode": "adaptive" if adaptive else "fixed", "groups": groups,
+                             "attempt_token": issue_attempt(certification_id, result["questions"], groups)}
+    return result
 
 
 def _reassessment_questions(certification_id: str, snapshot: _BankSnapshot) -> dict[str, Any]:
@@ -343,6 +436,36 @@ def _reassessment_questions(certification_id: str, snapshot: _BankSnapshot) -> d
 def reassessment_topic_results(certification_id: str, assessment: Any) -> list[tuple[str, float, bool]]:
     """Validate the whole selected quiz against server records, never client-supplied topics or keys."""
     submitted = parse_assessment_results(certification_id, assessment)
+    if "attempt_token" in assessment:
+        from schedule_adjuster.reassessment_preview import read_attempt
+        issued = read_attempt(assessment["attempt_token"], certification_id)
+        questions = issued["questions"]
+        groups = issued["groups"]
+        by_id = {question["id"]: question for question in questions}
+        answers = {item.problem_id: item for item in submitted}
+        if groups:
+            required = set()
+            for group in groups:
+                anchor = group["anchor_id"]
+                if anchor not in answers:
+                    raise ValueError("Missing reassessment anchor")
+                required.update((anchor, group["harder_id"] if answers[anchor].is_correct else group["easier_id"]))
+            baseline = {group["anchor_id"] for group in groups}
+        else:
+            required = baseline = set(by_id)
+        if set(answers) != required:
+            raise ValueError("assessment_results do not match the issued selection")
+        results = []
+        for item in submitted:
+            question = by_id[item.problem_id]
+            normal = {key: text for key, text in item.choices.items() if key != UNKNOWN_CHOICE}
+            if (item.question != question["prompt"] or normal != question["choices"]
+                    or item.correct_answer != question["correct_answer"]
+                    or item.possible_score != float(question["possible_score"])):
+                raise ValueError("assessment_results do not match issued question content")
+            if item.problem_id in baseline:
+                results.append((question["topic"], item.possible_score, item.is_correct))
+        return results
     try:
         snapshot = _snapshot(certification_id)
     except KeyError:
@@ -378,7 +501,14 @@ def partition_assessment(certification_id: str, items: tuple[AssessmentItem, ...
     raises ``AssessmentConfigurationError`` rather than leaving every result unresolved.
     """
     try:
-        reviewed = _snapshot(certification_id).reviewed
+        snapshot = _snapshot(certification_id)
+        reviewed = dict(snapshot.reviewed)
+        adaptive = _adaptive_selection(certification_id, snapshot, "onboarding")
+        if adaptive:
+            for record in adaptive[0]:
+                if record["id"] not in reviewed:
+                    reviewed[record["id"]] = _ReviewedQuestion(record["id"], record["prompt"], tuple(record["choices"].items()),
+                        record["correct_answer"], record["possible_score"], record["topic"], _external_source(record))
     except KeyError:
         raise ValueError(f"Unsupported certification_id: {certification_id}") from None
     fixed: list[ProblemResult] = []

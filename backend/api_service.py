@@ -474,6 +474,12 @@ def _adjust_reassessment(payload: dict[str, Any], store: StudyPlanStore) -> dict
                      exam_date=payload["exam_date"], availability=context_payload(snapshot.availability, include_end=True),
                      plan_identifier=snapshot.identifier,
                      plan_metadata_digest=snapshot.metadata_digest.hex() if snapshot.metadata_digest else "")
+        assessment = payload["assessment_results"]
+        if "attempt_token" in assessment:
+            value["issued_attempt_digest"] = reassessment_preview.digest({
+                "token": assessment["attempt_token"],
+                "answers": sorted((item["problem_id"], item["user_answer"]) for item in assessment["results"]),
+            })
         return value
     agent_context = context()
     revision = None

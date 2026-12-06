@@ -1,0 +1,978 @@
+{
+  "captured_on": "2026-12-05",
+  "provider": "전자문제집 CBT",
+  "exams": {
+    "housing_manager_assistant_first_exam": {
+      "year": 2025,
+      "round": 28,
+      "paper_type": "A",
+      "source_url": "https://www.comcbt.com/cbt/page/16514/",
+      "modes": {
+        "onboarding": {
+          "fixed_ids": [
+            20251002,
+            20251009,
+            20251012,
+            20251022,
+            20251029,
+            20251035,
+            20251042,
+            20251043,
+            20251052,
+            20251058,
+            20251068,
+            20251075,
+            20252002,
+            20252005,
+            20252012,
+            20252020,
+            20252027,
+            20252035
+          ],
+          "replacements": {},
+          "items": [
+            {
+              "question_id": 20251002,
+              "mode": "onboarding",
+              "subject": "회계원리",
+              "paper_session": 1,
+              "paper_number": 2,
+              "source_number": 42,
+              "correct_rate_percent": 33,
+              "bank_content_sha256": "b2a271776956b70dd02d17275ad8a7935941c1784969e40c875fe19382f2a488",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251009,
+              "mode": "onboarding",
+              "subject": "회계원리",
+              "paper_session": 1,
+              "paper_number": 9,
+              "source_number": 49,
+              "correct_rate_percent": 21,
+              "bank_content_sha256": "8679eb0402d7bae3cc46a1072708fb27355913e1ccc89020f20afa06a35650a0",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251012,
+              "mode": "onboarding",
+              "subject": "회계원리",
+              "paper_session": 1,
+              "paper_number": 12,
+              "source_number": 52,
+              "correct_rate_percent": 25,
+              "bank_content_sha256": "b2fd2ec95a94a948a8765c8dc116b47e9bf1f0dcde9fd9399f58ad09d40d8de1",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251022,
+              "mode": "onboarding",
+              "subject": "회계원리",
+              "paper_session": 1,
+              "paper_number": 22,
+              "source_number": 62,
+              "correct_rate_percent": 17,
+              "bank_content_sha256": "139226dee9bc145134b0583aba22cdde3843206ce9212ae5c06a5274b8ef88f5",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251029,
+              "mode": "onboarding",
+              "subject": "회계원리",
+              "paper_session": 1,
+              "paper_number": 29,
+              "source_number": 69,
+              "correct_rate_percent": 17,
+              "bank_content_sha256": "6957af4016e310fa58c41082e94aff15c32143fb548f2e149596bd2693fd79a1",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251035,
+              "mode": "onboarding",
+              "subject": "회계원리",
+              "paper_session": 1,
+              "paper_number": 35,
+              "source_number": 75,
+              "correct_rate_percent": 25,
+              "bank_content_sha256": "ac8b6f2623dab75531ad59baf89bb2356c263e2e6b7c0ebcbf89d772d03d1077",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251042,
+              "mode": "onboarding",
+              "subject": "공동주택시설개론",
+              "paper_session": 1,
+              "paper_number": 42,
+              "source_number": 82,
+              "correct_rate_percent": 31,
+              "bank_content_sha256": "588136e81adfd8cc6550635dc747020f0088b46d4f5e332e0006f041066b24bb",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251043,
+              "mode": "onboarding",
+              "subject": "공동주택시설개론",
+              "paper_session": 1,
+              "paper_number": 43,
+              "source_number": 83,
+              "correct_rate_percent": 37,
+              "bank_content_sha256": "bfa0c846609924ca74795d62f083f83edc9bc25ff29f85e55c1be47d166f24db",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251052,
+              "mode": "onboarding",
+              "subject": "공동주택시설개론",
+              "paper_session": 1,
+              "paper_number": 52,
+              "source_number": 92,
+              "correct_rate_percent": 25,
+              "bank_content_sha256": "9fee8efb8ebb9f34bdf0c854e1fc2915e1ddc54c8e12db0882a15be313878807",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251058,
+              "mode": "onboarding",
+              "subject": "공동주택시설개론",
+              "paper_session": 1,
+              "paper_number": 58,
+              "source_number": 98,
+              "correct_rate_percent": 29,
+              "bank_content_sha256": "31096bc9a2895d418290df34c23a56f1cacf19f006d3dfce42ec56cee4373a60",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251068,
+              "mode": "onboarding",
+              "subject": "공동주택시설개론",
+              "paper_session": 1,
+              "paper_number": 68,
+              "source_number": 108,
+              "correct_rate_percent": 29,
+              "bank_content_sha256": "c9ea7fafae32050b9dd29ce7cf94efca99fb151cb27d45ffd1f7a42190c7e131",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251075,
+              "mode": "onboarding",
+              "subject": "공동주택시설개론",
+              "paper_session": 1,
+              "paper_number": 75,
+              "source_number": 115,
+              "correct_rate_percent": 24,
+              "bank_content_sha256": "09e84baac5923215eaf6542f12e71b865c7914e1a85e3d5055670dbadf69b08f",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20252002,
+              "mode": "onboarding",
+              "subject": "민법",
+              "paper_session": 2,
+              "paper_number": 2,
+              "source_number": 2,
+              "correct_rate_percent": 42,
+              "bank_content_sha256": "b9e5049d65d6a4190ae115de5e86ca6fe70c551e0456f28b094cccd31b99e0b8",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20252005,
+              "mode": "onboarding",
+              "subject": "민법",
+              "paper_session": 2,
+              "paper_number": 5,
+              "source_number": 5,
+              "correct_rate_percent": 41,
+              "bank_content_sha256": "d2a876d1ed81134ae8331fb4cb21cefd8e8791277c690b779e0e0a680bbaf05e",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20252012,
+              "mode": "onboarding",
+              "subject": "민법",
+              "paper_session": 2,
+              "paper_number": 12,
+              "source_number": 12,
+              "correct_rate_percent": 28,
+              "bank_content_sha256": "3210c2a79c72cb206e490cdaeac889aa3f8e6dc3187c22f8cea3670aa7e3bd24",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20252020,
+              "mode": "onboarding",
+              "subject": "민법",
+              "paper_session": 2,
+              "paper_number": 20,
+              "source_number": 20,
+              "correct_rate_percent": 30,
+              "bank_content_sha256": "1652dafa37fe89b8978c3b24971625b8836f5ab8421b4fb9ab83a1f03d298e44",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20252027,
+              "mode": "onboarding",
+              "subject": "민법",
+              "paper_session": 2,
+              "paper_number": 27,
+              "source_number": 27,
+              "correct_rate_percent": 23,
+              "bank_content_sha256": "52a87f4bfc18e4074f058acce680e72fa97cee94354ac1ad839a1b24719b3ed4",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20252035,
+              "mode": "onboarding",
+              "subject": "민법",
+              "paper_session": 2,
+              "paper_number": 35,
+              "source_number": 35,
+              "correct_rate_percent": 23,
+              "bank_content_sha256": "43253fe1858fc07044885a701630e57fad064a8ff09cd282d6c2e360096dab21",
+              "content_audit": "stem_choices_key"
+            }
+          ],
+          "reviews": {}
+        },
+        "reassessment": {
+          "fixed_ids": [
+            20251006,
+            20251016,
+            20251017,
+            20251026,
+            20251032,
+            20251039,
+            20251045,
+            20251049,
+            20251055,
+            20251062,
+            20251072,
+            20251079,
+            20252007,
+            20252008,
+            20252016,
+            20252023,
+            20252031,
+            20252039
+          ],
+          "replacements": {},
+          "items": [
+            {
+              "question_id": 20251006,
+              "mode": "reassessment",
+              "subject": "회계원리",
+              "paper_session": 1,
+              "paper_number": 6,
+              "source_number": 46,
+              "correct_rate_percent": 31,
+              "bank_content_sha256": "50c580aacfaf6c9aaaee5abf6a29ac93a09703a4de9a586d3658da3f0587339f",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251016,
+              "mode": "reassessment",
+              "subject": "회계원리",
+              "paper_session": 1,
+              "paper_number": 16,
+              "source_number": 56,
+              "correct_rate_percent": 28,
+              "bank_content_sha256": "766e0eaddc542c7c08b58c4574f8f8efda430b8dabb7afa07b77a479a13e1745",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251017,
+              "mode": "reassessment",
+              "subject": "회계원리",
+              "paper_session": 1,
+              "paper_number": 17,
+              "source_number": 57,
+              "correct_rate_percent": 20,
+              "bank_content_sha256": "b67b118637576bf7ba7c90617ad26396b4216bc3521ff108abdf46ac63220510",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251026,
+              "mode": "reassessment",
+              "subject": "회계원리",
+              "paper_session": 1,
+              "paper_number": 26,
+              "source_number": 66,
+              "correct_rate_percent": 15,
+              "bank_content_sha256": "d05ab13ba1d1edb0d23d7744108be8d684d3c3df9b2f2eadce4c7ac122a3c937",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251032,
+              "mode": "reassessment",
+              "subject": "회계원리",
+              "paper_session": 1,
+              "paper_number": 32,
+              "source_number": 72,
+              "correct_rate_percent": 9,
+              "bank_content_sha256": "d929746a0afce3b10070fb530a7f1b3b08f8ab08dcde9013aae2408ddb61ed48",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251039,
+              "mode": "reassessment",
+              "subject": "회계원리",
+              "paper_session": 1,
+              "paper_number": 39,
+              "source_number": 79,
+              "correct_rate_percent": 12,
+              "bank_content_sha256": "2a72276887c27b3e0e686bd33649850f426b0b826358d41fbf69e96c6e05857a",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251045,
+              "mode": "reassessment",
+              "subject": "공동주택시설개론",
+              "paper_session": 1,
+              "paper_number": 45,
+              "source_number": 85,
+              "correct_rate_percent": 34,
+              "bank_content_sha256": "cb7abbdcec9a43e34a3e79919fb0825537273605f97b260b7ace82a9efad9153",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251049,
+              "mode": "reassessment",
+              "subject": "공동주택시설개론",
+              "paper_session": 1,
+              "paper_number": 49,
+              "source_number": 89,
+              "correct_rate_percent": 27,
+              "bank_content_sha256": "52bb7f908bbaf098d43d5ecfe68231add79e7a27ab03cfca3269b39693d43392",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251055,
+              "mode": "reassessment",
+              "subject": "공동주택시설개론",
+              "paper_session": 1,
+              "paper_number": 55,
+              "source_number": 95,
+              "correct_rate_percent": 30,
+              "bank_content_sha256": "613879fd85540c74b4c528a69cabe598026db8efaee8b2ef3a743f1fe75e7285",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251062,
+              "mode": "reassessment",
+              "subject": "공동주택시설개론",
+              "paper_session": 1,
+              "paper_number": 62,
+              "source_number": 102,
+              "correct_rate_percent": 22,
+              "bank_content_sha256": "e6139ea87af5fa8358edede47fcd83e0ea88ee9e0b55c190f36120f0a4be191c",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251072,
+              "mode": "reassessment",
+              "subject": "공동주택시설개론",
+              "paper_session": 1,
+              "paper_number": 72,
+              "source_number": 112,
+              "correct_rate_percent": 28,
+              "bank_content_sha256": "6aa0bed7775ed8da749abba841329abf35304748e28833eff527fe80f4b5972a",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251079,
+              "mode": "reassessment",
+              "subject": "공동주택시설개론",
+              "paper_session": 1,
+              "paper_number": 79,
+              "source_number": 119,
+              "correct_rate_percent": 18,
+              "bank_content_sha256": "811887ee22aa758deaff6182d7cb423c8233e386a148c6d8464da0826eac8484",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20252007,
+              "mode": "reassessment",
+              "subject": "민법",
+              "paper_session": 2,
+              "paper_number": 7,
+              "source_number": 7,
+              "correct_rate_percent": 34,
+              "bank_content_sha256": "8d3800bbef96e03f684b23c64114108ae793781b7fa1355f747bfe552f72b167",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20252008,
+              "mode": "reassessment",
+              "subject": "민법",
+              "paper_session": 2,
+              "paper_number": 8,
+              "source_number": 8,
+              "correct_rate_percent": 37,
+              "bank_content_sha256": "b41e64d2d5dc73dc6b85d0c3b3f4b8fdf1b2debafeef08a7354db2cb5d629c1c",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20252016,
+              "mode": "reassessment",
+              "subject": "민법",
+              "paper_session": 2,
+              "paper_number": 16,
+              "source_number": 16,
+              "correct_rate_percent": 31,
+              "bank_content_sha256": "7603829f405006f073b35d24255f00669024ace11f3c3ef2c108ce01380ca80b",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20252023,
+              "mode": "reassessment",
+              "subject": "민법",
+              "paper_session": 2,
+              "paper_number": 23,
+              "source_number": 23,
+              "correct_rate_percent": 21,
+              "bank_content_sha256": "5de1b979b199f9f5b3ae516234f07a5281efa4bcc86441892bc95e8e62c4e76b",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20252031,
+              "mode": "reassessment",
+              "subject": "민법",
+              "paper_session": 2,
+              "paper_number": 31,
+              "source_number": 31,
+              "correct_rate_percent": 28,
+              "bank_content_sha256": "0c6c45cb703a003c169ab82d7439b8121f3a1001e5bf2d36a81347cc9f7383f2",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20252039,
+              "mode": "reassessment",
+              "subject": "민법",
+              "paper_session": 2,
+              "paper_number": 39,
+              "source_number": 39,
+              "correct_rate_percent": 31,
+              "bank_content_sha256": "e6ef502a4abe3d84bac9ea3d28bba34080a78bb4b7acccfd2141e0ef02a2cd80",
+              "content_audit": "stem_choices_key"
+            }
+          ],
+          "reviews": {}
+        }
+      }
+    },
+    "real_estate_agent_first_exam": {
+      "year": 2025,
+      "round": 36,
+      "paper_type": "A",
+      "source_url": "https://www.comcbt.com/cbt/page/16798/",
+      "excluded_current_items": [
+        {
+          "question_id": 20251007,
+          "mode": "onboarding",
+          "subject": "부동산학개론",
+          "paper_session": 1,
+          "paper_number": 7,
+          "source_number": 7,
+          "correct_rate_percent": 58,
+          "reason": "CBT renders all five choices in an image and the text capture omits their wording.",
+          "adaptive_replacement_id": 20251008
+        },
+        {
+          "question_id": 20251046,
+          "mode": "reassessment",
+          "subject": "민법 및 민사특별법 중 부동산중개에 관련되는 규정",
+          "paper_session": 1,
+          "paper_number": 46,
+          "source_number": 46,
+          "correct_rate_percent": 39,
+          "reason": "CBT choice 1 reverses the modal in the official-bank choice.",
+          "adaptive_replacement_id": 20251057
+        },
+        {
+          "question_id": 20251058,
+          "mode": "onboarding",
+          "subject": "민법 및 민사특별법 중 부동산중개에 관련되는 규정",
+          "paper_session": 1,
+          "paper_number": 58,
+          "source_number": 58,
+          "correct_rate_percent": 22,
+          "reason": "CBT choice 5 swaps the parties compared with the official-bank choice.",
+          "adaptive_replacement_id": 20251062
+        }
+      ],
+      "modes": {
+        "onboarding": {
+          "fixed_ids": [
+            20251002,
+            20251005,
+            20251007,
+            20251013,
+            20251019,
+            20251023,
+            20251028,
+            20251032,
+            20251037,
+            20251041,
+            20251043,
+            20251048,
+            20251053,
+            20251058,
+            20251063,
+            20251067,
+            20251072,
+            20251077
+          ],
+          "replacements": {
+            "20251007": 20251008,
+            "20251058": 20251062
+          },
+          "items": [
+            {
+              "question_id": 20251002,
+              "mode": "onboarding",
+              "subject": "부동산학개론",
+              "paper_session": 1,
+              "paper_number": 2,
+              "source_number": 2,
+              "correct_rate_percent": 67,
+              "bank_content_sha256": "e674770652859029ead51dedb3ef3f25b8afd109f95578489e189a78994b8c97",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251005,
+              "mode": "onboarding",
+              "subject": "부동산학개론",
+              "paper_session": 1,
+              "paper_number": 5,
+              "source_number": 5,
+              "correct_rate_percent": 69,
+              "bank_content_sha256": "e7e7cd7f066545423fd8bb839f9b59fb446c1fe32a7f7f834d19fa7eb64d8104",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251008,
+              "mode": "onboarding",
+              "subject": "부동산학개론",
+              "paper_session": 1,
+              "paper_number": 8,
+              "source_number": 8,
+              "correct_rate_percent": 68,
+              "bank_content_sha256": "e1de51b69cdbfb6028bded1c8df938bf0df4ac7c23d11cbdf8030553908cda0b",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251013,
+              "mode": "onboarding",
+              "subject": "부동산학개론",
+              "paper_session": 1,
+              "paper_number": 13,
+              "source_number": 13,
+              "correct_rate_percent": 48,
+              "bank_content_sha256": "5b0618018fb92ea31d5699a9d7d4de297fc010d6eff03426fbffccd5b4834a58",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251019,
+              "mode": "onboarding",
+              "subject": "부동산학개론",
+              "paper_session": 1,
+              "paper_number": 19,
+              "source_number": 19,
+              "correct_rate_percent": 58,
+              "bank_content_sha256": "0d5449e90605782f4616bb30a0af1a3ee490056b136e7e8a1b3a728bad8618a5",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251023,
+              "mode": "onboarding",
+              "subject": "부동산학개론",
+              "paper_session": 1,
+              "paper_number": 23,
+              "source_number": 23,
+              "correct_rate_percent": 54,
+              "bank_content_sha256": "7b4103d3843fc19ec45cdd9eeedb7b1d662aa2ed19b07fdaf13aab8a630327a3",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251028,
+              "mode": "onboarding",
+              "subject": "부동산학개론",
+              "paper_session": 1,
+              "paper_number": 28,
+              "source_number": 28,
+              "correct_rate_percent": 45,
+              "bank_content_sha256": "bc071ec6cfbb6604eb5183dc1cb77e746280caed197e5baf1b0f7a9413fa9b39",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251032,
+              "mode": "onboarding",
+              "subject": "부동산학개론",
+              "paper_session": 1,
+              "paper_number": 32,
+              "source_number": 32,
+              "correct_rate_percent": 49,
+              "bank_content_sha256": "2b114d07b1a1549f271d189fd3e7b4978768b46a8a00bd70c9e03996b690a1c5",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251037,
+              "mode": "onboarding",
+              "subject": "부동산학개론",
+              "paper_session": 1,
+              "paper_number": 37,
+              "source_number": 37,
+              "correct_rate_percent": 46,
+              "bank_content_sha256": "bcb73eb9fc3c75199e192d500fcd418be27454ca19baeebcf2620c4e1b7c551d",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251041,
+              "mode": "onboarding",
+              "subject": "민법 및 민사특별법 중 부동산중개에 관련되는 규정",
+              "paper_session": 1,
+              "paper_number": 41,
+              "source_number": 41,
+              "correct_rate_percent": 43,
+              "bank_content_sha256": "8d3a426e4ec8474a75d059d07dd3659115ff184c805ad4baab948d5f1f6c6644",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251043,
+              "mode": "onboarding",
+              "subject": "민법 및 민사특별법 중 부동산중개에 관련되는 규정",
+              "paper_session": 1,
+              "paper_number": 43,
+              "source_number": 43,
+              "correct_rate_percent": 38,
+              "bank_content_sha256": "db517ec20fbba5f748ec0d0dea6de796a6ce5e566101c3c05df8cbab31081641",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251048,
+              "mode": "onboarding",
+              "subject": "민법 및 민사특별법 중 부동산중개에 관련되는 규정",
+              "paper_session": 1,
+              "paper_number": 48,
+              "source_number": 48,
+              "correct_rate_percent": 47,
+              "bank_content_sha256": "9045727d8dd9f3f4f71a917e2580f283c653a1049342c13e39da52f8e1f6e260",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251053,
+              "mode": "onboarding",
+              "subject": "민법 및 민사특별법 중 부동산중개에 관련되는 규정",
+              "paper_session": 1,
+              "paper_number": 53,
+              "source_number": 53,
+              "correct_rate_percent": 49,
+              "bank_content_sha256": "2314c641bb4c07d26c07c2e5d62ba5021d088de3fbe305946a3c05dff8e0108d",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251062,
+              "mode": "onboarding",
+              "subject": "민법 및 민사특별법 중 부동산중개에 관련되는 규정",
+              "paper_session": 1,
+              "paper_number": 62,
+              "source_number": 62,
+              "correct_rate_percent": 43,
+              "bank_content_sha256": "7f33c12034673392bef6414643046a4716d5c1c412d7b0fc7ba4320f7103cb2f",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251063,
+              "mode": "onboarding",
+              "subject": "민법 및 민사특별법 중 부동산중개에 관련되는 규정",
+              "paper_session": 1,
+              "paper_number": 63,
+              "source_number": 63,
+              "correct_rate_percent": 49,
+              "bank_content_sha256": "d65db330f2e94ac3745c31ad053069a10dcc78d1e2e1fbc0f578705fe7dcbcc6",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251067,
+              "mode": "onboarding",
+              "subject": "민법 및 민사특별법 중 부동산중개에 관련되는 규정",
+              "paper_session": 1,
+              "paper_number": 67,
+              "source_number": 67,
+              "correct_rate_percent": 21,
+              "bank_content_sha256": "23d1cf8dfa12412eb27d2aef51c65d4d1cab3a2aadc4cf9501632dc01395aaed",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251072,
+              "mode": "onboarding",
+              "subject": "민법 및 민사특별법 중 부동산중개에 관련되는 규정",
+              "paper_session": 1,
+              "paper_number": 72,
+              "source_number": 72,
+              "correct_rate_percent": 28,
+              "bank_content_sha256": "d39d9fc378105071b1e772f8640288504a174ea426ae48b0d68dc40247091639",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251077,
+              "mode": "onboarding",
+              "subject": "민법 및 민사특별법 중 부동산중개에 관련되는 규정",
+              "paper_session": 1,
+              "paper_number": 77,
+              "source_number": 77,
+              "correct_rate_percent": 27,
+              "bank_content_sha256": "bb6a8201abd147bfe80d02b020669a27db213d73e4906276f899092ebd1e9437",
+              "content_audit": "stem_choices_key"
+            }
+          ],
+          "reviews": {
+            "20251008": {
+              "mode": "onboarding",
+              "syllabus_section": "토지의 특성과 토지시장",
+              "explanation": "토지는 공급을 단기간에 늘리기 어려우므로 수급조절이 쉽지 않다.",
+              "bank_content_sha256": "e1de51b69cdbfb6028bded1c8df938bf0df4ac7c23d11cbdf8030553908cda0b"
+            },
+            "20251062": {
+              "mode": "onboarding",
+              "syllabus_section": "저당권",
+              "explanation": "저당권은 특별한 사정이 없으면 설정 후 저당부동산에 부합한 물건에도 효력이 미친다.",
+              "bank_content_sha256": "7f33c12034673392bef6414643046a4716d5c1c412d7b0fc7ba4320f7103cb2f"
+            }
+          }
+        },
+        "reassessment": {
+          "fixed_ids": [
+            20251004,
+            20251010,
+            20251012,
+            20251015,
+            20251021,
+            20251025,
+            20251030,
+            20251035,
+            20251039,
+            20251044,
+            20251046,
+            20251051,
+            20251056,
+            20251060,
+            20251065,
+            20251070,
+            20251075,
+            20251079
+          ],
+          "replacements": {
+            "20251046": 20251057
+          },
+          "items": [
+            {
+              "question_id": 20251004,
+              "mode": "reassessment",
+              "subject": "부동산학개론",
+              "paper_session": 1,
+              "paper_number": 4,
+              "source_number": 4,
+              "correct_rate_percent": 67,
+              "bank_content_sha256": "078571179e7f2637cb4057321e0edbef96f7650895c19e250890fe0658289de2",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251010,
+              "mode": "reassessment",
+              "subject": "부동산학개론",
+              "paper_session": 1,
+              "paper_number": 10,
+              "source_number": 10,
+              "correct_rate_percent": 50,
+              "bank_content_sha256": "c475034b2de5de95b0f14c2a8840254df46c155eab54a8197fbab0a05d88cff7",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251012,
+              "mode": "reassessment",
+              "subject": "부동산학개론",
+              "paper_session": 1,
+              "paper_number": 12,
+              "source_number": 12,
+              "correct_rate_percent": 63,
+              "bank_content_sha256": "ee8b742097e46818c5479b6ebf17946bc9043ab268633194fced8cea3a54b700",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251015,
+              "mode": "reassessment",
+              "subject": "부동산학개론",
+              "paper_session": 1,
+              "paper_number": 15,
+              "source_number": 15,
+              "correct_rate_percent": 49,
+              "bank_content_sha256": "f903b62d8e46f2032230c4ae2fee26a48596e4428d0dd6d1494b8f800079147a",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251021,
+              "mode": "reassessment",
+              "subject": "부동산학개론",
+              "paper_session": 1,
+              "paper_number": 21,
+              "source_number": 21,
+              "correct_rate_percent": 48,
+              "bank_content_sha256": "c6451245a065dbacd89ce1b5846ad08bb65d48d35ca700b32d918153a26add3c",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251025,
+              "mode": "reassessment",
+              "subject": "부동산학개론",
+              "paper_session": 1,
+              "paper_number": 25,
+              "source_number": 25,
+              "correct_rate_percent": 43,
+              "bank_content_sha256": "03fd5f06310b1edabee2ee12d249083b4ab56211cf06f28905a66fa690262e37",
+              "content_audit": "stem_choices_key_typography_reviewed"
+            },
+            {
+              "question_id": 20251030,
+              "mode": "reassessment",
+              "subject": "부동산학개론",
+              "paper_session": 1,
+              "paper_number": 30,
+              "source_number": 30,
+              "correct_rate_percent": 59,
+              "bank_content_sha256": "d9d7a7e35d53d741663d2440bf37144f9c24f51d55980bcebe132dcea3dd86e7",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251035,
+              "mode": "reassessment",
+              "subject": "부동산학개론",
+              "paper_session": 1,
+              "paper_number": 35,
+              "source_number": 35,
+              "correct_rate_percent": 49,
+              "bank_content_sha256": "24115efefcaf79a909a08472d886afce2c99915c1f49b390bcfde907ad670ea1",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251039,
+              "mode": "reassessment",
+              "subject": "부동산학개론",
+              "paper_session": 1,
+              "paper_number": 39,
+              "source_number": 39,
+              "correct_rate_percent": 47,
+              "bank_content_sha256": "6abd6b420bf317a5f9ec8fa969018a6e5226802ba1ece9bd199d105794f1ceac",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251044,
+              "mode": "reassessment",
+              "subject": "민법 및 민사특별법 중 부동산중개에 관련되는 규정",
+              "paper_session": 1,
+              "paper_number": 44,
+              "source_number": 44,
+              "correct_rate_percent": 43,
+              "bank_content_sha256": "ab6c67f2831509c70f52b426b31670eb9fe7f001bbc90d9915db49124587f40d",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251051,
+              "mode": "reassessment",
+              "subject": "민법 및 민사특별법 중 부동산중개에 관련되는 규정",
+              "paper_session": 1,
+              "paper_number": 51,
+              "source_number": 51,
+              "correct_rate_percent": 35,
+              "bank_content_sha256": "ccb7c98c5f0f97f245be47695a189e980e3020f73a35ce0918aff2cba74459f3",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251056,
+              "mode": "reassessment",
+              "subject": "민법 및 민사특별법 중 부동산중개에 관련되는 규정",
+              "paper_session": 1,
+              "paper_number": 56,
+              "source_number": 56,
+              "correct_rate_percent": 39,
+              "bank_content_sha256": "7d9857f56fbd9d1b0e95921e766598ea558c2fb276f0032e962a20bb32658865",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251057,
+              "mode": "reassessment",
+              "subject": "민법 및 민사특별법 중 부동산중개에 관련되는 규정",
+              "paper_session": 1,
+              "paper_number": 57,
+              "source_number": 57,
+              "correct_rate_percent": 46,
+              "bank_content_sha256": "f0840977854a139324b50cf522a0dee6c133d776f9ca420b0c75d786ed7f3294",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251060,
+              "mode": "reassessment",
+              "subject": "민법 및 민사특별법 중 부동산중개에 관련되는 규정",
+              "paper_session": 1,
+              "paper_number": 60,
+              "source_number": 60,
+              "correct_rate_percent": 42,
+              "bank_content_sha256": "a2593fa0fe9719a446794b6d32cab71068c7b2a87c0548545b4c2157596b238d",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251065,
+              "mode": "reassessment",
+              "subject": "민법 및 민사특별법 중 부동산중개에 관련되는 규정",
+              "paper_session": 1,
+              "paper_number": 65,
+              "source_number": 65,
+              "correct_rate_percent": 26,
+              "bank_content_sha256": "3a4e78fde460faa8bfd1a388c970b2142bc39a3a7542e419ce79206728c93f04",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251070,
+              "mode": "reassessment",
+              "subject": "민법 및 민사특별법 중 부동산중개에 관련되는 규정",
+              "paper_session": 1,
+              "paper_number": 70,
+              "source_number": 70,
+              "correct_rate_percent": 44,
+              "bank_content_sha256": "6f32f37c36ebe7fc60a608ee18fc0817cde4128ece52e60265cee945bde935ba",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251075,
+              "mode": "reassessment",
+              "subject": "민법 및 민사특별법 중 부동산중개에 관련되는 규정",
+              "paper_session": 1,
+              "paper_number": 75,
+              "source_number": 75,
+              "correct_rate_percent": 33,
+              "bank_content_sha256": "b001be8f454c8f92cdfca0b315e170c48f7215c8b04b2ab80c514ad63449859e",
+              "content_audit": "stem_choices_key"
+            },
+            {
+              "question_id": 20251079,
+              "mode": "reassessment",
+              "subject": "민법 및 민사특별법 중 부동산중개에 관련되는 규정",
+              "paper_session": 1,
+              "paper_number": 79,
+              "source_number": 79,
+              "correct_rate_percent": 24,
+              "bank_content_sha256": "456aff958dd22090f853cbdedd05e2ef3648de7c1bf366d93818778062fba5dc",
+              "content_audit": "stem_choices_key_typography_reviewed"
+            }
+          ],
+          "reviews": {
+            "20251057": {
+              "mode": "reassessment",
+              "syllabus_section": "물권변동",
+              "explanation": "이행판결만으로는 부동산 물권변동이 생기지 않고 등기가 필요하다.",
+              "bank_content_sha256": "f0840977854a139324b50cf522a0dee6c133d776f9ca420b0c75d786ed7f3294"
+            }
+          }
+        }
+      }
+    }
+  }
+}
