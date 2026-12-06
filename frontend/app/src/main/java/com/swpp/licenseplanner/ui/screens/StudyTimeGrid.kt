@@ -296,10 +296,9 @@ internal fun StudyTimeGrid(
                 }
                 Canvas(Modifier.weight(1f).height(cellHeight * CELLS)
                     .semantics {
-                        contentDescription = gridDescription(shown)
-                        if (existingBusy.isNotEmpty()) {
-                            contentDescription += existingBusy.joinToString(prefix = "; 읽기 전용: ") { "${it.title} ${it.start}–${it.end}" }
-                        }
+                        // Semantics getters throw, so build the whole description before assigning it once.
+                        contentDescription = gridDescription(shown) + if (existingBusy.isEmpty()) "" else
+                            existingBusy.joinToString(prefix = "; 읽기 전용: ") { "${it.title} ${it.start}–${it.end}" }
                     }
                     .pointerInput(enabled, current, brush, monday) {
                         if (!enabled || monday == null) return@pointerInput

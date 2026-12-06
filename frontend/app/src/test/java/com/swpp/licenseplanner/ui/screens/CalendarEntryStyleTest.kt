@@ -4,6 +4,7 @@ import com.swpp.licenseplanner.domain.StudyCheckInStatus
 import java.time.LocalDateTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class CalendarEntryStyleTest {
@@ -27,5 +28,17 @@ class CalendarEntryStyleTest {
         val statuses = listOf(StudyCheckInStatus.Done, StudyCheckInStatus.Partly, StudyCheckInStatus.Missed, null)
         assertEquals(4, statuses.map { calendarStudyInk(it) }.toSet().size)
         for (status in statuses) assertNotEquals(calendarStudyInk(status), calendarStudyInk(status, past = true))
+    }
+
+    @Test fun aTitleThatOnlyFitsOneLineIsShownOnOneLineInsteadOfDisappearing() {
+        assertEquals(1, fittingTitleLines(2) { lines -> lines == 1 })
+        assertEquals(2, fittingTitleLines(2) { true })
+        assertNull(fittingTitleLines(2) { false })
+    }
+
+    @Test fun theMostLinesThatFitAreUsedAndNoMoreThanAllowedAreTried() {
+        val tried = mutableListOf<Int>()
+        assertEquals(2, fittingTitleLines(3) { lines -> tried += lines; lines <= 2 })
+        assertEquals(listOf(3, 2), tried)
     }
 }

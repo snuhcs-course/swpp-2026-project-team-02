@@ -258,12 +258,15 @@ internal fun CalendarEntryChip(entry: CalendarEntry, date: LocalDate, today: Loc
                 val measurer = rememberTextMeasurer()
                 val style = LocalTextStyle.current.merge(TextStyle(fontSize = titleSize,
                     lineHeight = titleSize * 1.35f, fontWeight = FontWeight.Medium))
-                // Measure with unconstrained height: never paint a partially clipped title line.
+                // Measure with unconstrained height: never paint a partially clipped title line. A long
+                // title in a short entry falls back to fewer ellipsized lines instead of disappearing.
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val measured = measurer.measure(entry.title, style = style, maxLines = maxOf(lines, 2),
-                        overflow = TextOverflow.Ellipsis, constraints = Constraints(maxWidth = constraints.maxWidth))
-                    if (measured.size.height <= constraints.maxHeight) {
-                        Text(entry.title, titleModifier, style = style, maxLines = maxOf(lines, 2),
+                    val shown = fittingTitleLines(maxOf(lines, 2)) { count ->
+                        measurer.measure(entry.title, style = style, maxLines = count, overflow = TextOverflow.Ellipsis,
+                            constraints = Constraints(maxWidth = constraints.maxWidth)).size.height <= constraints.maxHeight
+                    }
+                    if (shown != null) {
+                        Text(entry.title, titleModifier, style = style, maxLines = shown,
                             overflow = TextOverflow.Ellipsis, color = textColor)
                     }
                 }
@@ -279,6 +282,12 @@ internal fun CalendarEntryChip(entry: CalendarEntry, date: LocalDate, today: Loc
             if (size == ChipSize.Month) compactBadge else 16.dp)
     }
 }
+
+/**
+ * The most title lines, from [maxLines] down to one, whose ellipsized text [fits] the entry;
+ * null when not even one line fits, so the entry shows no title rather than a clipped one.
+ */
+internal fun fittingTitleLines(maxLines: Int, fits: (Int) -> Boolean): Int? = (maxLines downTo 1).firstOrNull(fits)
 
 /** The prototype's red circular warning with a white rim. */
 @Composable
