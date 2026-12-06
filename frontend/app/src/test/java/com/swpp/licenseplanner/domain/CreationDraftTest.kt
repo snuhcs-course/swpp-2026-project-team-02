@@ -134,7 +134,7 @@ class CreationDraftTest {
         assertEquals(setOf("form", "step", "questionIndex", "availabilityWeek"), fields(CreationDraft::class.java))
         assertEquals(
             setOf(
-                "certificationId", "preparationStart", "examDate", "level", "questions", "answers",
+                "certificationId", "preparationStart", "examDate", "level", "questions", "attempt", "answers",
                 "availability", "availabilityOverrides", "busySchedules", "availabilityRest",
             ),
             fields(PlanFormState::class.java),

@@ -99,7 +99,7 @@ class DeviceCredentialTransportTest {
             listOf("GET", "POST", "POST", "POST", "POST", "GET"),
             recorded.map { it.method },
         )
-        assertEquals("/api/v1/certifications/${Certifications.all.first().id}/questions", recorded[0].path)
+        assertEquals("/api/v1/certifications/${Certifications.all.first().id}/questions?attempt=1", recorded[0].path)
         assertTrue(recorded[5].path!!.startsWith("/api/v1/study-plans?schedule_csv_file="))
         recorded.forEach { assertCarries(it, token) }
         errors.forEach { assertFalse(it.developerMessage().contains(token)) }

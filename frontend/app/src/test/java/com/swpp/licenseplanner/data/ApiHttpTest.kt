@@ -207,7 +207,7 @@ class ApiHttpTest {
         val recorded = List(4) { takeRequest() }
         assertEquals(
             listOf(
-                "GET /api/v1/certifications/${Certifications.all.first().id}/questions",
+                "GET /api/v1/certifications/${Certifications.all.first().id}/questions?attempt=1",
                 "POST /api/v1/study-plans",
                 "POST /api/v1/schedules/adjust",
                 "POST /api/v1/schedules/adjust",
