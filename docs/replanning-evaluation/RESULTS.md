@@ -123,6 +123,22 @@ No backend correctness violations were found by C1 to C5, so the change's `## Fi
 - The scripted reassessment proposal source cannot produce review sessions or 5-minute-aligned reduction budgets, so S3 and S4 offline cover little. A scripted source that handles these, or more live samples, would give a meaningful S3 and S4 rate.
 - A later exam leaves extra time unused; whether it should be used is a product question.
 
+## Refusals that cannot fit even with arbitrary splitting
+
+These 59 baseline refusals have more work than time before the exam. Keep them as expected-refusal checks. Each case ID applies to the scenario named in its row.
+
+| Scenario | Why no placement can work | Case IDs |
+|---|---|---|
+| S1 missed or partly done | Total free minutes are below the required remaining work | B02, B03, B04, B05, B07, C03, C05, D04, E05, G01, G03, G04 |
+| S2 reduced study times | Total free minutes are below the required remaining work | B01, B02, B03, B05, B07, C03, C05, D04, D05, E05, G02, G03 |
+| S5a earlier exam | Total free minutes are below the required remaining work | All 35 refusals: A01–A15, B01, B02, B03, B05, B06, B07, B08, C01, C02, C03, C04, C06, E01–E05, F01, F02, G02 |
+
+The capacity check subtracts external busy time from the learner's available windows before the exam. It counts the remaining work plus the retained study time that already uses those windows. The shortfall persists even if retained work can move, every source can be split and reordered freely, and the minimum session length, placement grid and recovery buffer are removed. S2 A06 has 180 free minutes for 180 minutes of work and is outside this list. Its refusal depends on keeping the four 45-minute sources whole.
+
+### Offline replay after the placement fix
+
+The same 46 fixtures ran through the local HTTP harness (276 scenario records). S1 successes rose from 1 to 16. The 15 recovered cases were A03, A04, A05, A11, A12, A13, A14, A15, B01, B06, C02, C06, D05, F01 and F02. S2 stayed at four successes and S5a at three. All 59 capacity failures still refused, all previously successful S1, S2 and S5a requests still succeeded, and the scorer recorded zero C1–C5 violations for those three scenarios.
+
 ## Reproduce
 
 ```bash
