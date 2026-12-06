@@ -66,7 +66,7 @@ class CertificationsTest {
             assertEquals(level, CurrentLevel.fromSelfAssessment(level2, sentence))
         }
         assertEquals("엑셀은 어느 정도 다뤄 봤나요? 고른 설명은 자기 평가 문장으로 계획 요청에 함께 보내요.", Certifications.byId(level2)?.levelPrompt)
-        assertEquals(listOf("처음 공부해요", "기본 기능은 알아요", "익숙해요"), CurrentLevel.entries.map { it.label })
+        assertEquals(listOf("처음 공부해요", "기본 내용은 알아요", "익숙해요"), CurrentLevel.entries.map { it.label })
     }
 
     @Test fun anUnknownCertificationOrSentenceHasNoLevel() {

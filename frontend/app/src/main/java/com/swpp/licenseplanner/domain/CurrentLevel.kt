@@ -6,7 +6,7 @@ package com.swpp.licenseplanner.domain
  */
 enum class CurrentLevel(val label: String) {
     BEGINNER("처음 공부해요"),
-    INTERMEDIATE("기본 기능은 알아요"),
+    INTERMEDIATE("기본 내용은 알아요"),
     ADVANCED("익숙해요"),
     ;
 

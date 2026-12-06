@@ -1811,7 +1811,7 @@ behavior still need the manual live and emulator checks above.
 Fixed inputs for repeatable plan-quality and performance checks. Use the APKs
 from `assembleDemoDebug`/`assembleLiveDebug` (or CI's `android-debug-apks`
 artifact), and record the APK SHA-256 and the backend commit with each result.
-Both cases choose 기본 기능은 알아요 and answer every example question
+Both cases choose 기본 내용은 알아요 and answer every example question
 correctly, with preparation starting 2026-10-19. The demo results below were
 observed on 2026-10-17 with the earlier five-question build (answers B, B, A, A,
 C) and the earlier demo workload rule; the 18-question bank has more topics and
