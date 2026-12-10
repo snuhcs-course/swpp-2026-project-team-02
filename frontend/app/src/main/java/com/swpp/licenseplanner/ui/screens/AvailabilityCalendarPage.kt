@@ -32,6 +32,12 @@ import com.swpp.licenseplanner.domain.*
 import com.swpp.licenseplanner.ui.CalendarReadState
 import java.time.LocalDate
 
+/** Saved plans reuse the same calendar, palette, undo and minute editor as creation. */
+data class AvailabilityEditorOptions(
+    val title: String, val actionLabel: String, val actionEnabled: Boolean, val note: String,
+    val intent: ButtonIntent = ButtonIntent.Preview,
+)
+
 /** A full-height week editor; the palette and optional tools stay outside the painting surface. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -41,6 +47,7 @@ internal fun AvailabilityCalendarPage(
     onBack: () -> Unit, onGenerate: () -> Unit, onReadCalendar: () -> Unit, onOpenCalendarSettings: () -> Unit,
     inputEditSource: Int?, onClose: (() -> Unit)?, onEditWindow: (AvailabilityWindowTarget) -> Unit,
     existingBusy: List<AvailabilityBusy> = emptyList(),
+    editor: AvailabilityEditorOptions? = null,
 ) {
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var brush by rememberSaveable { mutableStateOf(TimeBrush.Weekly) }
@@ -60,10 +67,11 @@ internal fun AvailabilityCalendarPage(
 
     Column(Modifier.fillMaxSize().background(Color.White).statusBarsPadding().testTag("availability-calendar-page")) {
         Row(Modifier.fillMaxWidth().height(58.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            CalendarIconButton(CalendarIcon.Back, "이전 단계", enabled = !generating, onClick = onBack)
-            Text("공부 선호 시간", Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            CalendarIconButton(CalendarIcon.Back, if (editor == null) "이전 단계" else "계획으로 돌아가기", enabled = !generating, onClick = onBack)
+            Text(editor?.title ?: "공부 선호 시간", Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             TextButton(onClick = { settingsOpen = true }, enabled = !generating) { Text("설정", color = Color(0xFF50715B)) }
-            ContextHelpButton(ContextHelpTopic.AVAILABILITY)
+            if (editor == null) ContextHelpButton(ContextHelpTopic.AVAILABILITY)
+            else ContextHelpButton(ContextHelpTopic.STUDY_TIME, ContextHelpTopic.AVAILABILITY)
             if (onClose != null) TextButton(onClick = onClose, enabled = !generating,
                 contentPadding = PaddingValues(0.dp), modifier = Modifier.width(36.dp).semantics { contentDescription = "학습 계획 생성 닫기" }) {
                 CalendarIconGlyph(CalendarIcon.Close, Color(0xFF55585F))
@@ -115,12 +123,18 @@ internal fun AvailabilityCalendarPage(
         Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
             HorizontalDivider(color = Color(0xFFEEEEEE))
             Column(Modifier.padding(horizontal = 18.dp, vertical = 10.dp)) {
+                if (editor == null && inputEditSource != null) Text(inputEditNote(inputEditSource), Modifier.padding(bottom = 6.dp),
+                    fontSize = 11.sp, lineHeight = 17.sp, color = Color(0xFF777777))
+                editor?.let { Text(it.note, Modifier.padding(bottom = 6.dp).testTag("study-time-impact"),
+                    fontSize = 11.sp, lineHeight = 17.sp, color = Color(0xFF777777)) }
                 if (!plansSaved && !generating) Text("저장된 계획을 확인한 뒤 만들 수 있어요", fontSize = 11.sp, color = Color(0xFFBD4252))
                 CreationButton(when {
-                    generating -> "계획을 만드는 중…"
+                    generating -> if (editor == null) "계획을 만드는 중…" else "변경 예정을 확인하는 중…"
+                    editor != null -> editor.actionLabel
                     inputEditSource != null -> "새 계획 만들기"
                     else -> "학습 계획 생성하기"
-                }, Modifier.fillMaxWidth(), Color(0xFF2B8A57), Color.White, enabled && error == null, generating, intent = ButtonIntent.Preview, onClick = onGenerate)
+                }, Modifier.fillMaxWidth(), Color(0xFF2B8A57), Color.White, enabled && error == null && editor?.actionEnabled != false,
+                    generating, intent = editor?.intent ?: ButtonIntent.Preview, onClick = onGenerate)
             }
         }
     }
@@ -137,6 +151,7 @@ internal fun AvailabilityCalendarPage(
                     onEdit = { index -> actions.onCapture(day, index, editWeek)?.let(onEditWindow) },
                     onRemove = { index -> actions.onCapture(day, index, editWeek)?.let(actions.onRemove) })
             }
+            if (editor == null) {
             HorizontalDivider()
             Text("휴대폰 캘린더", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             Text(when (calendarRead) {
@@ -150,7 +165,7 @@ internal fun AvailabilityCalendarPage(
                 Text(if (reading) "캘린더 일정을 읽는 중…" else "캘린더 일정 불러오기")
             }
             if (calendarRead == CalendarReadState.PermissionDenied) TextButton(onClick = onOpenCalendarSettings) { Text("앱 설정 열기") }
-            inputEditSource?.let { Text(inputEditNote(it), fontSize = 11.sp, color = Color(0xFF888888)) }
+            }
             Spacer(Modifier.height(16.dp))
         }
     }

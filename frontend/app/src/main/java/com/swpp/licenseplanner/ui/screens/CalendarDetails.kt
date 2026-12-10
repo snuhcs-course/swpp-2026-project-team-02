@@ -102,7 +102,7 @@ internal fun SessionDetailScreen(
     var confirmDelete by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
     if (confirmDelete && session != null && onDelete != null) DeleteSessionDialog(session.topic.ifBlank { "학습 일정" },
         onCancel = { confirmDelete = false }, onDelete = { confirmDelete = false; onDelete() })
-    DetailPage("학습 일정", onBack, trailing = {
+    DetailPage("학습 일정", onBack, helpTopic = ContextHelpTopic.SESSION, trailing = {
         if (onDelete != null && session != null) ToolbarIcon(CalendarIcon.Trash, "학습 일정 삭제",
             enabled = storage == PlanStorage.Ready, busy = storage == PlanStorage.Saving) { confirmDelete = true }
     }) {

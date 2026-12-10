@@ -34,6 +34,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.foundation.ScrollState
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -69,13 +74,20 @@ internal enum class ContextHelpTopic(val label: String, val title: String, val s
             HelpSection("이동", listOf(
                 "달력 빈 곳을 좌우로 밀면 이전·다음 기간으로 가요.",
                 "☰ 계획 목록에서 년·월·주·일 보기와 표시할 계획을 골라요.",
-                "월 보기 아래 목록은 손잡이를 끌어 펼치고, 좌우로 밀면 하루씩 바뀌어요.",
+                "월 보기에서 날짜를 누르거나 달력을 위로 밀면 날짜 상세를 열어요. 아래 목록을 좌우로 밀면 하루씩 바뀌어요.",
             )),
             HelpSection("일정 다루기", listOf(
                 "일정을 누르면 자세히 보고 기록·삭제할 수 있어요.",
-                "앞으로의 일정을 길게 눌러 끌면 다른 날짜·시간으로 옮겨요.",
+                "오늘 이후 일정을 길게 눌러 끌면 다른 날짜·시간으로 옮겨요. 이동 모드에서는 다시 길게 누르지 않아도 돼요.",
+                "어제 이전 일정은 학습 기록을 남긴 뒤 같은 날짜 안에서만 시간을 바꿀 수 있어요. 오늘 일정은 시간이 지났어도 옮길 수 있어요.",
+                "오늘부터 시험일까지는 본래 색으로, 그 밖의 기간은 회색으로 표시해요. 이동 중에는 선택한 계획의 시험일을 기준으로 해요.",
+                "주·일 보기에서는 두 손가락으로 시간표를 확대·축소해요. 주 보기에서 가로로 벌리면 일 보기, 일 보기에서 모으면 주 보기로 바뀌어요.",
                 "+ 버튼으로 학습 계획을 만들거나 학습 일정을 추가해요.",
                 if (BuildConfig.DEMO_MODE) "데모 버전은 이 기기에서 시연용으로 계산해요." else "계획 생성과 조정은 서버에서 처리해요.",
+            )),
+            HelpSection("변경 미리보기", listOf(
+                "깜빡이는 일정은 변경 예정이에요. 하단 창을 위로 밀면 상세 내용을 보고 아래로 밀면 접을 수 있어요.",
+                "날짜와 시간을 조정한 뒤 ‘이동하기’ 또는 ‘적용하기’를 눌러 반영해요. 취소하면 해당 이동이나 변경을 반영하지 않아요.",
             )),
         ),
     ),
@@ -131,6 +143,70 @@ internal enum class ContextHelpTopic(val label: String, val title: String, val s
             "다시 추가하면 중복될 수 있으니 기존 일정을 먼저 확인하세요.",
         ))),
     ),
+    CERTIFICATION("자격증 선택 도움말", "학습 계획 시작하기", listOf(HelpSection("", listOf(
+        "준비할 자격증을 선택하고 진단 평가와 공부 시간 설정을 진행해요.",
+        "생성한 계획은 요약과 달력 미리보기에서 확인한 뒤 최종 확정해요.",
+    )))),
+    DIAGNOSIS("진단 평가 도움말", "진단 평가와 결과", listOf(HelpSection("", listOf(
+        "모르면 ‘잘 모르겠어요’를 선택하세요. 현재 이해도를 기준으로 학습 시간을 배정해요.",
+        "필수 문항 이후 답변에 맞는 맞춤 문항이 이어질 수 있어요. 문항 수 표시에서 구성을 확인하세요.",
+        "자가 진단을 마치면 일정 변경 여부와 별개로 진단 기록을 저장해요. 결과를 반영한 재배정은 미리보기 후 선택할 수 있어요.",
+    )))),
+    SCHEDULE_SETUP("계획 설정 도움말", "기간과 공부 시간 설정", listOf(HelpSection("", listOf(
+        "준비 시작일과 시험일, 실제로 공부할 수 있는 시간을 정해요. 시험일 전까지 학습을 배정해요.",
+        "선호 시간을 바꾸어도 미리보기의 마지막 적용 전까지 기존 계획은 유지돼요.",
+    )))),
+    PLAN_SUMMARY("계획 요약 도움말", "계획 요약 확인하기", listOf(HelpSection("", listOf(
+        "준비 기간과 학습 주제별 배정 시간을 확인하고 ‘일정 미리보기’로 달력 배치를 확인하세요.",
+        "미리보기에서는 일정을 옮겨 조정할 수 있어요. 마지막 적용 전까지 변경 예정 상태예요.",
+        "AI 코멘트 아이콘이 활성화되어 있으면 배정 설명을 볼 수 있어요. 내용이 없으면 비활성화돼요.",
+    )))),
+    PLAN_PROGRESS("학습 현황 도움말", "학습 현황 읽기", listOf(HelpSection("", listOf(
+        "진행률 막대는 실제 학습량, 기준선은 현재까지의 예상 진행률이에요. 아래 문구로 앞서거나 뒤처진 정도를 확인해요.",
+        "원 그래프의 색상 영역이나 범례를 누르면 해당 상태의 일정을 확인해요. 학습 주제별 시간 배정 그래프에서는 주제 상세로 이동해요.",
+        "일정 목록의 항목을 누르면 해당 주의 달력에서 위치를 확인할 수 있어요.",
+        "‘입력 바꿔 새 계획 만들기’는 이 계획의 저장된 입력을 불러와 별도 계획을 만들어요. 기존 계획과 학습 기록은 유지돼요.",
+    )))),
+    SESSION("학습 일정 도움말", "학습 기록과 일정 수정", listOf(HelpSection("", listOf(
+        "진행률은 1% 단위로 조절하고 숫자를 눌러 직접 입력할 수 있어요. 0%는 ‘못 했어요’, 100%는 ‘다 했어요’로 선택돼요.",
+        "이 화면의 학습 기록은 수정하면 바로 저장돼요. ‘날짜·시간 수정’과 ‘자동으로 옮기기’는 달력에서 변경 예정 위치를 보여줘요.",
+        "종 아이콘에서 알람을 설정해요. 알림·정확한 알람 권한이 있어야 설정한 시각에 울릴 수 있어요.",
+        "어제 이전 일정은 기록을 남긴 뒤 같은 날짜 안에서만 시간을 바꿀 수 있어요. 삭제 후에는 잠시 표시되는 ‘실행 취소’로 복구할 수 있어요.",
+    )))),
+    SETTINGS("설정 도움말", "캘린더와 알람 설정", listOf(HelpSection("", listOf(
+        "캘린더 동기화는 선택한 휴대폰 일정을 읽어 표시하고 배정·충돌 확인에 반영해요. 앱의 학습 일정을 내보내는 기능과는 달라요.",
+        "기본 학습 일정 알람은 개별 알람을 정하지 않은 일정에 적용해요. 초기값은 10분 전이에요.",
+        "일정 색상은 학습 상태별로 바꿀 수 있어요. ‘기본값으로’를 누르면 원래 색상으로 돌아가요.",
+    )))),
+    HISTORY("진단 기록 도움말", "자가 진단 기록", listOf(HelpSection("", listOf(
+        "진단 결과는 재배정을 적용하지 않아도 저장돼요. 기록이나 그래프의 점을 누르면 해당 회차 결과를 볼 수 있어요.",
+        "점수는 해당 회차의 진단 결과예요. 실제 학습 진행률과는 다른 지표예요.",
+    )))),
+    ALLOCATION("배정 비교 도움말", "배정 시간 비교하기", listOf(HelpSection("", listOf(
+        "주제별로 기존 배정 시간과 새 배정 시간, 늘거나 줄어든 양을 비교해요.",
+        "아직 실제 일정은 바뀌지 않았어요. 다음 달력 미리보기에서 배치를 확인한 뒤 적용하세요.",
+    )))),
+    SEARCH("일정 검색 도움말", "일정 검색 범위", listOf(HelpSection("", listOf(
+        "현재 보고 있는 달과 관계없이 활성 계획의 전체 기간 일정을 검색해요.",
+        "검색 결과를 누르면 해당 일정이 있는 달력 위치로 이동해요.",
+    )))),
+    REPLANNING("재배정 도움말", "남은 학습 다시 배정하기", listOf(HelpSection("", listOf(
+        "못 했거나 일부만 했거나 기록하지 않은 일정의 남은 분량을 고려해요. 과거 기록과 완료 일정은 유지해요.",
+        "필요하면 시험일과 공부 선호 시간을 바꾸고, 주제별 시간 비교와 달력 미리보기를 확인하세요.",
+        "미리보기에서 바꾼 날짜·시간은 마지막 ‘적용하기’를 눌러야 반영돼요. 취소하면 기존 계획을 유지해요.",
+    )))),
+    PLAN_LIST("계획 목록 도움말", "표시할 계획과 현황", listOf(HelpSection("", listOf(
+        "스위치로 달력에 표시할 계획을 골라요. 비활성화하면 해당 계획의 학습 일정과 시험일을 숨겨요.",
+        "막대는 실제 진행률, 기준선은 예상 진행률이에요. 예상보다 뒤처지면 붉은 시계가 표시돼요.",
+        "계획 카드를 누르면 상세 현황을 보고, ‘충돌 일정’에서 시간이 겹치는 일정을 확인할 수 있어요.",
+        "오른쪽 위 톱니바퀴에서 캘린더 동기화, 기본 알람, 일정 색상을 설정해요.",
+    )))),
+    STUDY_TIME("공부 시간 변경 도움말", "공부 시간 바꾸기", listOf(HelpSection("", listOf(
+        "빨강은 매주 기본 시간, 파랑은 선택한 주의 추가 시간, 회색 무늬는 선택한 주의 휴식이에요. 주를 바꾸어 각각 편집할 수 있어요.",
+        "새 공부 시간에 맞지 않는 앞으로의 일정만 남은 분량으로 다시 배치해요. 맞는 일정과 완료·과거 기록은 유지하고, 늘어난 시간을 새 일정으로 채우지는 않아요.",
+        "영향받는 일정이 있으면 달력 미리보기에서 확인한 뒤 적용해요. 옮길 일정이 없으면 ‘저장하기’로 공부 시간만 저장해요.",
+        "‘이 계획 다시 만들기’는 기존 입력으로 계획 전체를 새로 생성해 교체해요. 교체하면 이전 공부 기록이 지워지므로 새로 시작할 때 사용하세요.",
+    )))),
 }
 
 /** The whole guidance as plain text: legend labels, then every line. */
@@ -153,8 +229,10 @@ internal fun ContextHelpButton(topic: ContextHelpTopic, vararg additionalTopics:
         }
     }
     if (showing) Dialog(onDismissRequest = { showing = false }) {
-        Surface(shape = RoundedCornerShape(24.dp), color = Color.White) {
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 22.dp)) {
+        val scroll = rememberScrollState()
+        Surface(modifier = Modifier.heightIn(max = (LocalConfiguration.current.screenHeightDp * .82f).dp),
+            shape = RoundedCornerShape(24.dp), color = Color.White) {
+            Column(Modifier.helpScrollIndicator(scroll).verticalScroll(scroll).padding(horizontal = 24.dp, vertical = 22.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(if (additionalTopics.isEmpty()) topic.title else "계획 안내", Modifier.weight(1f), fontSize = UiMetrics.DialogTitle,
                         fontWeight = FontWeight.SemiBold, color = Color(0xFF202124))
@@ -174,6 +252,21 @@ internal fun ContextHelpButton(topic: ContextHelpTopic, vararg additionalTopics:
                 }
             }
         }
+    }
+}
+
+/** Keep the scroll affordance visible while there is overflow, including when idle. */
+internal fun Modifier.helpScrollIndicator(scroll: ScrollState, color: Color = Color(0xFF969A9E)): Modifier = drawWithContent {
+    drawContent()
+    if (scroll.maxValue > 0) {
+        val inset = 14.dp.toPx()
+        val track = (size.height - 2 * inset).coerceAtLeast(0f)
+        val thumb = (track * size.height / (size.height + scroll.maxValue)).coerceAtLeast(24.dp.toPx()).coerceAtMost(track)
+        val y = inset + (track - thumb) * scroll.value / scroll.maxValue
+        drawLine(color.copy(alpha = .18f), androidx.compose.ui.geometry.Offset(size.width - 5.dp.toPx(), inset),
+            androidx.compose.ui.geometry.Offset(size.width - 5.dp.toPx(), inset + track), 3.dp.toPx(), StrokeCap.Round)
+        drawLine(color, androidx.compose.ui.geometry.Offset(size.width - 5.dp.toPx(), y),
+            androidx.compose.ui.geometry.Offset(size.width - 5.dp.toPx(), y + thumb), 3.dp.toPx(), StrokeCap.Round)
     }
 }
 

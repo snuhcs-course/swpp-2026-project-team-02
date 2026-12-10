@@ -2,6 +2,7 @@ package com.swpp.licenseplanner.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -105,6 +106,9 @@ fun CalendarExportDialog(
                 Modifier.verticalScroll(rememberScrollState()).padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
+                androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    com.swpp.licenseplanner.ui.screens.PopupHelpButton(com.swpp.licenseplanner.ui.screens.PopupHelpTopic.EXPORT)
+                }
                 when (phase) {
                     CalendarExportPhase.RequestingPermission, CalendarExportPhase.AwaitingPermission -> {
                         Heading("캘린더 권한 확인")

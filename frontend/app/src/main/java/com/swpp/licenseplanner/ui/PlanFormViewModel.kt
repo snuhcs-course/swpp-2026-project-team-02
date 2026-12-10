@@ -548,6 +548,8 @@ class PlanFormViewModel(
      */
     private val _inputEditSource = MutableStateFlow<Int?>(null)
     val inputEditSource: StateFlow<Int?> = _inputEditSource.asStateFlow()
+    private val _restoredInputAnswers = MutableStateFlow(false)
+    val restoredInputAnswers: StateFlow<Boolean> = _restoredInputAnswers.asStateFlow()
 
     private val _remainingStudy = MutableStateFlow<RemainingStudyState?>(null)
     val remainingStudy: StateFlow<RemainingStudyState?> = _remainingStudy.asStateFlow()
@@ -901,6 +903,7 @@ class PlanFormViewModel(
             else it.copy(certificationId = id, questions = emptyList(), attempt = null, answers = emptyMap())
         }
         if (_form.value.certificationId != before) {
+            _restoredInputAnswers.value = false
             _questionLoad.value = QuestionLoadState.Idle
             _questionIndex.value = 0
             checkpointQuestion = 0
@@ -1254,6 +1257,7 @@ class PlanFormViewModel(
             if (_form.value.certificationId != certificationId) return@launch
             when (outcome) {
                 is QuestionOutcome.Loaded -> {
+                    _restoredInputAnswers.value = false
                     _form.update { it.copy(questions = outcome.questions, attempt = outcome.attempt, answers = emptyMap()) }
                     _questionLoad.value = QuestionLoadState.Loaded
                     _questionIndex.value = 0
@@ -2587,17 +2591,24 @@ class PlanFormViewModel(
 
     /** What replacing [ordinal]'s weekly study times with [weekly] would do, or why it cannot be done. */
     fun studyTimeImpact(ordinal: Int, weekly: WeekWindows): StudyTimeImpact {
+        val current = plan(ordinal)?.let { AvailabilityWire.context(it.original) }
+            ?: return StudyTimeImpact.Invalid("공부 시간을 읽을 수 없어요.")
+        return studyTimeImpact(ordinal, StudyAvailability(weekly, current.overrides))
+    }
+
+    /** Judges the complete edited preference, including week-specific additions and rest. */
+    fun studyTimeImpact(ordinal: Int, availability: StudyAvailability): StudyTimeImpact {
         val plan = plan(ordinal) ?: return StudyTimeImpact.Invalid("계획을 찾을 수 없어요.")
         val current = AvailabilityWire.context(plan.original) ?: return StudyTimeImpact.Invalid("공부 시간을 읽을 수 없어요.")
-        val week = weekly.mapValues { (_, windows) -> windows.sortedWith(compareBy({ it.start }, { it.durationMinutes })) }
+        fun canonical(week: WeekWindows) = week.mapValues { (_, windows) -> windows.sortedWith(compareBy({ it.start }, { it.durationMinutes })) }
             .filterValues { it.isNotEmpty() }
-        val next = StudyAvailability(week, current.overrides)
+        val next = StudyAvailability(canonical(availability.base), availability.overrides.mapValues { canonical(it.value) })
         return when {
             plan.isDemo -> StudyTimeImpact.Invalid("데모 계획에서는 공부 시간을 바꿀 수 없어요.")
             !plan.canAdjust -> StudyTimeImpact.Invalid("계획을 다시 불러온 뒤 바꿀 수 있어요.")
-            week.isEmpty() -> StudyTimeImpact.Invalid("공부 시간을 한 곳 이상 넣어 주세요.")
-            StudyAvailability(week).firstOverlap() != null -> StudyTimeImpact.Invalid("겹치는 공부 시간이 있어요. 시간을 조정해 주세요.")
-            next.firstOverlap() != null -> StudyTimeImpact.Invalid("따로 정한 주의 공부 시간과 겹쳐요. 그 주의 시간은 여기서 바꿀 수 없어요. 시간을 조정해 주세요.")
+            !next.hasWindows() -> StudyTimeImpact.Invalid("공부 시간을 한 곳 이상 넣어 주세요.")
+            AvailabilityWire.context(AvailabilityWire.week(next.base), AvailabilityWire.overrides(next.overrides)) == null ->
+                StudyTimeImpact.Invalid("겹치거나 올바르지 않은 공부 시간이 있어요. 시간을 조정해 주세요.")
             next == current -> StudyTimeImpact.Unchanged
             else -> StudyTimeSplit.sources(plan, next, currentMinute())
                 ?.let { StudyTimeImpact.Ready(next, it) } ?: StudyTimeImpact.Invalid(UNREADABLE_REPORT)
@@ -2605,12 +2616,17 @@ class PlanFormViewModel(
     }
 
     /**
-     * Replaces [ordinal]'s weekly study times, keeping its per-week replacements. With no session
+     * Replaces [ordinal]'s study times. With no session
      * that stops fitting they are saved at once; otherwise those sessions are first placed again
      * under the new times, as an unsaved preview.
      */
     fun startStudyTimeChange(ordinal: Int, weekly: WeekWindows): Boolean {
-        val impact = studyTimeImpact(ordinal, weekly) as? StudyTimeImpact.Ready ?: return false
+        val current = plan(ordinal)?.let { AvailabilityWire.context(it.original) } ?: return false
+        return startStudyTimeChange(ordinal, StudyAvailability(weekly, current.overrides))
+    }
+
+    fun startStudyTimeChange(ordinal: Int, availability: StudyAvailability): Boolean {
+        val impact = studyTimeImpact(ordinal, availability) as? StudyTimeImpact.Ready ?: return false
         if (busy || !storageReady || _examChange.value.let { it is ExamChangeState.Loading || it is ExamChangeState.Saving }) return false
         val plan = plan(ordinal) ?: return false
         val exam = WireDateTime.parseOrNull(plan.original.examDate) ?: return false
@@ -4139,13 +4155,38 @@ class PlanFormViewModel(
      */
     fun creationExitNeedsDecision(): Boolean = _form.value.hasInputBeyondDefaults(today)
 
-    /**
-     * Records that the held inputs, which produced the shown plan [ordinal], are reopened to make a
-     * new plan. Returns false, recording nothing, unless [ordinal] is that generated plan.
-     */
+    /** Copying inputs does not edit the source plan, require its server identity or require a recent generation. */
+    fun inputEditBlockReason(ordinal: Int): String? = when {
+        plan(ordinal) == null -> "계획을 찾을 수 없어요."
+        !canDecideDraft() || _examChange.value.let { it is ExamChangeState.Loading || it is ExamChangeState.Saving } ->
+            "진행 중인 작업을 마치고 저장한 뒤 사용할 수 있어요."
+        com.swpp.licenseplanner.data.savedPlanInputs(plan(ordinal)!!.original) == null -> "저장된 입력을 읽을 수 없어요."
+        else -> null
+    }
+
+    /** Restore this saved plan's inputs into a separate creation, without writing plans or records. */
     fun startInputEdit(ordinal: Int): Boolean {
-        if (_generatedPlan.value != ordinal) return false
+        if (inputEditBlockReason(ordinal) != null) return false
+        val restored = com.swpp.licenseplanner.data.savedPlanInputs(plan(ordinal)!!.original) ?: return false
+        abandonTask(TrackedTask.Assessment)
+        abandonTask(TrackedTask.Availability)
+        clearCreationResults()
+        _form.value = restored
+        _questionLoad.value = if (restored.questions.isEmpty()) QuestionLoadState.Idle else QuestionLoadState.Loaded
+        _questionIndex.value = 0
+        checkpointQuestion = 0
+        _creationStep.value = when {
+            restored.level == null -> CreationStep.LEVEL
+            !restored.allAnswered -> CreationStep.QUESTIONS
+            restored.datesError != null || restored.examDate?.isAfter(currentDate()) != true -> CreationStep.DATES
+            else -> CreationStep.AVAILABILITY
+        }
+        _availabilityWeek.value = restored.studyWeeks.firstOrNull { it >= StudyAvailability.mondayOf(currentDate()) }
+            ?: restored.studyWeeks.lastOrNull()
+        _calendarRead.value = if (restored.busySchedules.isEmpty()) CalendarReadState.Idle
+            else CalendarReadState.Loaded(restored.busySchedules.size, 0, 0)
         _inputEditSource.value = ordinal
+        _restoredInputAnswers.value = restored.questions.isNotEmpty()
         return true
     }
 
@@ -4275,6 +4316,7 @@ class PlanFormViewModel(
         _generation.value = GenerationState.Idle
         _generatedPlan.value = null
         _inputEditSource.value = null
+        _restoredInputAnswers.value = false
         calendarReadId += 1
     }
 

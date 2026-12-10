@@ -34,7 +34,7 @@ import com.swpp.licenseplanner.ui.theme.*
 @Composable
 internal fun CalendarSyncDialog(state: CalendarSyncSelection, onToggle: (Long) -> Unit, onCancel: () -> Unit,
     onSync: () -> Unit, onRetry: () -> Unit, onPermission: () -> Unit) {
-    AlertDialog(onDismissRequest = { if (!state.applying) onCancel() }, title = { Text("동기화할 캘린더 선택") },
+    AlertDialog(onDismissRequest = { if (!state.applying) onCancel() }, title = { PopupHelpTitle("동기화할 캘린더 선택", PopupHelpTopic.SYNC) },
         text = {
             Column(Modifier.heightIn(max = (LocalConfiguration.current.screenHeightDp * .6f).dp)
                 .verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -43,7 +43,7 @@ internal fun CalendarSyncDialog(state: CalendarSyncSelection, onToggle: (Long) -
                     state.loading -> CircularProgressIndicator(Modifier.size(28.dp).align(Alignment.CenterHorizontally))
                     state.needsPermission -> {
                         Text("휴대폰 캘린더 목록을 보려면 읽기 권한이 필요해요.")
-                        TextButton(onClick = onPermission) { Text("권한 허용") }
+                        DialogDismissButton(onClick = onPermission) { Text("권한 허용") }
                     }
                     state.calendars.isEmpty() && state.error == null -> Text("동기화할 캘린더가 없어요. 휴대폰의 캘린더 계정을 확인해 주세요.")
                 }
@@ -57,11 +57,14 @@ internal fun CalendarSyncDialog(state: CalendarSyncSelection, onToggle: (Long) -
                     }
                 }
                 state.error?.let { Text(it, color = Color(0xFFC23039), fontSize = 12.sp) }
-                if (state.error != null && !state.applying) TextButton(onClick = onRetry) { Text("다시 불러오기") }
+                if (state.error != null && !state.applying) DialogDismissButton(onClick = onRetry) { Text("다시 불러오기") }
             }
         }, confirmButton = {
-            TextButton(onClick = onSync, enabled = !state.loading && !state.applying && !state.needsPermission && state.selected.isNotEmpty()) {
-                if (state.applying) CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 2.dp)
+            Button(onClick = onSync, enabled = !state.loading && !state.applying && !state.needsPermission && state.selected.isNotEmpty(),
+                shape = RoundedCornerShape(UiMetrics.ControlRadius),
+                colors = ButtonDefaults.buttonColors(containerColor = UiColors.Action, contentColor = Color.White,
+                    disabledContainerColor = UiColors.DisabledSurface, disabledContentColor = UiColors.DisabledInk)) {
+                if (state.applying) CircularProgressIndicator(Modifier.size(15.dp), color = UiColors.DisabledInk, strokeWidth = 2.dp)
                 Text(if (state.applying) "동기화 중…" else "동기화", Modifier.padding(start = if (state.applying) 8.dp else 0.dp))
             }
         }, dismissButton = { DialogDismissButton(onClick = onCancel, enabled = !state.applying) { Text("취소") } })
@@ -70,24 +73,15 @@ internal fun CalendarSyncDialog(state: CalendarSyncSelection, onToggle: (Long) -
 @Composable
 internal fun ScheduleColorSettings(onChange: (ScheduleColor, Long) -> Unit, onReset: () -> Unit) {
     var editing by rememberSaveable { mutableStateOf<ScheduleColor?>(null) }
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(UiMetrics.CardRadius)).background(Color.White).padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("일정 색상", Modifier.weight(1f), fontSize = UiMetrics.SectionTitle, fontWeight = FontWeight.SemiBold, color = CreationInk)
-            TextButton(onClick = onReset) { Text("기본값으로", fontSize = 12.sp) }
-        }
-        Text("상태별 색상을 선택해 변경하세요.",
-            fontSize = 12.sp, lineHeight = 20.sp, color = CreationMuted)
+    SettingsCard(CalendarIcon.Palette, "일정 색상", "상태별 색상을 선택해 변경하세요.") {
         ScheduleColor.entries.forEach { key ->
             val color = ScheduleColors.color(key)
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) { editing = key }
-                .semantics(mergeDescendants = true) { contentDescription = "${key.label} 색상 변경" }.padding(vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Box(Modifier.size(30.dp).clip(CircleShape).background(color).border(1.dp, Color(0x22000000), CircleShape))
-                Text(key.label, Modifier.weight(1f), fontSize = 13.sp, color = CreationInk)
-                Text("#%06X".format(color.toArgb() and 0xFFFFFF), fontSize = 11.sp, color = CreationMuted)
-            }
+            SettingsActionButton(key.label, onClick = { editing = key }, description = "${key.label} 색상 변경",
+                value = "#%06X".format(color.toArgb() and 0xFFFFFF), leading = {
+                    Box(Modifier.size(24.dp).clip(CircleShape).background(color).border(1.dp, Color(0x22000000), CircleShape))
+                })
         }
+        SettingsActionButton("기본값으로", onClick = onReset, showChevron = false)
     }
     editing?.let { key ->
         androidx.compose.runtime.key(key) { ScheduleColorDialog(key, onCancel = { editing = null }, onApply = { value -> onChange(key, value); editing = null }) }

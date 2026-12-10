@@ -24,24 +24,18 @@ internal fun CalendarSettingsScreen(display: CalendarDisplay, onBack: () -> Unit
     onRetrySync: () -> Unit = {}, onSyncPermission: () -> Unit = {},
     onColorChange: (com.swpp.licenseplanner.ui.theme.ScheduleColor, Long) -> Unit = { _, _ -> }, onResetColors: () -> Unit = {}) {
     BackHandler(onBack = onBack)
-    DetailPage("설정", onBack) {
+    DetailPage("설정", onBack, helpTopic = ContextHelpTopic.SETTINGS) {
         Column(verticalArrangement = Arrangement.spacedBy(UiMetrics.SectionGap)) {
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(UiMetrics.CardRadius)).background(Color.White).padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text("캘린더 동기화", fontSize = UiMetrics.SectionTitle, fontWeight = FontWeight.SemiBold, color = CreationInk)
-            Text("휴대폰 일정을 다시 불러오고 학습 일정과 겹치는지 확인해요.", fontSize = 13.sp,
-                lineHeight = 20.sp, color = CreationMuted)
+        SettingsCard(CalendarIcon.Calendar, "캘린더 동기화", "휴대폰 일정을 다시 불러오고 학습 일정과 겹치는지 확인해요.") {
             Text(when (display) {
                 CalendarDisplay.Loading -> "휴대폰 일정을 불러오는 중이에요."
                 CalendarDisplay.PermissionMissing -> "캘린더 읽기 권한이 필요해요."
                 CalendarDisplay.Unavailable -> "휴대폰 일정을 불러오지 못했어요. 다시 시도해 주세요."
                 is CalendarDisplay.Ready -> "현재 달력 범위의 휴대폰 일정 ${display.events.size}개를 표시하고 있어요."
-            }, fontSize = 13.sp, lineHeight = 20.sp, color = CreationMuted)
-            CreationButton(if (display == CalendarDisplay.Loading) "동기화 중…" else "캘린더 동기화",
-                Modifier.fillMaxWidth(), CreationGreen, Color.White, display != CalendarDisplay.Loading,
-                busy = display == CalendarDisplay.Loading, onClick = onRefresh)
-            OutlinedButton(onClick = onPermissions, modifier = Modifier.fillMaxWidth().heightIn(min = UiMetrics.ButtonHeight),
-                shape = RoundedCornerShape(UiMetrics.ControlRadius)) { Text("캘린더 권한 설정", fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
+            }, fontSize = 12.sp, lineHeight = 20.sp, color = CreationMuted)
+            SettingsActionButton(if (display == CalendarDisplay.Loading) "동기화 중…" else "캘린더 동기화",
+                onClick = onRefresh, enabled = display != CalendarDisplay.Loading, busy = display == CalendarDisplay.Loading)
+            SettingsActionButton("캘린더 권한 설정", onClick = onPermissions)
         }
         StudyReminderSetting()
         ScheduleColorSettings(onColorChange, onResetColors)

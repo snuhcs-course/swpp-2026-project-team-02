@@ -1196,6 +1196,7 @@ fun AppNavigation(
             })
         }
         screen(nav, Routes.QUESTIONS) { entry ->
+            val restoredAnswers by viewModel.restoredInputAnswers.collectAsStateWithLifecycle()
             QuestionsScreen(
                 form = form,
                 loadState = questionLoad,
@@ -1206,6 +1207,7 @@ fun AppNavigation(
                 onExit = { nav.goBack(entry, Routes.LEVEL) },
                 onFinished = { viewModel.reachCreationStep(CreationStep.RESULTS); nav.go(Routes.RESULTS) },
                 onClose = { closeCreation(entry) },
+                restoredAnswers = restoredAnswers,
             )
         }
         screen(nav, Routes.RESULTS) { entry ->
@@ -1324,7 +1326,6 @@ fun AppNavigation(
         // The plan detail screens read the stored plan by ordinal; a missing plan returns.
         screen(nav, Routes.PLAN_DETAIL, arguments = listOf(navArgument(Routes.PLAN_ORDINAL) { type = NavType.IntType })) { entry ->
             val plans by viewModel.plans.collectAsStateWithLifecycle()
-            val generatedPlan by viewModel.generatedPlan.collectAsStateWithLifecycle()
             val detailAdjustment by viewModel.adjustment.collectAsStateWithLifecycle()
             val ordinal = entry.arguments?.getInt(Routes.PLAN_ORDINAL)
             val plan = plans.firstOrNull { it.ordinal == ordinal }
@@ -1364,9 +1365,10 @@ fun AppNavigation(
                     studyTimeReason = viewModel.remainingStudyBlockReason(plan.ordinal),
                     onRegenerate = { viewModel.startRegeneration(plan.ordinal) },
                     regenerationReason = viewModel.regenerationBlockReason(plan.ordinal),
-                    onEditInputs = if (generatedPlan == plan.ordinal) ({
-                        if (viewModel.startInputEdit(plan.ordinal)) nav.resumeCreation(CreationStep.AVAILABILITY)
-                    }) else null,
+                    onEditInputs = {
+                        if (viewModel.startInputEdit(plan.ordinal)) nav.resumeCreation(viewModel.creationStep.value)
+                    },
+                    inputEditReason = viewModel.inputEditBlockReason(plan.ordinal),
                     onRename = { renameDialog = true },
                     onDelete = { deleteDialog = true },
                     reload = planReload(plan, detailAdjustment),
@@ -1410,7 +1412,11 @@ fun AppNavigation(
                     impact = { week -> viewModel.studyTimeImpact(plan.ordinal, week) },
                     busy = examChange.let { it is ExamChangeState.Loading || it is ExamChangeState.Saving },
                     onCancel = { studyTimeDialog = false },
-                    onConfirm = { week -> viewModel.startStudyTimeChange(plan.ordinal, week) })
+                    onConfirm = { availability -> viewModel.startStudyTimeChange(plan.ordinal, availability) },
+                    preparationStart = WireDateTime.parseOrNull(plan.original.preparationStart)?.toLocalDate() ?: today,
+                    examDate = exam ?: today.plusDays(1),
+                    existingBusy = com.swpp.licenseplanner.domain.availabilityBusy(plan.original.busySchedules, plans,
+                        viewModel.calendarHome.hiddenPlans, exclude = plan.ordinal))
                 if (examDialog && exam != null) ExamDateDialog(exam, today,
                     impact = { date ->
                         when (val impact = viewModel.examChangeImpact(plan.ordinal, date)) {
@@ -1500,7 +1506,6 @@ fun AppNavigation(
         screen(nav, Routes.PLAN, arguments = listOf(navArgument(Routes.PLAN_ORDINAL) { type = NavType.IntType })) { entry ->
             val plans by viewModel.plans.collectAsStateWithLifecycle()
             val savedPlans by viewModel.savedPlans.collectAsStateWithLifecycle()
-            val generatedPlan by viewModel.generatedPlan.collectAsStateWithLifecycle()
             val ordinal = entry.arguments?.getInt(Routes.PLAN_ORDINAL)
             val plan = plans.firstOrNull { it.ordinal == ordinal }
             if (plan == null) {
@@ -1511,15 +1516,14 @@ fun AppNavigation(
                 LaunchedEffect(entry) { viewModel.savedPlanShown(plan.ordinal) }
                 PlanScreen(
                     plan = plan,
-                    generatedPlan = generatedPlan,
                     exportCount = exportCount(plan),
                     exportBlock = exportBlocks.blockFor(plan.ordinal),
                     onExport = { viewModel.startCalendarExport(plan.ordinal) },
                     onRegenerate = { viewModel.startRegeneration(plan.ordinal) },
                     regenerationReason = viewModel.regenerationBlockReason(plan.ordinal),
                     onBack = { nav.goBack(entry) },
-                    onEditInputs = { if (viewModel.startInputEdit(plan.ordinal)) nav.resumeCreation(CreationStep.AVAILABILITY) },
-                    onCreate = ::createPlan,
+                    onEditInputs = { if (viewModel.startInputEdit(plan.ordinal)) nav.resumeCreation(viewModel.creationStep.value) },
+                    inputEditReason = viewModel.inputEditBlockReason(plan.ordinal),
                     onHome = { nav.goBack(entry, Routes.HOME) },
                     onAdjust = { if (viewModel.selectPlan(plan.ordinal)) nav.go(Routes.ADJUST) },
                     checkIns = checkInRows(viewModel, nav, plan, plans, savedPlans,

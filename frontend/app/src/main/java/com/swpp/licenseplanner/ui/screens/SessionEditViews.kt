@@ -137,6 +137,7 @@ internal fun AddSessionDialog(
             Column(Modifier.verticalScroll(rememberScrollState()).padding(24.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(title, Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = EditInk)
+                    PopupHelpButton(PopupHelpTopic.ADD_SESSION)
                     Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).clickable(enabled = !sending, onClick = onDismiss)
                         .semantics { contentDescription = "학습 일정 추가 닫기" }, contentAlignment = Alignment.Center) {
                         CalendarIconGlyph(CalendarIcon.Close, if (sending) Color(0xFFA0A0A6) else Color(0xFF777777))

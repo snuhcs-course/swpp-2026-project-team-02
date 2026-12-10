@@ -78,7 +78,7 @@ class SmokeFlowUiTest {
 
         clickDescription("계획 목록")
         compose.onNodeWithContentDescription("계획 2 달력에 표시").assertIsOn().performClick().assertIsOff()
-        clickDescription("계획 목록 닫기")
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
         compose.onAllNodesWithText(topics[0]).onFirst().assertExists()
         compose.onAllNodesWithText(topics[1]).assertCountEquals(0)
 

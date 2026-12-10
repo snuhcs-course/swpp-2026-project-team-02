@@ -86,6 +86,7 @@ internal fun TodaySessionsDialog(
             Column(Modifier.verticalScroll(rememberScrollState()).padding(24.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("오늘의 일정", Modifier.weight(1f), fontSize = UiMetrics.DialogTitle, fontWeight = FontWeight.SemiBold, color = Color(0xFF202124))
+                    PopupHelpButton(PopupHelpTopic.TODAY)
                     Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).clickable(enabled = !saving, onClick = onClose)
                         .semantics { contentDescription = "오늘의 일정 닫기" }, contentAlignment = Alignment.Center) {
                         CalendarIconGlyph(CalendarIcon.Close, if (!saving) Color(0xFF777777) else Color(0xFFA0A0A6))

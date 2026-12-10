@@ -119,7 +119,7 @@ start and exam date with D-N, overall progress against the expected progress
 counts by report status, time per topic, and the collapsible session list. A
 status filters the list; a session opens its week outlined, with a button back
 to the detail. Topics open their own progress and sessions. 주별 일정 · 계획 관리
-is gone; the plan management box at the bottom offers 이 계획 다시 만들기 and, for the plan just made, 입력 바꿔 새 계획 만들기. The drawer marks a
+is gone; plan management offers 이 계획 다시 만들기 and 입력 바꿔 새 계획 만들기 for every saved plan. The drawer marks a
 plan that is behind with a red dot.
 
 Progress counts work rather than rows. A session's workload is its scheduled
@@ -911,14 +911,25 @@ were replaced. A base week without windows reads 기본 시간 없음 instead of
 Older saved collections show the same summary, and listing them rewrites nothing.
 The summary wraps at large text sizes, and the whole card remains one tap target.
 
-**Making a new plan from a plan's inputs.** While a new plan's inputs are still
-held, its plan view offers 입력 바꿔 새 계획 만들기, which reopens those inputs at
-공부 시간. On that route the generate button reads 새 계획 만들기, with the note
-계획 N은 그대로 두고 새 계획을 만들어요 above it; editing inputs or going back
-through earlier steps keeps both. Generating adds a new numbered plan and leaves
-the source plan unchanged. Starting 계획 생성 from home, resuming or discarding a
-draft, or registering the new plan returns the button to 계획 만들기. The route is
-not saved, so after the process ends the step reads 계획 만들기 again.
+**Making a new plan from a plan's inputs.** Every saved plan offers
+입력 바꿔 새 계획 만들기, including after process death, another generation, or
+creation-form edits. This reads that plan's stored request rather than the
+current form or its adjusted schedule rows: certification, self-assessment,
+submitted diagnostic questions/answers, preparation/exam dates, minute-precise
+base windows and whole-week replacements (including explicit rest weeks).
+The adaptive request stores its submitted baseline only; follow-up answers and
+expired attempt tokens are not reconstructed. Unknown legacy level descriptions
+or missing answers reopen the necessary input step for correction; an elapsed
+exam reopens dates. Other complete plans reopen 공부 선호 시간.
+
+The generate button reads 새 계획 만들기 and the fixed footer says
+계획 N은 그대로 두고 새 계획을 만들어요. New generation appends a separate
+numbered plan and server identity, with no inherited check-ins, while the source
+plan, schedules, records and other plans remain unchanged. Back/cancel or a
+failed generation does not replace or delete the source. Copying itself performs
+no network request or plan-store write. Busy or unsaved operations disable the
+visible button until they finish; they do not hide it. A saved draft remains on
+disk until the learner explicitly saves or discards creation inputs.
 
 **Local storage.** The list is saved on the device, so it survives rotation,
 navigation, closing the app and process death. Each entry keeps its number,

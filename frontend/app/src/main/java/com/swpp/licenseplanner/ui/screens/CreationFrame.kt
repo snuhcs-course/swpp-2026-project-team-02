@@ -96,6 +96,11 @@ internal fun CreationFrame(
     /** A fixed control at the body's lower right, immediately above the action footer. */
     aboveAction: (@Composable () -> Unit)? = null,
     navigationEnabled: Boolean = true,
+    helpTopic: ContextHelpTopic = when (stage) {
+        CreationStage.Certificate -> ContextHelpTopic.CERTIFICATION
+        CreationStage.Diagnosis -> ContextHelpTopic.DIAGNOSIS
+        CreationStage.Schedule -> ContextHelpTopic.SCHEDULE_SETUP
+    },
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(Modifier.fillMaxSize().background(UiColors.Background).imePadding()) {
@@ -107,6 +112,7 @@ internal fun CreationFrame(
                     contentAlignment = Alignment.Center) { CalendarIconGlyph(CalendarIcon.Back, if (navigationEnabled) CreationInk else UiColors.DisabledInk) }
                 Text(toolbarTitle, Modifier.weight(1f), fontSize = UiMetrics.ToolbarTitle, fontWeight = FontWeight.Medium, color = CreationInk,
                     maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                ContextHelpButton(helpTopic)
                 trailing()
                 if (onClose != null) Box(Modifier.size(UiMetrics.IconTarget).clip(CircleShape).clickable(enabled = navigationEnabled, role = Role.Button, onClick = onClose)
                     .semantics { contentDescription = closeLabel }, contentAlignment = Alignment.Center) {

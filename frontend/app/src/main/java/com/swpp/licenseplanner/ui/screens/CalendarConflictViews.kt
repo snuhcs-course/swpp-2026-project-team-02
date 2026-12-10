@@ -73,6 +73,7 @@ internal fun CalendarConflictList(conflicts: List<CalendarConflict>, onLocate: (
             Column(Modifier.padding(start = 22.dp, end = 22.dp, top = 20.dp, bottom = 16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("충돌 일정", Modifier.weight(1f), fontSize = UiMetrics.DialogTitle, fontWeight = FontWeight.SemiBold, color = Color(0xFF202124))
+                    PopupHelpButton(PopupHelpTopic.CONFLICTS)
                     Box(Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onClose)
                         .semantics { contentDescription = "충돌 일정 닫기" }, contentAlignment = Alignment.Center) {
                         CalendarIconGlyph(CalendarIcon.Close, Color(0xFF777777))

@@ -58,7 +58,7 @@ internal fun ActivePlansOverviewScreen(
     onLocate: (PlanStudyEntry) -> Unit,
     onBack: () -> Unit,
 ) {
-    DetailPage("전체 학습 현황", onBack) {
+    DetailPage("전체 학습 현황", onBack, helpTopic = ContextHelpTopic.PLAN_PROGRESS) {
         if (plans.isEmpty()) {
             Text(NO_SHOWN_PLANS, Modifier.padding(top = 24.dp, start = 8.dp).testTag("overview-empty"), fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold)

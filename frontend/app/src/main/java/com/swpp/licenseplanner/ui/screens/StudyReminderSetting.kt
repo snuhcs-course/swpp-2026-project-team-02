@@ -94,39 +94,48 @@ internal fun StudyReminderSetting(ordinal: Int? = null, scheduleId: String? = nu
     val selected = if (draftMode) draftMinutes else key?.let { saved.overrides[it] }
     val minutes = selected ?: saved.defaultMinutes
     val value = reminderLabel(minutes) + if (!global && selected == null) " · 기본값" else ""
-    Column(Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(16.dp)).padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth().clickable(enabled = enabled && !saving, role = Role.Button) { dialog = true }
-            .heightIn(min = 48.dp).semantics { contentDescription = if (global) "기본 학습 일정 알람 설정" else "일정 알람 설정" },
-            verticalAlignment = Alignment.CenterVertically) {
-            CalendarIconGlyph(CalendarIcon.Bell, if (enabled && minutes >= 0) Color(0xFF202124) else Color.Gray, 24.dp)
-            if (global) {
-                Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                    Text("기본 학습 일정 알람", fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-                        color = if (enabled) Color(0xFF202124) else Color.Gray)
-                    Text(if (saving) "저장 중…" else value, fontSize = 13.sp, color = Color(0xFF777777))
-                }
-            } else {
+    val content: @Composable ColumnScope.() -> Unit = {
+        if (global) {
+            SettingsActionButton(if (saving) "저장 중…" else value, onClick = { dialog = true },
+                enabled = enabled, busy = saving, description = "기본 학습 일정 알람 설정")
+        } else {
+            Row(Modifier.fillMaxWidth().clickable(enabled = enabled && !saving, role = Role.Button) { dialog = true }
+                .heightIn(min = 48.dp).semantics { contentDescription = "일정 알람 설정" },
+                verticalAlignment = Alignment.CenterVertically) {
+                CalendarIconGlyph(CalendarIcon.Bell, if (enabled && minutes >= 0) Color(0xFF202124) else Color.Gray, 24.dp)
                 Text(if (saving) "저장 중…" else value, Modifier.weight(1f).padding(start = 12.dp), fontSize = 14.sp,
                     color = if (enabled) Color(0xFF202124) else Color.Gray)
+                Text("›", fontSize = 24.sp, color = Color(0xFF777777))
             }
-            Text("›", fontSize = 24.sp, color = Color(0xFF777777))
         }
-        if (global) Text("개별 설정하지 않은 학습 일정에 적용해요.", fontSize = 12.sp, color = Color(0xFF777777))
         if ((minutes >= 0 || (global && saved.overrides.values.any { it >= 0 })) && (!allowed || !exact)) {
             Text(if (!allowed) "알림 권한이 없어 알람이 울리지 않아요." else "정확한 알람 권한이 필요해요.", fontSize = 12.sp, color = Color(0xFFB13C45))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = ::permissions, enabled = enabled && !saving) { Text(if (!allowed) "알림 허용하기" else "정확한 알람 허용하기") }
-                if (!allowed) TextButton(onClick = {
-                    runCatching { settingsLauncher.launch(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)) }
-                        .onFailure { error = "기기 설정에서 알림을 허용해 주세요." }
-                }, enabled = enabled && !saving) { Text("알림 설정") }
+            val permissionLabel = if (!allowed) "알림 허용하기" else "정확한 알람 허용하기"
+            val openNotifications = {
+                runCatching { settingsLauncher.launch(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)) }
+                    .onFailure { error = "기기 설정에서 알림을 허용해 주세요." }
+                Unit
+            }
+            if (global) {
+                SettingsActionButton(permissionLabel, onClick = ::permissions, enabled = enabled && !saving)
+                if (!allowed) SettingsActionButton("알림 설정", onClick = openNotifications, enabled = enabled && !saving)
+            } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = ::permissions, enabled = enabled && !saving) { Text(permissionLabel) }
+                if (!allowed) TextButton(onClick = openNotifications, enabled = enabled && !saving) { Text("알림 설정") }
             }
         }
-        (error ?: failure)?.let { Text(it, fontSize = 12.sp, color = Color(0xFFB13C45)); TextButton(onClick = { error = null; StudyReminderController.requestRefresh(context) }) { Text("다시 예약하기") } }
+        (error ?: failure)?.let {
+            Text(it, fontSize = 12.sp, color = Color(0xFFB13C45))
+            val retry = { error = null; StudyReminderController.requestRefresh(context) }
+            if (global) SettingsActionButton("다시 예약하기", onClick = retry, enabled = enabled && !saving, showChevron = false)
+            else TextButton(onClick = retry) { Text("다시 예약하기") }
+        }
     }
+    if (global) SettingsCard(CalendarIcon.Bell, "기본 학습 일정 알람", "개별 설정하지 않은 학습 일정에 적용해요.", content)
+    else Column(Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(16.dp)).padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
     if (dialog) AlertDialog(onDismissRequest = { if (!saving) dialog = false },
-        title = { Text(if (global) "기본 학습 일정 알람" else "일정 알람") },
+        title = { PopupHelpTitle(if (global) "기본 학습 일정 알람" else "일정 알람", if (global) PopupHelpTopic.DEFAULT_REMINDER else PopupHelpTopic.REMINDER) },
         text = {
             Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()).selectableGroup()) {
                 val options: List<Int?> = (if (!global) listOf(null) else emptyList()) + REMINDER_MINUTES

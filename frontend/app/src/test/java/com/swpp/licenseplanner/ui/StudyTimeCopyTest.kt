@@ -30,9 +30,9 @@ class StudyTimeCopyTest {
         val sources = listOf(PlanEditSource("study-1", 60), PlanEditSource("study-2", 30))
         assertEquals("지금 공부 시간과 같아요.", studyTimeImpactText(StudyTimeImpact.Unchanged))
         assertEquals("안 돼요", studyTimeImpactText(StudyTimeImpact.Invalid("안 돼요")))
-        assertEquals("새 공부 시간에 맞지 않는 일정 2개가 있어요. 확인하면 다시 배치한 변경 예정을 달력에서 먼저 보여드려요.",
+        assertEquals("새 시간에 맞지 않는 일정 2개를 다시 배치해요.",
             studyTimeImpactText(StudyTimeImpact.Ready(StudyAvailability(week), sources)))
-        assertEquals("맞지 않게 되는 일정이 없어요. 확인하면 새 공부 시간을 바로 저장해요.",
+        assertEquals("옮길 일정이 없어요. 공부 시간만 저장해요.",
             studyTimeImpactText(StudyTimeImpact.Ready(StudyAvailability(week), emptyList())))
     }
 

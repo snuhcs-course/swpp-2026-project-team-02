@@ -87,6 +87,7 @@ fun QuestionsScreen(
     onExit: () -> Unit,
     onFinished: () -> Unit,
     onClose: (() -> Unit)? = null,
+    restoredAnswers: Boolean = false,
 ) {
     LaunchedEffect(Unit) { onLoad() }
     val questions = form.presentedQuestions
@@ -114,8 +115,9 @@ fun QuestionsScreen(
 
     CreationFrame(
         stage = CreationStage.Diagnosis,
-        title = "예시 문항으로 확인해요",
-        description = if (questions.any { it.source != null }) "출처가 표시된 기출 연습 문항이에요. 모르면 ‘잘 모르겠어요’를 골라 주세요."
+        title = if (restoredAnswers) "저장된 진단을 확인해요" else "예시 문항으로 확인해요",
+        description = if (restoredAnswers) "계획 생성에 사용한 저장된 문항과 답안을 불러왔어요. 필요한 답을 바꿔 새 계획에 사용할 수 있어요."
+            else if (questions.any { it.source != null }) "출처가 표시된 기출 연습 문항이에요. 모르면 ‘잘 모르겠어요’를 골라 주세요."
             else "예시로 만든 문항이에요. 실제 기출이나 검증된 진단이 아니에요. 모르면 ‘잘 모르겠어요’를 골라 주세요. 0점으로 계산돼요.",
         onBack = { if (loaded && form.answers.isNotEmpty()) confirmClose = true else onExit() },
         onClose = onClose,
