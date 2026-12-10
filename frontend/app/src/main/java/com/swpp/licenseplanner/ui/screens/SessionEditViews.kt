@@ -124,10 +124,11 @@ internal fun AddSessionDialog(
     var minutes by rememberSaveable {
         mutableStateOf(initial?.let { java.time.Duration.between(it.start, it.end).toMinutes().toInt() } ?: 60)
     }
+    var reminderMinutes by rememberSaveable { mutableStateOf(initial?.reminderMinutes) }
     var picking by rememberSaveable { mutableStateOf<String?>(null) }
     val date = LocalDate.ofEpochDay(dateDay)
     val start = date.atStartOfDay().plusMinutes(startMinute.toLong())
-    val draft = plan?.let { editedSessionDraft(it.ordinal, topic, start, minutes, initial) }
+    val draft = plan?.let { editedSessionDraft(it.ordinal, topic, start, minutes, initial).copy(reminderMinutes = reminderMinutes) }
     val sending = state is SessionAddState.Sending
     val consent = state as? SessionAddState.NeedsConsent
     val failure = (state as? SessionAddState.Failed)?.message
@@ -177,6 +178,8 @@ internal fun AddSessionDialog(
                 }
                 Text("${calendarTimeLabel(start)} – ${calendarTimeLabel(start.plusMinutes(minutes.toLong()))}",
                     Modifier.padding(top = 10.dp), fontSize = 12.sp, color = Color(0xFF888888))
+                Spacer(Modifier.height(18.dp))
+                StudyReminderSetting(enabled = !sending, draftMinutes = reminderMinutes, onDraftChange = { reminderMinutes = it })
                 val message = consent?.message ?: failure
                 if (message != null) Text(message, Modifier.padding(top = 12.dp).fillMaxWidth().clip(RoundedCornerShape(10.dp))
                     .background(if (consent != null) Color(0xFFFFF6E5) else Color(0xFFFFF0F1)).padding(10.dp),

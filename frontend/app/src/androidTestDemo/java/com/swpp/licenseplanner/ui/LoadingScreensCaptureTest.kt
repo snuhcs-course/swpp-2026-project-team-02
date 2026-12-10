@@ -751,6 +751,115 @@ class LoadingScreensCaptureTest {
         compose.onNodeWithText("자세히 보기").assertIsNotEnabled()
     }
 
+    @Test fun aSessionCreationAlarmIsOnlyAppliedWhenTheScheduleIsSaved() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs = com.swpp.licenseplanner.data.StudyReminderPreferences(context)
+        val previous = prefs.load()
+        val store = com.swpp.licenseplanner.data.AtomicFilePlanStore.open(context, com.swpp.licenseplanner.data.StudyReminderController.scope)
+        val snapshot = kotlinx.coroutines.runBlocking { (store.load() as com.swpp.licenseplanner.data.PlanStoreLoad.Loaded).snapshot }
+        try {
+            check(prefs.save(StudyReminderSettings()))
+            var submitted: com.swpp.licenseplanner.ui.SessionDraft? = null
+            compose.setContent { LicensePlannerTheme {
+                AddSessionDialog(listOf(plan), today.plusDays(1), null,
+                    onSubmit = { draft, _, _ -> submitted = draft }, onDismiss = {})
+            } }
+            compose.scrollToText("일정 알람 설정")
+            compose.onNodeWithText("일정 알람 설정").performClick()
+            compose.onNodeWithText("없음").performClick()
+            check(prefs.load() == StudyReminderSettings()) { "Editing the creation draft changed saved alarm settings" }
+            capture("study-reminder-creation-choice")
+            compose.scrollToText("추가하기")
+            compose.onNodeWithText("추가하기").performClick()
+            check(checkNotNull(submitted).reminderMinutes == -1)
+            val ordinal = maxOf(snapshot.nextOrdinal, 9001)
+            val id = "study-creation-alarm"
+            val row = plan.current.schedules.first { !it.scheduleId.startsWith("external-") }.copy(scheduleId = id)
+            val savedPlan = plan.copy(ordinal = ordinal, current = StudyPlanResponse(listOf(row)))
+            val pending = snapshot.copy(plans = snapshot.plans + savedPlan, nextOrdinal = ordinal + 1,
+                newSessionReminder = NewSessionReminder(ordinal, id, submitted!!.reminderMinutes))
+            check(kotlinx.coroutines.runBlocking { store.save(pending) })
+            check(prefs.load().defaultMinutes == 10)
+            check(prefs.load().minutes(ordinal, id) == -1)
+            check(kotlinx.coroutines.runBlocking { (store.load() as com.swpp.licenseplanner.data.PlanStoreLoad.Loaded).snapshot.newSessionReminder } == null)
+        } finally {
+            check(prefs.save(previous))
+            check(kotlinx.coroutines.runBlocking { store.save(snapshot) })
+        }
+    }
+
+    @Test fun reminderDefaultsAndOverridesAreSelectable() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs = com.swpp.licenseplanner.data.StudyReminderPreferences(context)
+        val previous = prefs.load()
+        try {
+            check(prefs.save(StudyReminderSettings()))
+            var individual by mutableStateOf(false)
+            compose.setContent { LicensePlannerTheme { Surface(Modifier.fillMaxSize()) {
+                if (individual) StudyReminderSetting(9001, "study-alarm-test") else StudyReminderSetting()
+            } } }
+            compose.onNodeWithText("10분 전").assertIsDisplayed()
+            compose.onNodeWithText("10분 전").performClick()
+            compose.onNodeWithText("30분 전").performClick()
+            SystemClock.sleep(400)
+            check(prefs.load().defaultMinutes == 30)
+            capture("study-reminder-default-setting")
+            compose.runOnIdle { individual = true }
+            compose.onNodeWithText("30분 전 · 기본값").assertIsDisplayed()
+            compose.onNodeWithText("30분 전 · 기본값").performClick()
+            compose.onNodeWithText("없음").performClick()
+            SystemClock.sleep(400)
+            check(prefs.load().minutes(9001, "study-alarm-test") == -1)
+            capture("study-reminder-session-override")
+            compose.onNodeWithText("없음").performClick()
+            compose.onNodeWithText("기본값 사용 (30분 전)").performClick()
+            SystemClock.sleep(400)
+            check(!prefs.load().overrides.containsKey(reminderKey(9001, "study-alarm-test")))
+        } finally {
+            check(prefs.save(previous))
+            kotlinx.coroutines.runBlocking { com.swpp.licenseplanner.data.StudyReminderController.refresh(context) }
+        }
+    }
+
+    @Test fun reminderActuallyNotifiesAndTapOpensTheSavedSession() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val controller = com.swpp.licenseplanner.data.StudyReminderController
+        check(controller.ready(context)) { "Grant notification and exact-alarm access to this isolated demo test app before running." }
+        val prefs = com.swpp.licenseplanner.data.StudyReminderPreferences(context)
+        val previous = prefs.load()
+        val store = com.swpp.licenseplanner.data.AtomicFilePlanStore.open(context, controller.scope)
+        val original = kotlinx.coroutines.runBlocking { (store.load() as com.swpp.licenseplanner.data.PlanStoreLoad.Loaded).snapshot }
+        val start = java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Seoul")).plusMinutes(1).withSecond(0).withNano(0)
+        val id = "study-alarm-test"
+        val ordinal = maxOf(original.nextOrdinal, 9001)
+        val reminderPlan = SessionPlan.register(ordinal, plan.original.copy(
+            preparationStart = WireDateTime.formatDate(start.toLocalDate()), examDate = WireDateTime.formatDate(start.toLocalDate().plusDays(1))),
+            StudyPlanResponse(listOf(ScheduleRow(id, WireDateTime.format(start), WireDateTime.format(start.plusMinutes(30)), "알람 검증 학습"))), true)
+        val notifications = context.getSystemService(android.app.NotificationManager::class.java)
+        try {
+            check(prefs.save(StudyReminderSettings(-1, mapOf(reminderKey(ordinal, id) to 0))))
+            check(kotlinx.coroutines.runBlocking { store.save(original.copy(plans = original.plans + reminderPlan, nextOrdinal = ordinal + 1)) })
+            compose.setContent { LicensePlannerTheme { Text("학습 일정 알람 도착 확인 중") } }
+            val deadline = SystemClock.uptimeMillis() + 75_000
+            var notification: android.service.notification.StatusBarNotification? = null
+            while (notification == null && SystemClock.uptimeMillis() < deadline) {
+                notification = notifications.activeNotifications.firstOrNull { it.tag == reminderKey(ordinal, id) }
+                if (notification == null) SystemClock.sleep(250)
+            }
+            val delivered = checkNotNull(notification) { "The scheduled AlarmManager notification did not arrive." }
+            check(delivered.notification.extras.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString() == "알람 검증 학습")
+            delivered.notification.contentIntent.send()
+            SystemClock.sleep(700)
+            compose.onNodeWithText("학습 일정").assertIsDisplayed()
+            compose.onNodeWithText("알람 검증 학습").assertIsDisplayed()
+            capture("study-reminder-notification-opens-session")
+        } finally {
+            check(prefs.save(previous))
+            check(kotlinx.coroutines.runBlocking { store.save(original) })
+            notifications.cancel(reminderKey(ordinal, id), 1)
+        }
+    }
+
     @Test fun structuredAllocationCommentShowsVerifiedBeforeAfterReasons() {
         val before = listOf(ScheduleRow("study-1", "2026/12/15/18/00", "2026/12/15/19/00", "회계원리"))
         val after = listOf(ScheduleRow("study-2", "2026/12/16/18/00", "2026/12/16/19/30", "회계원리"))

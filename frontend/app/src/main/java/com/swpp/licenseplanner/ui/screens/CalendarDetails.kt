@@ -90,6 +90,7 @@ internal fun SessionDetailScreen(
     onFollowUp: (() -> Unit)? = null,
     /** Whether the session has already started; the archived-record note applies only then. */
     started: Boolean = true,
+    reminder: (@Composable () -> Unit)? = null,
 ) {
     val editsEnabled = !autoMoving && storage == PlanStorage.Ready
     val followUpEnabled = storage == PlanStorage.Ready
@@ -157,6 +158,10 @@ internal fun SessionDetailScreen(
                         }
                         if (autoMessage != null) Text(autoMessage, Modifier.padding(top = 8.dp), fontSize = 12.sp, color = Color(0xFFC23039))
                     } else pastSessionNote(started)?.let { Text(it, fontSize = 11.sp, color = Color(0xFF999999)) }
+                }
+                reminder?.let {
+                    androidx.compose.foundation.layout.Spacer(Modifier.height(com.swpp.licenseplanner.ui.theme.UiMetrics.SectionGap))
+                    it()
                 }
                 if (unsaved && storage != PlanStorage.Saving) Note(UNSAVED_REPORT, Modifier.padding(top = 10.dp, start = 8.dp))
                 if (!canReport) {

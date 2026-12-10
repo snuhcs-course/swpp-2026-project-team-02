@@ -303,9 +303,21 @@ fun AppNavigation(
     viewModel: PlanFormViewModel,
     evaluator: EvaluatorViewModel? = null,
     evaluatorExtras: @Composable ColumnScope.() -> Unit = {},
+    reminderTarget: Pair<Int, String>? = null,
 ) {
     val nav = rememberNavController()
     val currentEntry by nav.currentBackStackEntryAsState()
+    var reminderOpened by rememberSaveable(reminderTarget) { mutableStateOf(false) }
+    val reminderPlans by viewModel.savedPlans.collectAsStateWithLifecycle()
+    val reminderStorage by viewModel.storage.collectAsStateWithLifecycle()
+    LaunchedEffect(reminderTarget, reminderPlans, reminderStorage) {
+        if (!reminderOpened && reminderTarget != null && reminderStorage == PlanStorage.Ready) {
+            reminderOpened = true
+            viewModel.calendarHome.todayOpen = false
+            val (ordinal, id) = reminderTarget
+            if (reminderPlans.any { it.ordinal == ordinal && it.isStudy(id) }) nav.go("session/$ordinal/${Uri.encode(id)}")
+        }
+    }
     val form by viewModel.form.collectAsStateWithLifecycle()
     val questionLoad by viewModel.questionLoad.collectAsStateWithLifecycle()
     val remainingStudy by viewModel.remainingStudy.collectAsStateWithLifecycle()
@@ -1032,6 +1044,8 @@ fun AppNavigation(
                 val autoShown = movable || fix.canMove
                 LaunchedEffect(ordinal, scheduleId, autoShown) { if (autoShown) viewModel.autoMoveShown() }
                 SessionDetailScreen(
+                    reminder = { com.swpp.licenseplanner.ui.screens.StudyReminderSetting(ordinal, scheduleId,
+                        enabled = plan != null && plan.isStudy(scheduleId) && storage == PlanStorage.Ready) },
                     conflict = conflict,
                     conflictFix = fix,
                     ordinal = ordinal,

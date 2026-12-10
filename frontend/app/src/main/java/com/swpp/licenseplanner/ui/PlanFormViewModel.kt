@@ -3002,14 +3002,16 @@ class PlanFormViewModel(
     fun addSession(draft: SessionDraft, confirmOutside: Boolean = false, confirmOverlap: Boolean = false): Boolean {
         val plan = plan(draft.ordinal)?.takeIf { it.canAdjust } ?: return false
         if (plan.isDemo && draft.followUpSource != null) return false
+        if (draft.reminderMinutes != null && draft.reminderMinutes !in com.swpp.licenseplanner.domain.REMINDER_MINUTES) return false
         if (!storageReady || busy || _sessionAdd.value is SessionAddState.Sending || !draft.end.isAfter(draft.start) ||
             draft.topic.isBlank()) return false
         _sessionAdd.value = SessionAddState.Sending(draft)
         viewModelScope.launch {
             val id = "study-${com.swpp.licenseplanner.data.highestReservedStudyId(plan) + 1}"
             val addition = com.swpp.licenseplanner.data.PlanEditPlacement(id, id, draft.start, draft.end, draft.topic.trim())
-            val result = if (plan.isDemo) addDemoSession(plan, addition, confirmOutside, confirmOverlap)
-                else sendSessionEdit(draft.ordinal, listOf(addition), emptyList(), confirmOutside, confirmOverlap, draft.followUpSource)
+            val reminder = com.swpp.licenseplanner.domain.NewSessionReminder(draft.ordinal, id, draft.reminderMinutes)
+            val result = if (plan.isDemo) addDemoSession(plan, addition, confirmOutside, confirmOverlap, reminder)
+                else sendSessionEdit(draft.ordinal, listOf(addition), emptyList(), confirmOutside, confirmOverlap, draft.followUpSource, reminder)
             _sessionAdd.value = when (result) {
                 SessionEditResult.Saved -> SessionAddState.Done(draft.ordinal, id, draft.start)
                 is SessionEditResult.Consent -> SessionAddState.NeedsConsent(draft,
@@ -3022,7 +3024,7 @@ class PlanFormViewModel(
 
     /** UI-only demo additions never enter the server edit/revision/recovery flow. */
     private suspend fun addDemoSession(plan: SessionPlan, addition: com.swpp.licenseplanner.data.PlanEditPlacement,
-        confirmOutside: Boolean, confirmOverlap: Boolean): SessionEditResult {
+        confirmOutside: Boolean, confirmOverlap: Boolean, reminder: com.swpp.licenseplanner.domain.NewSessionReminder): SessionEditResult {
         val row = com.swpp.licenseplanner.data.model.ScheduleRow(addition.scheduleId,
             WireDateTime.format(addition.start), WireDateTime.format(addition.end), addition.topic)
         val checked = com.swpp.licenseplanner.domain.DemoScheduleAdjuster.moveManually(plan.original,
@@ -3044,7 +3046,7 @@ class PlanFormViewModel(
                 }
                 updatePlan(plan.ordinal) { it.withRows(it.current.copy(schedules = checked.schedules,
                     scheduleCsv = checked.csv, agentSummary = null, allocationExplanation = null)) }
-                return if (commit(_plans.value)) SessionEditResult.Saved
+                return if (commit(_plans.value, newSessionReminder = reminder)) SessionEditResult.Saved
                     else SessionEditResult.Failed("이 기기에 저장하지 못했어요. 다시 저장하기를 눌러주세요.")
             }
         }
@@ -3092,6 +3094,7 @@ class PlanFormViewModel(
     private suspend fun sendSessionEdit(
         ordinal: Int, additions: List<com.swpp.licenseplanner.data.PlanEditPlacement>, deletions: List<String>,
         confirmOutside: Boolean, confirmOverlap: Boolean, followUpSource: String? = null,
+        reminder: com.swpp.licenseplanner.domain.NewSessionReminder? = null,
     ): SessionEditResult {
         val plan = plan(ordinal) ?: return SessionEditResult.Failed("계획을 찾을 수 없어요.")
         val attempt = startTask(TrackedTask.SessionEdit)
@@ -3114,7 +3117,8 @@ class PlanFormViewModel(
                 if (_adjustment.value.planOrdinal == ordinal) _adjustment.value = AdjustmentSelection(planOrdinal = ordinal)
                 pendingAdjustment = null
                 acceptedManualReview = null
-                write(PendingLocalWrite(PlanSnapshot(_plans.value, creationDraft = _committedDraft.value, nextOrdinal = nextOrdinal)))
+                write(PendingLocalWrite(PlanSnapshot(_plans.value, creationDraft = _committedDraft.value, nextOrdinal = nextOrdinal,
+                    newSessionReminder = reminder)))
                 finishTask(attempt, TaskResult.Success)
                 SessionEditResult.Saved
             }
@@ -4308,7 +4312,8 @@ class PlanFormViewModel(
         keep: KeepFeedback? = null,
         attempt: TaskTelemetry.Attempt? = null,
         completion: CalendarSuccess? = null,
-    ): Boolean = write(PendingLocalWrite(PlanSnapshot(plans, inFlightAdjustment, _committedDraft.value, nextOrdinal),
+        newSessionReminder: com.swpp.licenseplanner.domain.NewSessionReminder? = null,
+    ): Boolean = write(PendingLocalWrite(PlanSnapshot(plans, inFlightAdjustment, _committedDraft.value, nextOrdinal, newSessionReminder),
         checkIn = checkIn, move = move, keep = keep, attempts = listOfNotNull(attempt), completion = completion))
 
     private suspend fun completeCreation(snapshot: PlanSnapshot, attempt: TaskTelemetry.Attempt?): Boolean =
@@ -4580,6 +4585,7 @@ data class PendingSessionDeletion(val ordinal: Int, val scheduleId: String, val 
 data class SessionDraft(
     val ordinal: Int, val topic: String, val start: LocalDateTime, val end: LocalDateTime,
     val followUpSource: String? = null,
+    val reminderMinutes: Int? = null,
 )
 
 sealed interface SessionAddState {

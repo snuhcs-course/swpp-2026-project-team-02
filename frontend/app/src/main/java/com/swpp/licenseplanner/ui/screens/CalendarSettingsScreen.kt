@@ -43,6 +43,7 @@ internal fun CalendarSettingsScreen(display: CalendarDisplay, onBack: () -> Unit
             OutlinedButton(onClick = onPermissions, modifier = Modifier.fillMaxWidth().heightIn(min = UiMetrics.ButtonHeight),
                 shape = RoundedCornerShape(UiMetrics.ControlRadius)) { Text("캘린더 권한 설정", fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
         }
+        StudyReminderSetting()
         ScheduleColorSettings(onColorChange, onResetColors)
         }
     }
