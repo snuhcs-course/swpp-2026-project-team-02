@@ -74,15 +74,23 @@ class SmokeFlowUiTest {
         }
         host.seedSnapshot(PlanSnapshot(plans))
         host.recreate()
+        dismissStartupToday()
         compose.onAllNodesWithText(topics[1]).onFirst().assertExists()
 
         clickDescription("계획 목록")
         compose.onNodeWithContentDescription("계획 2 달력에 표시").assertIsOn().performClick().assertIsOff()
-        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        // The drawer no longer has an X. Dispatch Back to the test Activity
+        // after dismissing its startup modal, then await the closed drawer.
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitUntil("Plan drawer closes and the visible plan returns", 10_000) {
+            compose.onAllNodesWithContentDescription("계획 목록 도움말").fetchSemanticsNodes().isEmpty() &&
+                compose.onAllNodesWithText(topics[0]).fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onAllNodesWithText(topics[0]).onFirst().assertExists()
         compose.onAllNodesWithText(topics[1]).assertCountEquals(0)
 
         host.recreate()
+        dismissStartupToday()
         compose.onAllNodesWithText(topics[1]).assertCountEquals(0)
         clickDescription("계획 목록")
         compose.onNodeWithContentDescription("계획 2 달력에 표시").assertIsOff()
@@ -148,6 +156,17 @@ class SmokeFlowUiTest {
 
     private fun awaitCalendarHome() = compose.waitUntil("Calendar home is shown", 10_000) {
         compose.onAllNodesWithTag("calendar-home").fetchSemanticsNodes().isNotEmpty()
+    }
+
+    private fun dismissStartupToday() {
+        compose.waitUntil("Today's startup popup is shown", 10_000) {
+            compose.onAllNodesWithContentDescription("오늘의 일정 닫기").fetchSemanticsNodes().isNotEmpty()
+        }
+        clickDescription("오늘의 일정 닫기")
+        compose.waitUntil("Today's popup is dismissed", 10_000) {
+            compose.onAllNodesWithContentDescription("오늘의 일정 닫기").fetchSemanticsNodes().isEmpty()
+        }
+        awaitCalendarHome()
     }
 
     private fun openCalendarMenu() = clickDescription("빠른 메뉴 열기")
