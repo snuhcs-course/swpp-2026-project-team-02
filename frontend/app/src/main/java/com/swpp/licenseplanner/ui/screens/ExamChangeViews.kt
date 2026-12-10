@@ -2,6 +2,8 @@ package com.swpp.licenseplanner.ui.screens
 
 import com.swpp.licenseplanner.ui.theme.ButtonIntent
 import com.swpp.licenseplanner.ui.theme.UiButtonColors
+import com.swpp.licenseplanner.ui.components.PrimaryButton
+import com.swpp.licenseplanner.ui.components.SecondaryButton
 import com.swpp.licenseplanner.ui.theme.UiColors
 import com.swpp.licenseplanner.ui.theme.UiMetrics
 
@@ -224,6 +226,34 @@ private fun ExamDateBox(label: String, date: LocalDate, modifier: Modifier, fill
         Text(label, fontSize = 10.sp, color = Color(0xFF888888))
         Text("%d.%02d.%02d".format(date.year, date.monthValue, date.dayOfMonth), Modifier.padding(top = 3.dp),
             fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF344E3E))
+    }
+}
+
+/** Offer an optional diagnosis before the existing remaining-study confirmation. */
+@Composable
+internal fun ReplanDiagnosisDialog(
+    planName: String,
+    diagnosisReason: String?,
+    replanReason: String?,
+    onDiagnose: () -> Unit,
+    onReplan: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    Dialog(onDismissRequest = onCancel) {
+        Surface(shape = RoundedCornerShape(24.dp), color = Color.White) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(26.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("자가 진단을 먼저 할까요?", fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = ExamInk)
+                Text(planName, fontSize = 13.sp, color = ExamMuted)
+                Text("현재 이해도를 확인하면 부족한 학습 주제를 고려해 남은 일정을 다시 배정할 수 있어요.",
+                    fontSize = 13.sp, lineHeight = 21.sp, color = ExamMuted)
+                PrimaryButton("자가 진단하기", onDiagnose, enabled = diagnosisReason == null, intent = ButtonIntent.Preview)
+                diagnosisReason?.let { Text(it, fontSize = 12.sp, lineHeight = 18.sp, color = ExamMuted) }
+                PrimaryButton("바로 재배정하기", onReplan, enabled = replanReason == null, intent = ButtonIntent.Preview)
+                replanReason?.let { Text(it, fontSize = 12.sp, lineHeight = 18.sp, color = ExamMuted) }
+                SecondaryButton("취소", onCancel)
+            }
+        }
     }
 }
 

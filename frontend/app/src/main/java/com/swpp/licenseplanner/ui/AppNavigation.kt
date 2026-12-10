@@ -91,6 +91,7 @@ import com.swpp.licenseplanner.ui.screens.DeletePlanDialog
 import com.swpp.licenseplanner.ui.screens.AddSessionDialog
 import com.swpp.licenseplanner.ui.screens.CalendarNewPlanPreview
 import com.swpp.licenseplanner.ui.screens.ExamDateDialog
+import com.swpp.licenseplanner.ui.screens.ReplanDiagnosisDialog
 import com.swpp.licenseplanner.ui.screens.RemainingReplanDialog
 import com.swpp.licenseplanner.data.AvailabilityWire
 import com.swpp.licenseplanner.ui.screens.ExamKeptNotice
@@ -1322,17 +1323,20 @@ fun AppNavigation(
                 var examDialog by rememberSaveable { mutableStateOf(false) }
                 var studyTimeDialog by rememberSaveable { mutableStateOf(false) }
                 var replanDialog by rememberSaveable { mutableStateOf(false) }
+                var replanDiagnosisDialog by rememberSaveable { mutableStateOf(false) }
                 var renameDialog by rememberSaveable { mutableStateOf(false) }
                 var deleteDialog by rememberSaveable { mutableStateOf(false) }
                 val replanSummary = remember(plan, today) { viewModel.remainingReplanSummary(plan.ordinal) }
+                val remainingStudyReason = viewModel.remainingStudyBlockReason(plan.ordinal)
+                    ?: if (replanSummary == null) "남은 공부가 없어요." else null
+                val reassessmentReason = viewModel.reassessmentBlockReason(plan.ordinal)
                 PlanDetailScreen(plan, stats, today, PlanDetailActions(
                     onBack = { nav.goBack(entry) },
                     onManage = { nav.go(Routes.plan(plan.ordinal)) },
-                    onRemainingStudy = { replanDialog = true },
-                    remainingStudyReason = viewModel.remainingStudyBlockReason(plan.ordinal)
-                        ?: if (replanSummary == null) "남은 공부가 없어요." else null,
+                    onRemainingStudy = { replanDiagnosisDialog = true },
+                    remainingStudyReason = remainingStudyReason,
                     onReassess = { if (viewModel.startReassessment(plan.ordinal)) nav.go(Routes.REASSESSMENT) },
-                    reassessmentReason = viewModel.reassessmentBlockReason(plan.ordinal),
+                    reassessmentReason = reassessmentReason,
                     onExport = { viewModel.startCalendarExport(plan.ordinal) },
                     exportEnabled = exportBlocks.blockFor(plan.ordinal) == null && exportCount(plan) > 0,
                     onTopics = { nav.go(Routes.planTopics(plan.ordinal)) },
@@ -1370,6 +1374,19 @@ fun AppNavigation(
                         replanDialog = false
                     }
                 }
+                if (replanDiagnosisDialog) ReplanDiagnosisDialog(plan.displayName,
+                    diagnosisReason = reassessmentReason, replanReason = remainingStudyReason,
+                    onCancel = { replanDiagnosisDialog = false },
+                    onDiagnose = {
+                        if (viewModel.startReassessment(plan.ordinal)) {
+                            replanDiagnosisDialog = false
+                            nav.go(Routes.REASSESSMENT)
+                        }
+                    },
+                    onReplan = {
+                        replanDiagnosisDialog = false
+                        replanDialog = true
+                    })
                 if (replanDialog && replanSummary != null) RemainingReplanDialog(replanSummary.sources, replanSummary.minutes,
                     replanSummary.unreportedPast, busy = examChange is ExamChangeState.Loading,
                     onCancel = { replanDialog = false }, onConfirm = { viewModel.startRemainingReplan(plan.ordinal) })
