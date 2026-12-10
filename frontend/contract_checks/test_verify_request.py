@@ -58,12 +58,13 @@ class AdaptationReportTests(unittest.TestCase):
     def test_allowlist_extracts_pure_validation_but_not_private_or_test_paths(self):
         allowed = ["backend/assessment_questionnaire/validation.py", "backend/assessment_questionnaire/__init__.py",
                    "backend/assessment_service.py", "backend/assessment_questionnaire/questions.json",
-                   "backend/study_availability.py"]
+                   "backend/study_availability.py", "backend/allocation_explanation.py"]
         excluded = ["backend/assessment_questionnaire/cli.py", "backend/.env", "backend/config/user_availability.json",
                     "backend/license_planner/output/plan.csv", "backend/tests/api_tests/test_plan_generation.py",
                     "backend/scenarios/run_license_planner_test_cases.py", "backend/test_support/question_banks.py",
                     "backend/tests/license_planner_tests/test_study_availability.py",
-                    "backend/tests/api_tests/test_availability_profile.py", "backend/study_availability_notes.py"]
+                    "backend/tests/api_tests/test_availability_profile.py", "backend/study_availability_notes.py",
+                    "backend/allocation_explanation_notes.py"]
         matches = lambda name: any(pattern.fullmatch(name) for pattern in verify_request.ALLOWED_PATHS)
 
         self.assertTrue(all(matches(name) for name in allowed))
@@ -136,6 +137,7 @@ class PinnedSnapshotRunTests(unittest.TestCase):
                 completed = self.run_check(request)
                 self.assertEqual(completed.returncode, 1, completed.stdout)
                 self.assertEqual(completed.stdout.splitlines()[-1], "FAIL")
+                self.assertNotIn("ModuleNotFoundError", completed.stderr)
 
 
 if __name__ == "__main__":
