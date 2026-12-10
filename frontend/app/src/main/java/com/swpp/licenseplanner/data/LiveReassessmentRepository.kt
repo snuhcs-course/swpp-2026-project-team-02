@@ -98,7 +98,8 @@ class LiveReassessmentRepository(
                 val parsed = runCatching { ApiJson.decodeFromString(ReassessmentResponse.serializer(), outcome.body) }.getOrNull()
                     ?: return ReassessmentOutcome.Failure(ApiError.InvalidResponse("다시 진단 응답을 읽을 수 없어요."))
                 val response = StudyPlanResponse(parsed.schedules, parsed.scheduleCsv, parsed.agentSummary,
-                    parsed.scheduleCsvFile, parsed.availabilitySnapshot, parsed.timeAdjustment)
+                    parsed.scheduleCsvFile, parsed.availabilitySnapshot, parsed.timeAdjustment,
+                    parsed.allocationExplanation?.takeIf { it.validFor(parsed.schedules, source.current.schedules) })
                 val problem = when {
                     parsed.action != if (commit) "reassessed" else "reassessment_preview" -> "unexpected reassessment action"
                     !commit && parsed.previewToken.isNullOrBlank() -> "missing signed agent preview"
@@ -110,7 +111,7 @@ class LiveReassessmentRepository(
                     problem != null -> ReassessmentOutcome.Failure(ApiError.InvalidResponse(problem))
                     commit -> ReassessmentOutcome.Committed(response)
                     else -> ReassessmentOutcome.Previewed(Reassessment.preview(source.original.certificationId, source.current.schedules, input.keep,
-                        input.replanFrom, response.schedules).copy(previewToken = parsed.previewToken, rationale = parsed.agentSummary,
+                        input.replanFrom, response.schedules).copy(previewToken = parsed.previewToken, rationale = response.commentSummary,
                             timeAdjustment = parsed.timeAdjustment))
                 }
             }

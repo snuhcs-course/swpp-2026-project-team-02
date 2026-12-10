@@ -828,7 +828,7 @@ fun AppNavigation(
                                 viewModel.calendarHome.complete(CalendarSuccess.PlanCreated); onNewPlanConfirmed?.invoke() },
                             name = plan.displayName,
                             certificationName = Certifications.nameFor(plan.original.certificationId),
-                            onBack = onNewPlanBack, agentSummary = plan.current.agentSummary)
+                            onBack = onNewPlanBack, agentSummary = plan.current.commentSummary)
                     }
                 },
                 examPreview = reassessReturn?.let { ordinal ->

@@ -78,7 +78,7 @@ fun GenerateScreen(
     CreationFrame(
         stage = CreationStage.Schedule,
         navigationEnabled = state == GenerationState.Loading || failure != null,
-        aboveAction = { AgentCommentButton((state as? GenerationState.Success)?.response?.agentSummary,
+        aboveAction = { AgentCommentButton((state as? GenerationState.Success)?.response?.commentSummary,
             waiting = state == GenerationState.Loading) },
         title = when {
             failure != null -> "계획을 만들지 못했어요"

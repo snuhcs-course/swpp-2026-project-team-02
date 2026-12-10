@@ -2251,7 +2251,7 @@ class PlanFormViewModel(
             for (source in saveOrder) {
                 if (source.isDemo) {
                     updatePlan(source.ordinal) { it.withRows(it.current.copy(schedules = candidates.getValue(source.ordinal).current.schedules,
-                        scheduleCsv = "", agentSummary = null)) }
+                        scheduleCsv = "", agentSummary = null, allocationExplanation = null)) }
                     accepted++
                     continue
                 }
@@ -2684,7 +2684,7 @@ class PlanFormViewModel(
             _examChange.value = ExamChangeState.Saving(plan.ordinal, preview.examDate, preview, preview.kind)
             viewModelScope.launch {
                 updatePlan(plan.ordinal) { it.withRows(it.current.copy(schedules = preview.preview.rows,
-                    scheduleCsv = "", agentSummary = null)) }
+                    scheduleCsv = "", agentSummary = null, allocationExplanation = null)) }
                 if (!commit(_plans.value)) {
                     finishTask(TrackedTask.RemainingStudy, TaskResult.Failure, TaskReason.LocalStorage)
                     _examChange.value = ExamChangeState.Failed(plan.ordinal, preview.examDate, "이 기기에 저장하지 못했어요. 다시 저장해 주세요.", preview.kind)
@@ -2756,7 +2756,7 @@ class PlanFormViewModel(
             if (plan.isDemo) {
                 updatePlan(ordinal) { source ->
                     val updated = preview?.let { source.withRows(source.current.copy(schedules = it.preview.rows,
-                        scheduleCsv = "", agentSummary = null)) } ?: source
+                        scheduleCsv = "", agentSummary = null, allocationExplanation = null)) } ?: source
                     updated.copy(original = if (wire == null) updated.original else updated.original.copy(examDate = wire))
                 }
                 val saved = commit(_plans.value)
@@ -2983,7 +2983,7 @@ class PlanFormViewModel(
                         updatePlan(pending.ordinal) { current ->
                             current.withRows(current.current.copy(
                                 schedules = current.current.schedules.filterNot { it.scheduleId == pending.scheduleId },
-                                scheduleCsv = "", agentSummary = null), setOf(pending.scheduleId))
+                                scheduleCsv = "", agentSummary = null, allocationExplanation = null), setOf(pending.scheduleId))
                         }
                         if (commit(_plans.value)) SessionEditResult.Saved
                         else SessionEditResult.Failed("이 기기에 저장하지 못했어요. 다시 저장하기를 눌러주세요.")
@@ -3043,7 +3043,7 @@ class PlanFormViewModel(
                     return SessionEditResult.Consent(false, true, "휴대폰 캘린더나 다른 계획의 일정과 겹쳐요. 그래도 추가할까요?")
                 }
                 updatePlan(plan.ordinal) { it.withRows(it.current.copy(schedules = checked.schedules,
-                    scheduleCsv = checked.csv, agentSummary = null)) }
+                    scheduleCsv = checked.csv, agentSummary = null, allocationExplanation = null)) }
                 return if (commit(_plans.value)) SessionEditResult.Saved
                     else SessionEditResult.Failed("이 기기에 저장하지 못했어요. 다시 저장하기를 눌러주세요.")
             }
@@ -3432,7 +3432,7 @@ class PlanFormViewModel(
                         return@launch
                     }
                     updatePlan(ordinal) {
-                        val reloaded = it.withRows(it.current.copy(schedules = outcome.schedules, scheduleCsv = "", agentSummary = null)).copy(
+                        val reloaded = it.withRows(it.current.copy(schedules = outcome.schedules, scheduleCsv = "", agentSummary = null, allocationExplanation = null)).copy(
                             recovery = PlanRecovery.Ready,
                             recoveryScheduleId = null,
                             uncertainContextEdit = false,

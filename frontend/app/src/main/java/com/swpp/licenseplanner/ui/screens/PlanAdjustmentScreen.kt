@@ -91,7 +91,7 @@ internal fun movedScheduleId(plan: SessionPlan, state: AdjustmentState): String?
  * saved plan is reopened) or just adjusted, or null. Other outcomes show their own guidance.
  */
 internal fun shownSummary(plan: SessionPlan, state: AdjustmentState): String? =
-    plan.current.agentSummary?.takeIf {
+    plan.current.commentSummary?.takeIf {
         it.isNotBlank() && adjustmentMode(plan, state) == AdjustmentMode.Adjustable &&
             (state == AdjustmentState.Idle || state is AdjustmentState.Success)
     }

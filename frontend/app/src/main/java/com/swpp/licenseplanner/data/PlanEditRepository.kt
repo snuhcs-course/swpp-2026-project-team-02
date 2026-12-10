@@ -211,6 +211,7 @@ private data class EditResponse(
     @SerialName("agent_summary") val agentSummary: String? = null,
     val placements: List<PlacementWire> = emptyList(),
     @SerialName("shortened_sessions") val shortenedSessions: List<ShortenedWire> = emptyList(),
+    @SerialName("allocation_explanation") val allocationExplanation: com.swpp.licenseplanner.data.model.AllocationExplanation? = null,
 )
 
 @Serializable
@@ -280,7 +281,8 @@ class LivePlanEditRepository(
         if (placements.map { it.sourceScheduleId }.toSet() != sources.map { it.scheduleId }.toSet()) return invalid("placement sources")
         return PlanEditOutcome.Success(PlanEditPreview(revision, expectedExam, replanFrom, sources, placements,
             response.shortenedSessions.map { ShortenedSession(it.startDate, it.endDate, it.durationMinutes) },
-            response.schedules, response.agentSummary))
+            response.schedules, com.swpp.licenseplanner.data.model.allocationComment(response.agentSummary,
+                response.allocationExplanation, response.schedules, plan.current.schedules)))
     }
 
     override suspend fun applyExamChange(
@@ -319,7 +321,8 @@ class LivePlanEditRepository(
         if (availability != null && response.availabilitySnapshot?.let { AvailabilityWire.context(it) } != availability) return invalid("windows changed")
         if (preview != null && response.schedules.toSet() != preview.rows.toSet()) return invalid("saved rows differ from the preview")
         return PlanEditOutcome.Success(StudyPlanResponse(response.schedules, response.scheduleCsv, response.agentSummary,
-            response.scheduleCsvFile, response.availabilitySnapshot))
+            response.scheduleCsvFile, response.availabilitySnapshot,
+            allocationExplanation = response.allocationExplanation?.takeIf { it.validFor(response.schedules, plan.current.schedules) }))
     }
 
     override suspend fun editSessions(
@@ -345,7 +348,8 @@ class LivePlanEditRepository(
         val expected = plan.current.schedules.map { it.scheduleId }.toSet() - deletions.toSet() + additions.map { it.scheduleId }
         if (response.schedules.map { it.scheduleId }.toSet() != expected) return invalid("saved rows differ from the edit")
         return PlanEditOutcome.Success(StudyPlanResponse(response.schedules, response.scheduleCsv, response.agentSummary,
-            response.scheduleCsvFile, response.availabilitySnapshot))
+            response.scheduleCsvFile, response.availabilitySnapshot,
+            allocationExplanation = response.allocationExplanation?.takeIf { it.validFor(response.schedules, plan.current.schedules) }))
     }
 
     override suspend fun moveSession(
@@ -369,7 +373,8 @@ class LivePlanEditRepository(
         responseProblem(response, file, plan.original.examDate, "edited_schedule")?.let { return invalid(it) }
         moveProblem(plan, scheduleId, start, response.schedules)?.let { return invalid(it) }
         return PlanEditOutcome.Success(StudyPlanResponse(response.schedules, response.scheduleCsv, response.agentSummary,
-            response.scheduleCsvFile, response.availabilitySnapshot))
+            response.scheduleCsvFile, response.availabilitySnapshot,
+            allocationExplanation = response.allocationExplanation?.takeIf { it.validFor(response.schedules, plan.current.schedules) }))
     }
 
     override suspend fun moveSessions(plan: SessionPlan, moves: List<com.swpp.licenseplanner.domain.CalendarTimeEdit>,
@@ -392,7 +397,8 @@ class LivePlanEditRepository(
         val expected = com.swpp.licenseplanner.domain.plansAfterTimeEdits(listOf(plan), moves).single().current.schedules
         if (response.schedules.associateBy { it.scheduleId } != expected.associateBy { it.scheduleId }) return invalid("saved rows differ from batch moves")
         return PlanEditOutcome.Success(StudyPlanResponse(response.schedules, response.scheduleCsv, response.agentSummary,
-            response.scheduleCsvFile, response.availabilitySnapshot))
+            response.scheduleCsvFile, response.availabilitySnapshot,
+            allocationExplanation = response.allocationExplanation?.takeIf { it.validFor(response.schedules, plan.current.schedules) }))
     }
 
     /** A move succeeds only as the reviewed action: the target at the chosen start with its duration and topic, every other row unchanged. */

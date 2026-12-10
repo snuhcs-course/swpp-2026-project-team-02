@@ -751,6 +751,31 @@ class LoadingScreensCaptureTest {
         compose.onNodeWithText("자세히 보기").assertIsNotEnabled()
     }
 
+    @Test fun structuredAllocationCommentShowsVerifiedBeforeAfterReasons() {
+        val before = listOf(ScheduleRow("study-1", "2026/12/15/18/00", "2026/12/15/19/00", "회계원리"))
+        val after = listOf(ScheduleRow("study-2", "2026/12/16/18/00", "2026/12/16/19/30", "회계원리"))
+        val reason = "새 진단 정답률 40%를 배분 입력으로 사용했어요."
+        val evidence = AllocationExplanation(version = 1, kind = "reassessment", reasonSource = "verified_rules",
+            scope = "all_study_schedules", scopeNote = "과거 기록과 유지되는 완료 일정을 포함한 전체 학습 일정의 배정 시간을 비교해요.",
+            beforeTotalMinutes = 60, afterTotalMinutes = 90, topics = listOf(AllocationTopicExplanation(
+                topic = "회계원리", beforeMinutes = 60, afterMinutes = 90, deltaMinutes = 30, diagnosticPercent = 40.0,
+                reasons = listOf(reason, "진단 정답률이 취약 기준 80% 미만이어서 남은 공부에 반드시 포함되는 주제예요."))))
+        val comment = allocationComment("진단 결과를 반영한 배정 미리보기예요.", evidence, after, before)
+        check(comment != null && comment.contains("60분 → 90분 (+30분)"))
+        compose.setContent { LicensePlannerTheme {
+            AllocationComparisonScreen("주택관리사보 1차", listOf(AllocationChange("회계원리", 60, 90)), {}, {}, agentSummary = comment)
+        } }
+        compose.onNodeWithText("AI 코멘트 보기").performClick()
+        compose.onNodeWithText("AI 코멘트").assertIsDisplayed()
+        compose.onNodeWithText("전체 배정 60분 → 90분").assertIsDisplayed()
+        val detail = "회계원리 · 60분 → 90분 (+30분)\n" + evidence.topics.single().reasons.joinToString("\n") { "• $it" }
+        compose.scrollToText(detail)
+        compose.onNodeWithText(detail).assertIsDisplayed()
+        capture("allocation-comment-verified-reasons")
+        compose.onNodeWithText("닫기").performClick()
+        compose.onNodeWithText("달력에서 변경 예정 일정 보기").assertIsDisplayed()
+    }
+
     @Test fun generatedSummaryCommentOpensScrollsAndResetsAndEmptyValuesAreDisabled() {
         val paragraphs = (1..20).map { "API 코멘트 $it: 학습 주제와 배정 시간을 검증한 서버 안내입니다." }
         var summary by mutableStateOf<String?>(paragraphs.joinToString("\n\n"))

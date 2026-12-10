@@ -218,7 +218,7 @@ fun PlanScreen(
         }
     }
     val week = weeks.getOrNull(weekIndex.coerceIn(0, (weeks.size - 1).coerceAtLeast(0)))
-    val summary = response.agentSummary?.takeIf { it.isNotBlank() }
+    val summary = response.commentSummary?.takeIf { it.isNotBlank() }
     val alert = planViewAlert(plan)
     val inputAction = planInputAction(plan.ordinal, generatedPlan, hasSessions = weeks.isNotEmpty())
 

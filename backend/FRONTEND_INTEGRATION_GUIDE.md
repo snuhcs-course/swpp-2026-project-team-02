@@ -1291,3 +1291,36 @@ Errors use the existing error envelope:
 | 429 | `RATE_LIMITED` | The applicable preview or adjustment quota is full |
 | 500 | `INTERNAL_ERROR` | Invalid question-bank configuration; internal details stay server-side |
 | 500 | `STORAGE_ERROR` | Plan storage failure |
+
+
+## 주제별 시간 배정 근거 (선택적 응답 필드)
+
+계획 생성과 남은 학습·재진단 조정 미리보기/저장, 일괄 편집 응답은 `agent_summary`를 유지하고 `allocation_explanation`을 추가한다. 기존 앱은 무시할 수 있다. 구 서버는 필드가 없어도 정상이다. 추가 모델 호출 없이 검증된 입력과 최종 일정으로 계산한다.
+
+```json
+{
+  "allocation_explanation": {
+    "version": 1,
+    "kind": "reassessment",
+    "reason_source": "verified_rules",
+    "scope": "all_study_schedules",
+    "scope_note": "과거 기록과 유지되는 완료 일정을 포함한 전체 학습 일정의 배정 시간을 비교해요.",
+    "before_total_minutes": 60,
+    "after_total_minutes": 90,
+    "topics": [{
+      "topic": "회계원리", "before_minutes": 60, "after_minutes": 90, "delta_minutes": 30,
+      "diagnostic_percent": 40, "completed_minutes": null, "remaining_minutes": 60,
+      "reasons": ["새 진단 정답률 40%를 배분 입력으로 사용했어요."]
+    }],
+    "constraints": []
+  }
+}
+```
+
+- `kind`: `generation`, `reassessment`, `remaining_replan`, `exam_change`, `study_time_change`, `batch_edit`.
+- 합계/주제별 시간은 외부 일정을 제외한 전체 학습 일정의 정수 분이다. 생성의 변경 전 시간과 증감량은 null이며, 추가·삭제 주제도 0분으로 포함한다.
+- 점수·기록이 없으면 null이다. `remaining_minutes`는 재배정 요청 분량 또는 재진단 입력의 미충족 계획 분량이며 최종 배정량을 뜻하지 않는다.
+- 재진단 미리보기와 저장은 같은 입력·일정에 대해 같은 근거를 반환한다. 설명 생성은 저장 전 수행한다. 근거 필드는 적용 지시가 아니며 미리보기는 여전히 마지막 저장 전까지 실제 계획을 바꾸지 않는다.
+- 앱은 실제 일정 합계와 증감량을 검증해 표시하고, 미지원 버전·불일치 근거는 기존 `agent_summary`로 대체한다. 형식 자체가 잘못된 응답은 기존 응답 파싱 오류 처리 기준을 따른다.
+
+상세 범위: [계획 코멘트 문서](../docs/agent-comment-rationale.md).

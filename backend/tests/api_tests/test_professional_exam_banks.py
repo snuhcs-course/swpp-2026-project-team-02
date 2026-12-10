@@ -153,7 +153,7 @@ class ProfessionalExamImporterTests(unittest.TestCase):
                     self.assertEqual(len(assessment_service.partition_assessment(cert, (item,))[0]), 1)
 
     def test_adaptive_selections_and_fallback(self):
-        config = json.loads(assessment_service.ADAPTIVE_CONFIG_PATH.read_text())
+        config = json.loads(assessment_service.ADAPTIVE_CONFIG_PATH.read_text(encoding="utf-8"))
         for certification_id in BANKS.values():
             selections = []
             for mode, load in (("onboarding", assessment_service.get_public_questions),
