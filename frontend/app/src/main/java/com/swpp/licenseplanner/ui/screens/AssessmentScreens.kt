@@ -139,7 +139,8 @@ fun QuestionsScreen(
                 SecondaryButton("이전으로", onExit)
             }
             !loaded || question == null -> LoadingBlock("예시 문항을 불러오는 중이에요")
-            else -> CreationQuestion(question, index, questions.size, LocalTopics.labelFor(form.certificationId, question.id), selected, onAnswer)
+            else -> CreationQuestion(question, index, questions.size, LocalTopics.labelFor(form.certificationId, question.id), selected, onAnswer,
+                requiredCount = form.attempt?.takeIf { it.mode == "adaptive" }?.groups?.size)
         }
     }
 }
@@ -154,17 +155,26 @@ internal fun questionResultTexts(result: QuestionResult, correctAnswer: String?)
     is QuestionResult.Unknown -> Triple(UNKNOWN_CHOICE_TEXT, UNKNOWN_CHOICE_TEXT, result.correct)
 }
 
+/** Keep adaptive stages explicit even before the follow-up questions have been selected. */
+internal fun assessmentQuestionCountLabel(index: Int, count: Int, requiredCount: Int?): String {
+    val required = requiredCount?.takeIf { it > 0 } ?: return "${index + 1} / $count"
+    return if (index < required) "${index + 1}/$required(필수)+$required(맞춤)"
+    else "$required(필수)+${index - required + 1}/$required(맞춤)"
+}
+
 /** The prototype's diagnosis question: a numbered legend and radio-style answer rows, ending with 잘 모르겠어요. */
 @Composable
 internal fun CreationQuestion(
     question: Question, index: Int, count: Int, topic: String, selected: String?, onAnswer: (Int, String) -> Unit,
+    requiredCount: Int? = null,
 ) {
     Row(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
         CreationCertLabel("예시 단원 · $topic")
         Spacer(Modifier.weight(1f))
-        Text("${index + 1} / $count", Modifier.padding(top = 6.dp), fontSize = 11.sp, color = CreationMuted)
+        Text(assessmentQuestionCountLabel(index, count, requiredCount), Modifier.padding(top = 6.dp), fontSize = 11.sp, color = CreationMuted)
     }
-    ProgressTrack((index + 1).toFloat() / count)
+    val total = requiredCount?.takeIf { it > 0 }?.times(2) ?: count
+    ProgressTrack((index + 1).toFloat() / total)
     Row(Modifier.padding(top = 22.dp, bottom = 12.dp)) {
         Text("%02d".format(index + 1), Modifier.padding(end = 6.dp, top = 2.dp), fontSize = 12.sp, color = Color(0xFF4B8B61),
             fontWeight = FontWeight.SemiBold)

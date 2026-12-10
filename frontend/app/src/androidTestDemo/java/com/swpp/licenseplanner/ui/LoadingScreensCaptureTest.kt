@@ -154,6 +154,34 @@ class LoadingScreensCaptureTest {
             }
         }
     }
+    @Test fun shortWeekEntryTitlesAreHidden() = verifyShortEntryTitles(ChipSize.Week)
+
+    @Test fun shortDayEntryTitlesAreHidden() = verifyShortEntryTitles(ChipSize.Day)
+
+    private fun verifyShortEntryTitles(chipSize: ChipSize) {
+        val day = LocalDate.of(2026, 12, 15)
+        val rows = listOf(5L, 10L, 15L, 60L).map { minutes ->
+            CalendarEntry(1, "short-$minutes", "Title $minutes", day.atTime(8, 0), day.atTime(8, 0).plusMinutes(minutes))
+        }
+        compose.setContent { LicensePlannerTheme {
+            Surface(Modifier.fillMaxSize()) {
+                Column(Modifier.padding(24.dp)) {
+                    rows.forEach { entry ->
+                        CalendarEntryChip(entry, day, day,
+                            Modifier.width(180.dp).height(java.time.Duration.between(entry.start, entry.end).toMinutes().toInt().dp),
+                            onClick = {}, lines = 2, size = chipSize)
+                    }
+                }
+            }
+        } }
+        compose.onNodeWithText(rows.last().title).assertIsDisplayed()
+        rows.take(3).forEach {
+            check(!compose.hasVisibleText(it.title))
+            check(compose.hasVisibleLabel(it.accessibilityLabel()))
+        }
+        capture(if (chipSize == ChipSize.Day) "short-day-actual-height" else "short-week-actual-height")
+    }
+
     private val today = LocalDate.of(2026, 12, 5)
     private val request = StudyPlanRequest(Certifications.all.first().id, "2026/12/05/00/00", "2026/12/31/00/00", "beginner",
         AssessmentResults(Certifications.all.first().id, emptyList()), 7,

@@ -255,7 +255,8 @@ private fun ReassessmentQuiz(
         ),
     ) {
         CreationCertLabel("${state.source.displayName} · ${Certifications.nameFor(state.source.original.certificationId)}")
-        CreationQuestion(item.question, index, presented.size, item.topic, selected, onAnswer)
+        CreationQuestion(item.question, index, presented.size, item.topic, selected, onAnswer,
+            requiredCount = state.assessmentAttempt?.takeIf { it.mode == "adaptive" }?.groups?.size)
     }
 }
 

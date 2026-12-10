@@ -11,11 +11,10 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -86,6 +85,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInRoot
@@ -100,6 +100,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -264,6 +267,7 @@ internal fun HomeScreen(
     }
     var createMenuOpen by remember { mutableStateOf(false) }
     var timedZoom by remember { mutableStateOf<CalendarViewZoom?>(null) }
+    var timelineFocusRequest by remember { mutableStateOf<Pair<CalendarView, LocalDate>?>(null) }
     LaunchedEffect(calendar.view, calendar.anchor) {
         timedZoom?.let { if (calendar.view != it.fromView || calendar.anchor != it.fromAnchor) timedZoom = null }
     }
@@ -272,6 +276,8 @@ internal fun HomeScreen(
     var actionsBounds by remember { mutableStateOf(Rect.Zero) }
     val createMenuRotation by animateFloatAsState(if (createMenuOpen) 45f else 0f,
         animationSpec = tween(240), label = "calendar menu rotation")
+    val createMenuReveal by animateFloatAsState(if (createMenuOpen) 1f else 0f,
+        animationSpec = tween(240), label = "calendar menu reveal")
     val move = rememberCalendarMoveState()
     // A drag keeps the bottom panel as it was: collapsed stays collapsed, expanded stays expanded.
     LaunchedEffect(calendar.agendaExpanded, calendar.overviewOpen, move.draft == null) {
@@ -367,7 +373,7 @@ internal fun HomeScreen(
     }
     // Only explicit browsing abandons a proposal. Guided time review below deliberately
     // uses calendar.show directly, and paging within the same view keeps the move alive.
-    fun browseView(view: CalendarView, date: LocalDate) {
+    fun browseView(view: CalendarView, date: LocalDate, preserveTime: Boolean = false) {
         if (view != calendar.view) {
             if (progress == CalendarMoveProgress.Sending || dateOnlySaving || dayEditSaving) return
             if (move.submission != null) onMoveCancel()
@@ -379,6 +385,29 @@ internal fun HomeScreen(
             dayEditConsent = null
         }
         calendar.show(view, date)
+        timelineFocusRequest = if (!preserveTime && view in setOf(CalendarView.Week, CalendarView.Day)) view to date else null
+    }
+    fun pageCalendar(periods: Long) {
+        calendar.page(periods)
+        // Ordinary paging focuses the new period. A held move keeps its pointer/time alignment.
+        timelineFocusRequest = if (!move.active && dayEdit == null &&
+            calendar.view in setOf(CalendarView.Week, CalendarView.Day)) calendar.view to calendar.anchor else null
+    }
+    LaunchedEffect(timelineFocusRequest, entries, storage) {
+        val request = timelineFocusRequest ?: return@LaunchedEffect
+        if (storage == PlanStorage.Loading) return@LaunchedEffect
+        if (calendar.view != request.first || calendar.anchor != request.second) {
+            timelineFocusRequest = null
+            return@LaunchedEffect
+        }
+        val minute = calendarInitialTimeMinute(request.first.range(request.second), entries, currentMinute())
+        val scroll = if (request.first == CalendarView.Week) calendar.weekScroll else calendar.dayScroll
+        withFrameNanos { }
+        val target = with(density) { (minute.dp * calendar.timeScale).toPx() }.toInt().coerceIn(0, scroll.maxValue)
+        if (calendarAnimationsEnabled(animationResolver)) {
+            scroll.animateScrollTo(target, animationSpec = tween(380, easing = FastOutSlowInEasing))
+        } else scroll.scrollTo(target)
+        timelineFocusRequest = null
     }
     fun adjustMoveTime() {
         val current = move.draft ?: return
@@ -667,15 +696,27 @@ internal fun HomeScreen(
         Row(actionModifier.fillMaxWidth().onGloballyPositioned { actionsBounds = it.boundsInRoot() }
             .padding(start = 20.dp, end = 20.dp, top = if (floating) 0.dp else 20.dp, bottom = 12.dp),
             horizontalArrangement = Arrangement.Start, verticalAlignment = Alignment.CenterVertically) {
-            Box(if (createMenuOpen) Modifier else Modifier.weight(1f)) {
+            Box(Modifier.weight(1f)) {
                 PlanLoadFeedback(if (completionFeedback != null) PlanLoadPhase.Complete else planLoadFeedback,
                     createMenuOpen, floating, completionMessage = completionFeedback?.success?.message)
             }
-            AnimatedVisibility(createMenuOpen, modifier = Modifier.weight(1f),
-                enter = expandHorizontally(tween(260), expandFrom = Alignment.End) + fadeIn(tween(180)),
-                exit = shrinkHorizontally(tween(240), shrinkTowards = Alignment.End) + fadeOut(tween(180))) {
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(end = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+            Box {
+            // Keep the popup mounted through the exit animation. Animate only its drawing,
+            // so the menu stays anchored above + without changing the calendar's layout.
+            if (createMenuOpen || createMenuReveal > 0f) Popup(
+                alignment = Alignment.BottomEnd,
+                offset = IntOffset(0, -with(density) { 68.dp.roundToPx() }),
+                onDismissRequest = { createMenuOpen = false },
+                properties = PopupProperties(focusable = true),
+            ) {
+                Column(Modifier.padding(6.dp).graphicsLayer {
+                    alpha = createMenuReveal
+                    translationY = (1f - createMenuReveal) * 18.dp.toPx()
+                    scaleX = 0.96f + 0.04f * createMenuReveal
+                    scaleY = 0.96f + 0.04f * createMenuReveal
+                    transformOrigin = TransformOrigin(1f, 1f)
+                }, horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     CalendarQuickAction(CalendarIcon.Edit, "학습 계획 생성", storage == PlanStorage.Ready) {
                         createMenuOpen = false
                         onCreate()
@@ -689,14 +730,20 @@ internal fun HomeScreen(
                         onAddSession(calendar.selectedDate)
                     }
                     if (overviewOffered(calendar.view, previewing)) {
-                        QuickOverviewButton(overviewShown, onClick = calendar::toggleOverview)
+                        CalendarQuickActionLabel("전체 학습 현황", calendar::toggleOverview) {
+                            QuickOverviewButton(overviewShown, onClick = calendar::toggleOverview)
+                        }
                     }
-                    if (onQuickReport != null) Surface(onClick = { calendar.todayOpen = true }, shape = CircleShape,
-                        color = if (calendar.todayOpen) CalendarActionStyle.selectedBackground else CalendarActionStyle.background,
-                        shadowElevation = CalendarActionStyle.elevation,
-                        modifier = Modifier.size(CalendarActionStyle.size).testTag("today-schedule-button")
-                            .semantics { contentDescription = "오늘의 일정" }) {
-                        Box(contentAlignment = Alignment.Center) { CalendarIconGlyph(CalendarIcon.CalendarCheck, if (calendar.todayOpen) CalendarActionStyle.selectedForeground else CalendarActionStyle.foreground) }
+                    if (onQuickReport != null) CalendarQuickActionLabel("오늘의 일정", { calendar.todayOpen = true }) {
+                        Surface(onClick = { calendar.todayOpen = true }, shape = CircleShape,
+                            color = if (calendar.todayOpen) CalendarActionStyle.selectedBackground else CalendarActionStyle.background,
+                            shadowElevation = CalendarActionStyle.elevation,
+                            modifier = Modifier.size(CalendarActionStyle.size).testTag("today-schedule-button")
+                                .semantics { contentDescription = "오늘의 일정" }) {
+                            Box(contentAlignment = Alignment.Center) {
+                                CalendarIconGlyph(CalendarIcon.CalendarCheck, if (calendar.todayOpen) CalendarActionStyle.selectedForeground else CalendarActionStyle.foreground)
+                            }
+                        }
                     }
                 }
             }
@@ -711,6 +758,7 @@ internal fun HomeScreen(
                     Text("+", Modifier.graphicsLayer { rotationZ = createMenuRotation }, fontSize = 32.sp,
                         color = if (createMenuOpen) CalendarActionStyle.selectedForeground else CalendarActionStyle.foreground)
                 }
+            }
             }
         }
     }
@@ -757,8 +805,8 @@ internal fun HomeScreen(
                     DemoBadge()
                 }
                 val unit = if (calendar.view == CalendarView.Month) "달" else calendar.view.label
-                CalendarIconButton(CalendarIcon.Prev, "이전 $unit", enabled = dayEdit == null) { calendar.page(-1) }
-                CalendarIconButton(CalendarIcon.Next, "다음 $unit", enabled = dayEdit == null) { calendar.page(1) }
+                CalendarIconButton(CalendarIcon.Prev, "이전 $unit", enabled = dayEdit == null) { pageCalendar(-1) }
+                CalendarIconButton(CalendarIcon.Next, "다음 $unit", enabled = dayEdit == null) { pageCalendar(1) }
                 CalendarIconButton(CalendarIcon.Search, "일정 검색", enabled = dayEdit == null, onClick = onSearch)
                 TodayButton(currentDate(), enabled = dayEdit == null) { calendar.show(calendar.view, currentDate()) }
                 ContextHelpButton(ContextHelpTopic.CALENDAR)
@@ -858,7 +906,7 @@ internal fun HomeScreen(
                 }
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
-            CalendarSwipePager(calendar.view, calendar.anchor, Modifier.fillMaxSize().calendarMovePager(move), calendar::page,
+            CalendarSwipePager(calendar.view, calendar.anchor, Modifier.fillMaxSize().calendarMovePager(move), ::pageCalendar,
                 onEmptyTap = { if (calendar.view == CalendarView.Month) calendar.expandAgenda(false) },
                 onSwipeUp = if (calendar.view == CalendarView.Month) ({ calendar.expandAgenda(true) }) else null,
                 onSwipeDown = if (overviewShown || (calendar.view == CalendarView.Month && calendar.agendaExpanded)) ({
@@ -907,7 +955,7 @@ internal fun HomeScreen(
                                 if (calendar.view == finished.fromView && calendar.anchor == finished.fromAnchor) {
                                     val targetScroll = if (finished.toDay) calendar.dayScroll else calendar.weekScroll
                                     targetScroll.dispatchRawDelta((finished.scroll - targetScroll.value).toFloat())
-                                    browseView(if (finished.toDay) CalendarView.Day else CalendarView.Week, finished.date)
+                                    browseView(if (finished.toDay) CalendarView.Day else CalendarView.Week, finished.date, preserveTime = true)
                                     scope.launch { withFrameNanos { }; targetScroll.scrollTo(finished.scroll) }
                                 }
                                 timedZoom = null
@@ -955,12 +1003,27 @@ internal fun HomeScreen(
 
 @Composable
 private fun CalendarQuickAction(icon: CalendarIcon, label: String, enabled: Boolean, onClick: () -> Unit) {
-    Surface(onClick = onClick, enabled = enabled, shape = CircleShape, color = CalendarActionStyle.background,
-        shadowElevation = CalendarActionStyle.elevation,
-        modifier = Modifier.size(CalendarActionStyle.size).semantics { contentDescription = label }) {
-        Box(contentAlignment = Alignment.Center) {
-            CalendarIconGlyph(icon, color = if (enabled) CalendarActionStyle.foreground else Color(0xFFAAAAAA))
+    CalendarQuickActionLabel(label, onClick, enabled) {
+        Surface(onClick = onClick, enabled = enabled, shape = CircleShape, color = CalendarActionStyle.background,
+            shadowElevation = CalendarActionStyle.elevation,
+            modifier = Modifier.size(CalendarActionStyle.size).semantics { contentDescription = label }) {
+            Box(contentAlignment = Alignment.Center) {
+                CalendarIconGlyph(icon, color = if (enabled) CalendarActionStyle.foreground else Color(0xFFAAAAAA))
+            }
         }
+    }
+}
+
+@Composable
+private fun CalendarQuickActionLabel(label: String, onClick: () -> Unit, enabled: Boolean = true,
+    icon: @Composable () -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Surface(onClick = onClick, enabled = enabled, shape = RoundedCornerShape(12.dp),
+            color = CalendarActionStyle.background, shadowElevation = CalendarActionStyle.elevation) {
+            Text(label, Modifier.padding(horizontal = 12.dp, vertical = 8.dp), fontSize = 14.sp,
+                color = if (enabled) CalendarActionStyle.foreground else Color(0xFFAAAAAA))
+        }
+        icon()
     }
 }
 
