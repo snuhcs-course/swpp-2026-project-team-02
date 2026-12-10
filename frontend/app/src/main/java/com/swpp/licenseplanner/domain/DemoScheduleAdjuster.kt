@@ -99,6 +99,8 @@ object DemoScheduleAdjuster {
         confirmOutsideAvailability: Boolean,
         confirmExternalOverlap: Boolean = false,
         allowPast: Boolean = false,
+        /** Existing-session moves use a date cutoff; additions retain their current-minute check. */
+        dateCutoff: Boolean = false,
     ): DemoManualAdjustment {
         val sessions = PlanGrouping.sessions(rows)
         val target = sessions.firstOrNull { it.scheduleId == targetId && !it.isExternal }
@@ -108,7 +110,7 @@ object DemoScheduleAdjuster {
         val newEnd = newStart.plus(Duration.between(target.start, target.end))
         val overlapping = sessions.filter { it.scheduleId != targetId && it.start.isBefore(newEnd) && newStart.isBefore(it.end) }
         val rejection = when {
-            !allowPast && newStart.isBefore(now) -> ManualMoveRejection.InPast
+            !allowPast && (if (dateCutoff) newStart.toLocalDate() < now.toLocalDate() else newStart.isBefore(now)) -> ManualMoveRejection.InPast
             newStart.isBefore(preparation) -> ManualMoveRejection.BeforePreparationStart
             newEnd.isAfter(exam) -> ManualMoveRejection.ExamBoundExceeded
             overlapping.any { !it.isExternal } -> ManualMoveRejection.StudySessionOverlap

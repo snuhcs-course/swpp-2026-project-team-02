@@ -1963,17 +1963,14 @@ class PlanAdjustmentViewModelTest {
         }
     }
 
-    @Test fun unreportedPastDestinationSendsAndSavesNothing() = runTest(dispatcher) {
+    @Test fun unreportedEarlierTodayUsesOneBatchMove() = runTest(dispatcher) {
         val route = Route(routePlan(reportedRows, emptySet()), at(15, 0))
         val vm = with(route) { open() }
         dragOnCalendar(vm, "study-1", at(8, 0))
-
-        assertTrue(route.adjustment.inputs.isEmpty() && route.edit.moves.isEmpty())
-        assertTrue(route.store.attempts.isEmpty())
-        assertNull(vm.manualReview.value)
-        assertEquals(ManualDraft(at(8, 0), origin = ManualMoveOrigin.Calendar, refusal = CalendarMoveProblem.Past.message), vm.adjustment.value.manual)
-        assertEquals(AdjustmentState.Idle, vm.adjustment.value.state)
-        assertEquals(reportedRows, vm.plan(1).current.schedules)
+        assertTrue(route.adjustment.inputs.isEmpty())
+        assertEquals(listOf(RoutePlanEdit.Call("study-1", at(8, 0), false, false, emptyList())), route.edit.moves)
+        assertEquals(movedRows(reportedRows, "study-1", at(8, 0)), vm.plan(1).current.schedules)
+        assertTrue(vm.adjustment.value.state is AdjustmentState.Success)
     }
 
     /** study-1 reported or not, dragged to 15:10 at 15:08 while an imported event keeps the review open until 15:12. */
@@ -2005,12 +2002,11 @@ class PlanAdjustmentViewModelTest {
         assertEquals(ManualMove(at(15, 10), confirmExternalOverlap = true), route.adjustment.inputs.single().manualMove)
     }
 
-    @Test fun unreportedDestinationThatPassesDuringReviewSendsNothingAndShowsThePastReason() = runTest(dispatcher) {
+    @Test fun unreportedDestinationEarlierTodayAfterReviewIsStillMoved() = runTest(dispatcher) {
         val (route, vm) = reviewOpenUntil(reported = false, confirmAt = at(15, 12))
-        assertTrue(route.adjustment.inputs.isEmpty() && route.edit.moves.isEmpty() && route.store.attempts.isEmpty())
-        assertNull(vm.manualReview.value)
-        assertEquals(CalendarMoveProblem.Past.message, vm.adjustment.value.manual?.refusal)
-        assertEquals(at(15, 10), vm.adjustment.value.manual?.newStart)
+        assertTrue(route.adjustment.inputs.isEmpty())
+        assertEquals(listOf(RoutePlanEdit.Call("study-1", at(15, 10), false, true, emptyList())), route.edit.moves)
+        assertTrue(vm.adjustment.value.state is AdjustmentState.Success)
     }
 
     /** study-1 starts at 15:10; it is dragged at 15:08 to [destination] while an imported event there holds the review open. */
@@ -2030,22 +2026,18 @@ class PlanAdjustmentViewModelTest {
         return route to vm
     }
 
-    @Test fun unreportedSessionThatStartsDuringReviewIsNotMovedToTheSameOrAnotherDate() = runTest(dispatcher) {
+    @Test fun todaysUnreportedSessionThatStartsDuringReviewCanStillMove() = runTest(dispatcher) {
         for (destination in listOf(at(19, 0), at(19, 0, day = 6))) {
-            val (route, vm) = sourceStartsDuringReview(reported = false, destination = destination)
-            assertTrue(route.adjustment.inputs.isEmpty() && route.edit.moves.isEmpty() && route.store.attempts.isEmpty())
-            assertEquals(CalendarMoveProblem.Started.message, vm.adjustment.value.manual?.refusal)
-            assertEquals(destination, vm.adjustment.value.manual?.newStart)
+            val (route, _) = sourceStartsDuringReview(reported = false, destination = destination)
+            assertEquals(ManualMove(destination, confirmExternalOverlap = true), route.adjustment.inputs.single().manualMove)
         }
     }
 
-    @Test fun reportedSessionThatHasStartedMovesOnItsOwnDateOnly() = runTest(dispatcher) {
-        val (route, _) = sourceStartsDuringReview(reported = true, destination = at(19, 0))
-        assertEquals(ManualMove(at(19, 0), confirmExternalOverlap = true), route.adjustment.inputs.single().manualMove)
-
-        val (other, vm) = sourceStartsDuringReview(reported = true, destination = at(19, 0, day = 6))
-        assertTrue(other.adjustment.inputs.isEmpty() && other.edit.moves.isEmpty())
-        assertEquals(CalendarMoveProblem.OtherDate.message, vm.adjustment.value.manual?.refusal)
+    @Test fun todaysReportedSessionCanMoveToAnotherDateAfterStarting() = runTest(dispatcher) {
+        for (destination in listOf(at(19, 0), at(19, 0, day = 6))) {
+            val (route, _) = sourceStartsDuringReview(reported = true, destination = destination)
+            assertEquals(ManualMove(destination, confirmExternalOverlap = true), route.adjustment.inputs.single().manualMove)
+        }
     }
 
     private fun TestScope.heldFirstSave(reported: Boolean, rows: List<ScheduleRow>, destination: LocalDateTime): Pair<Route, PlanFormViewModel> {
@@ -2064,32 +2056,22 @@ class PlanAdjustmentViewModelTest {
         return route to vm
     }
 
-    @Test fun destinationThatPassesDuringTheLocalSaveIsDecidedAfterTheSave() = runTest(dispatcher) {
-        val (reported, _) = heldFirstSave(reported = true, rows = reportedRows, destination = at(15, 10))
-        assertTrue(reported.adjustment.inputs.isEmpty())
-        assertEquals(1, reported.edit.moves.size)
-
-        val (unreported, vm) = heldFirstSave(reported = false, rows = reportedRows, destination = at(15, 10))
-        assertTrue(unreported.adjustment.inputs.isEmpty() && unreported.edit.moves.isEmpty())
-        assertEquals(listOf(1, null), unreported.store.attempts.map { it.inFlightAdjustmentOrdinal })
-        assertEquals(unreported.initial, unreported.store.snapshot) // no in-flight record, no reload marker
-        assertEquals(PlanRecovery.Ready, vm.plan(1).recovery)
-        assertEquals(AdjustmentState.Idle, vm.adjustment.value.state)
-        assertFalse(vm.manualMoveSending.value)
-        assertEquals(PlanStorage.Ready, vm.storage.value)
-        assertEquals(ManualDraft(at(15, 10), origin = ManualMoveOrigin.Calendar, refusal = CalendarMoveProblem.Past.message), vm.adjustment.value.manual)
+    @Test fun earlierTodayAfterTheLocalSaveIsAcceptedWithOrWithoutAReport() = runTest(dispatcher) {
+        for (reported in listOf(true, false)) {
+            val (route, vm) = heldFirstSave(reported = reported, rows = reportedRows, destination = at(15, 10))
+            assertTrue(route.adjustment.inputs.isEmpty())
+            assertEquals(listOf(RoutePlanEdit.Call("study-1", at(15, 10), false, false, emptyList())), route.edit.moves)
+            assertEquals(PlanRecovery.Ready, vm.plan(1).recovery)
+            assertEquals(PlanStorage.Ready, vm.storage.value)
+        }
     }
 
-    @Test fun sessionThatStartsDuringTheLocalSaveIsNotSent() = runTest(dispatcher) {
+    @Test fun todaysSessionThatStartsDuringTheLocalSaveIsStillSent() = runTest(dispatcher) {
         val rows = listOf(routeRow("study-1", at(15, 10)), routeRow("study-2", at(21, 0)))
-        val (unreported, vm) = heldFirstSave(reported = false, rows = rows, destination = at(19, 0))
-        assertTrue(unreported.adjustment.inputs.isEmpty() && unreported.edit.moves.isEmpty())
-        assertEquals(unreported.initial, unreported.store.snapshot)
-        assertEquals(CalendarMoveProblem.Started.message, vm.adjustment.value.manual?.refusal)
-
-        // The same session reported keeps its own date: the manual request goes out for a future time.
-        val (reported, _) = heldFirstSave(reported = true, rows = rows, destination = at(19, 0))
-        assertEquals(ManualMove(at(19, 0)), reported.adjustment.inputs.single().manualMove)
+        for (reported in listOf(true, false)) {
+            val (route, _) = heldFirstSave(reported = reported, rows = rows, destination = at(19, 0))
+            assertEquals(ManualMove(at(19, 0)), route.adjustment.inputs.single().manualMove)
+        }
     }
 
     @Test fun retryChoosesTheRouteAgainFromTheThenCurrentMinute() = runTest(dispatcher) {
@@ -2178,7 +2160,7 @@ class PlanAdjustmentViewModelTest {
     private fun TestScope.cleanupFailed(): Pair<Route, PlanFormViewModel> {
         val route = Route(routePlan(reportedRows, emptySet()), at(15, 8))
         route.store.failing += 2
-        route.store.beforeSave = { if (it == 1) route.now = at(15, 12) }
+        route.store.beforeSave = { if (it == 1) route.now = at(0, 0, day = 6) }
         val vm = with(route) { open() }
         dragOnCalendar(vm, "study-1", at(15, 10))
         return route to vm
@@ -2192,7 +2174,7 @@ class PlanAdjustmentViewModelTest {
         assertEquals(1, route.store.snapshot.inFlightAdjustmentOrdinal) // the marked snapshot is still stored
         assertEquals(PlanRecovery.ReloadRequired, route.store.snapshot.plans.single().recovery)
         assertEquals(PlanRecovery.Ready, vm.plan(1).recovery)
-        assertEquals(CalendarMoveProblem.Past.message, vm.adjustment.value.manual?.refusal)
+        assertEquals(CalendarMoveProblem.Started.message, vm.adjustment.value.manual?.refusal)
 
         route.store.failing.clear()
         vm.retrySave()
@@ -2273,7 +2255,7 @@ class PlanAdjustmentViewModelTest {
     }
 
     @Test fun demoMoveOfAReportedSessionToAnotherDateIsRefusedBeforeTheAdjuster() = runTest(dispatcher) {
-        val route = Route(routePlan(reportedRows, setOf("study-1"), live = false), at(15, 0))
+        val route = Route(routePlan(reportedRows, setOf("study-1"), live = false), at(15, 0, day = 6))
         val vm = with(route) { open() }
         dragOnCalendar(vm, "study-1", at(8, 0, day = 4))
 
@@ -2282,13 +2264,13 @@ class PlanAdjustmentViewModelTest {
         assertEquals(reportedRows, vm.plan(1).current.schedules)
     }
 
-    @Test fun demoMoveOfAnUnreportedSessionToThePastIsRefusedBeforeTheAdjuster() = runTest(dispatcher) {
+    @Test fun demoMoveToAnEarlierTimeTodayForAnUnreportedSessionIsAccepted() = runTest(dispatcher) {
         val route = Route(routePlan(reportedRows, emptySet(), live = false), at(15, 0))
+        route.adjustment.queue += AdjustmentOutcome.Success(StudyPlanResponse(movedRows(reportedRows, "study-1", at(8, 0))))
         val vm = with(route) { open() }
         dragOnCalendar(vm, "study-1", at(8, 0))
-
-        assertTrue(route.adjustment.inputs.isEmpty())
-        assertEquals(CalendarMoveProblem.Past.message, vm.adjustment.value.manual?.refusal)
+        assertEquals(MoveRoute.Batch, route.adjustment.inputs.single().manualMove?.route)
+        assertEquals(movedRows(reportedRows, "study-1", at(8, 0)), vm.plan(1).current.schedules)
     }
 
     // --- Calendar moves: sessions a move leaves under 30 minutes ---

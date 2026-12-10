@@ -356,8 +356,8 @@ internal fun HomeScreen(
         val current = move.draft
         val owner = current?.entry?.planOrdinal?.let(plansByOrdinal::get)
         current != null && owner != null &&
-            // A reported session stays on its own date; an unreported one may not go to a past date.
-            ((if (owner.checkInFor(current.entry.id) != null) date != current.entry.start.toLocalDate() else date < today) ||
+            // Only reported historical sessions stay on their own date; today and future sessions stay from today onward.
+            ((if (owner.checkInFor(current.entry.id) != null && current.entry.start.toLocalDate() < today) date != current.entry.start.toLocalDate() else date < today) ||
                 calendarMoveProblem(current.copy(start = monthMoveStart(current.entry, date)), owner, LocalDate.MIN.atStartOfDay()) in
                 setOf(CalendarMoveProblem.BeforePreparation, CalendarMoveProblem.AfterExam))
     }

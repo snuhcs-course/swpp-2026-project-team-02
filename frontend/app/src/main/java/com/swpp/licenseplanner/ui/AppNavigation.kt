@@ -1067,7 +1067,7 @@ fun AppNavigation(
                     autoMoving = fixSearching,
                     autoMessage = fixMessage.takeIf { conflict == null },
                     started = (sessions.firstOrNull { it.scheduleId == scheduleId && !it.isExternal } ?: receipt?.source)
-                        ?.let { it.start <= viewModel.currentLocalDateTime() } ?: true,
+                        ?.let { it.start.toLocalDate() < viewModel.currentLocalDateTime().toLocalDate() } ?: true,
                     followUpMinutes = viewModel.followUpMinutes(ordinal, scheduleId),
                     onFollowUp = {
                         fixScope.launch {

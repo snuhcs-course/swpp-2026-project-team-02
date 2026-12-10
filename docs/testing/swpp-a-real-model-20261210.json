@@ -1,0 +1,174 @@
+{
+  "api": "https://team2.swpp-2026-a.snu.ac.kr/api/v1",
+  "model_mocked": false,
+  "clock_mocked": false,
+  "configured_model": "openai/gpt-6-luna",
+  "cases": [
+    {
+      "certification": "computer_specialist_level_2",
+      "stages": {
+        "generation": {
+          "seconds": 2.94,
+          "study_rows": 25,
+          "topic_minutes": {
+            "컴퓨터 시스템 활용": 115,
+            "매크로 활용": 140,
+            "차트와 분석": 140,
+            "인터넷 자료 활용": 105,
+            "스프레드시트 기본": 90,
+            "컴퓨터 시스템 보호": 105,
+            "함수와 데이터 관리": 105,
+            "페이지 설정과 인쇄": 70
+          },
+          "explanation_valid": true
+        },
+        "reassessment_preview": {
+          "seconds": 7.19,
+          "read_only": true,
+          "protected_rows": 14,
+          "weak_topics": [
+            "매크로 활용",
+            "인터넷 자료 활용",
+            "컴퓨터 시스템 보호",
+            "페이지 설정과 인쇄"
+          ],
+          "future_coverage_preserved": true,
+          "before_topic_minutes": {
+            "컴퓨터 시스템 활용": 115,
+            "매크로 활용": 140,
+            "차트와 분석": 140,
+            "인터넷 자료 활용": 105,
+            "스프레드시트 기본": 90,
+            "컴퓨터 시스템 보호": 105,
+            "함수와 데이터 관리": 105,
+            "페이지 설정과 인쇄": 70
+          },
+          "after_topic_minutes": {
+            "컴퓨터 시스템 활용": 85,
+            "매크로 활용": 175,
+            "차트와 분석": 110,
+            "인터넷 자료 활용": 140,
+            "스프레드시트 기본": 90,
+            "함수와 데이터 관리": 20,
+            "컴퓨터 시스템 보호": 145,
+            "페이지 설정과 인쇄": 105
+          },
+          "explanation_valid": true
+        },
+        "reassessment_commit": {
+          "seconds": 0.04,
+          "matches_preview_and_readback": true
+        },
+        "remaining_work": {
+          "preview_seconds": 0.03,
+          "remaining_minutes": 10,
+          "placements": 1,
+          "preview_read_only": true,
+          "commit_matches_preview": true
+        }
+      },
+      "replan_from": "2026/12/16/00/00",
+      "result": "PASS"
+    },
+    {
+      "certification": "real_estate_agent_first_exam",
+      "stages": {
+        "generation": {
+          "seconds": 2.83,
+          "study_rows": 16,
+          "topic_minutes": {
+            "민법 및 민사특별법 중 부동산중개에 관련되는 규정": 435,
+            "부동산학개론": 435
+          },
+          "explanation_valid": true
+        },
+        "reassessment_preview": {
+          "seconds": 3.46,
+          "read_only": true,
+          "protected_rows": 9,
+          "weak_topics": [
+            "민법 및 민사특별법 중 부동산중개에 관련되는 규정"
+          ],
+          "future_coverage_preserved": true,
+          "before_topic_minutes": {
+            "민법 및 민사특별법 중 부동산중개에 관련되는 규정": 435,
+            "부동산학개론": 435
+          },
+          "after_topic_minutes": {
+            "민법 및 민사특별법 중 부동산중개에 관련되는 규정": 495,
+            "부동산학개론": 375
+          },
+          "explanation_valid": true
+        },
+        "reassessment_commit": {
+          "seconds": 0.03,
+          "matches_preview_and_readback": true
+        },
+        "remaining_work": {
+          "preview_seconds": 0.03,
+          "remaining_minutes": 30,
+          "placements": 1,
+          "preview_read_only": true,
+          "commit_matches_preview": true
+        }
+      },
+      "replan_from": "2026/12/15/00/00",
+      "result": "PASS"
+    },
+    {
+      "certification": "housing_manager_assistant_first_exam",
+      "stages": {
+        "generation": {
+          "seconds": 3.55,
+          "study_rows": 16,
+          "topic_minutes": {
+            "민법": 270,
+            "회계원리": 325,
+            "공동주택시설개론": 275
+          },
+          "explanation_valid": true
+        },
+        "reassessment_preview": {
+          "seconds": 3.66,
+          "read_only": true,
+          "protected_rows": 10,
+          "weak_topics": [
+            "공동주택시설개론",
+            "회계원리"
+          ],
+          "future_coverage_preserved": true,
+          "before_topic_minutes": {
+            "민법": 270,
+            "회계원리": 325,
+            "공동주택시설개론": 275
+          },
+          "after_topic_minutes": {
+            "민법": 210,
+            "회계원리": 355,
+            "공동주택시설개론": 305
+          },
+          "explanation_valid": true
+        },
+        "reassessment_commit": {
+          "seconds": 0.04,
+          "matches_preview_and_readback": true
+        },
+        "remaining_work": {
+          "preview_seconds": 0.01,
+          "remaining_minutes": 25,
+          "placements": 1,
+          "preview_read_only": true,
+          "commit_matches_preview": true
+        }
+      },
+      "replan_from": "2026/12/16/00/00",
+      "result": "PASS"
+    }
+  ],
+  "result": "PASS",
+  "test_owner_data_removed": true,
+  "verification_date_korea": "2026-12-10",
+  "base_commit": "1605e24705deac233c803edc6f2277c10f986003",
+  "candidate": "working tree including date cutoff policy changes",
+  "production_b_modified": false
+}

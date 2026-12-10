@@ -2477,9 +2477,10 @@ class PlanFormViewModel(
         val exam = WireDateTime.parseOrNull(original.examDate) ?: return CalendarAutoFix.Unavailable
         val preparation = WireDateTime.parseOrNull(original.preparationStart) ?: return CalendarAutoFix.Unavailable
         val now = currentMinute()
-        // A reported session stays on its own date, which can be past, so its phone events are read from the day before.
+        // A reported historical session stays on its own date; today's reported sessions may also use future dates.
         val ownDate = plan.checkInFor(scheduleId)?.let {
             PlanGrouping.sessions(plan.current.schedules).firstOrNull { session -> session.scheduleId == scheduleId }?.start?.toLocalDate()
+                ?.takeIf { date -> date < now.toLocalDate() }
         }
         val readFrom = ownDate?.let { minOf(now.toLocalDate(), it.minusDays(1)) } ?: now.toLocalDate()
         // Never prompts: without access the phone calendar is simply not considered.

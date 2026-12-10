@@ -49,26 +49,25 @@ internal data class CalendarMoveRequest(val ordinal: Int, val scheduleId: String
 
 /** Why a proposed destination cannot be confirmed; the server refuses the same destinations. */
 internal enum class CalendarMoveProblem(val message: String) {
-    Past("오늘·미래 일정은 지난 시간으로 옮길 수 없어요."),
-    /** A reported session may only move within its own date. */
-    OtherDate("기록한 일정은 같은 날 안에서만 옮길 수 있어요."),
-    /** An unreported session that has started cannot be picked up or moved. */
-    Started("이미 시작한 일정은 기록한 뒤에 옮길 수 있어요."),
+    Past("오늘·미래 일정은 어제 이전 날짜로 옮길 수 없어요."),
+    /** A reported historical session may only move within its own date. */
+    OtherDate("지난 날짜에 기록한 일정은 같은 날 안에서만 옮길 수 있어요."),
+    /** An unreported session before today cannot be picked up or moved. */
+    Started("지난 날짜의 일정은 기록한 뒤에 옮길 수 있어요."),
     BeforePreparation("준비 시작일 이전으로는 학습 일정을 옮길 수 없어요."),
     AfterExam("시험일 이후로는 학습 일정을 옮길 수 없어요."),
     StudyOverlap("같은 계획의 다른 공부 일정과 겹쳐요."),
 }
 
 /**
- * Whether a study session that starts at [start] can be picked up at [now]: a reported session
- * always can, an unreported one only until it starts.
+ * Reported sessions can be picked up; unreported sessions can be picked up from today's date onward.
  */
 private fun pickupAllowed(plan: SessionPlan, scheduleId: String, start: LocalDateTime, now: LocalDateTime): Boolean =
-    plan.checkInFor(scheduleId) != null || start > now
+    plan.checkInFor(scheduleId) != null || !start.toLocalDate().isBefore(now.toLocalDate())
 
 /**
  * Whether [entry] can be picked up: an untimed or phone event never can, and a study session only
- * when its plan is adjustable and it is reported or has not started yet.
+ * when its plan is adjustable and it is reported or dated today or later.
  */
 internal fun canStartCalendarMove(entry: CalendarEntry, plan: SessionPlan?, now: LocalDateTime): Boolean =
     !entry.phone && !entry.allDay && plan != null && plan.ordinal == entry.planOrdinal && plan.canAdjust &&
@@ -97,14 +96,16 @@ internal fun timedMoveStart(date: LocalDate, pointerMinute: Float, grabMinute: F
 }
 
 /**
- * The first rule [draft] breaks. A reported session stays on its own date and may take any time on
- * it; an unreported one may not start before now. Then, in the server's order: not before the
+ * Historical reported sessions stay on their original date. Today's and future sessions can move
+ * anywhere from today's midnight onward. Then, in the server's order: not before the
  * preparation start, ending by the exam date, and no overlap with the plan's other study rows.
  */
 internal fun calendarMoveProblem(draft: CalendarMoveDraft, plan: SessionPlan, now: LocalDateTime): CalendarMoveProblem? {
-    if (plan.checkInFor(draft.entry.id) != null) {
+    val today = now.toLocalDate()
+    val historical = draft.entry.start.toLocalDate() < today
+    if (historical && plan.checkInFor(draft.entry.id) != null) {
         if (draft.start.toLocalDate() != draft.entry.start.toLocalDate()) return CalendarMoveProblem.OtherDate
-    } else if (draft.start < now) {
+    } else if (draft.start.toLocalDate() < today) {
         return CalendarMoveProblem.Past
     }
     val preparation = WireDateTime.parseOrNull(plan.original.preparationStart)

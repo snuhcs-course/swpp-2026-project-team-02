@@ -88,7 +88,7 @@ class CalendarMoveTest {
 
     @Test fun onlyUpcomingStudyOfAnAdjustablePlanCanBePickedUp() {
         assertTrue(canStartCalendarMove(study1, plan, now))
-        assertFalse(canStartCalendarMove(study1, plan, study1.start)) // already started
+        assertTrue(canStartCalendarMove(study1, plan, study1.start)) // today remains movable
         assertFalse(canStartCalendarMove(study1, plan.copy(recovery = PlanRecovery.ReloadRequired), now))
         assertFalse(canStartCalendarMove(study1, plan.copy(scheduleCsvFile = null), now)) // live plan without identity
         assertFalse(canStartCalendarMove(study1, null, now))
@@ -104,35 +104,28 @@ class CalendarMoveTest {
         StudyCheckInStatus.Done to 100, StudyCheckInStatus.Partly to 40, StudyCheckInStatus.Missed to 0,
     )
 
-    @Test fun pickupFollowsTheReportAndTheStart() {
-        val started = study1.start.plusMinutes(5)
-        // Not started: picked up with or without a report.
-        assertTrue(canStartCalendarMove(study1, plan, now))
-        reports.forEach { (status, percent) -> assertTrue(canStartCalendarMove(study1, reported(status, percent), now)) }
-        // Started and unreported: no. Started and reported before or after the start: yes.
-        assertFalse(canStartCalendarMove(study1, plan, started))
-        reports.forEach { (status, percent) -> assertTrue(canStartCalendarMove(study1, reported(status, percent), started)) }
-        // A reported row moved into the past can be picked up again.
-        val moved = reported(StudyCheckInStatus.Partly, 40)
-        val earlier = LocalDateTime.of(2026, 11, 27, 8, 0)
-        val movedEntry = study1.copy(start = earlier, end = earlier.plusHours(1))
-        assertTrue(canStartCalendarMove(movedEntry, moved, LocalDateTime.of(2026, 11, 27, 15, 0)))
-        assertFalse(canStartCalendarMove(movedEntry, plan, LocalDateTime.of(2026, 11, 27, 15, 0)))
+    @Test fun pickupUsesTodayMidnightInsteadOfTheStartMinute() {
+        val todayAfterStart = study1.start.plusMinutes(5)
+        assertTrue(canStartCalendarMove(study1, plan, todayAfterStart))
+        val tomorrowMidnight = study1.start.toLocalDate().plusDays(1).atStartOfDay()
+        assertFalse(canStartCalendarMove(study1, plan, tomorrowMidnight))
+        reports.forEach { (status, percent) ->
+            assertTrue(canStartCalendarMove(study1, reported(status, percent), todayAfterStart))
+            assertTrue(canStartCalendarMove(study1, reported(status, percent), tomorrowMidnight))
+        }
     }
 
-    @Test fun aReportedSessionMovesOnlyWithinItsOwnDate() {
-        val today = LocalDateTime.of(2026, 11, 27, 15, 0)
+    @Test fun onlyHistoricalReportedSessionsStayOnTheirOwnDate() {
+        val today = LocalDateTime.of(2026, 11, 28, 0, 0)
         reports.forEach { (status, percent) ->
             val owner = reported(status, percent)
-            // Earlier and later on its own date, even before now.
             assertNull(calendarMoveProblem(draft(LocalDateTime.of(2026, 11, 27, 8, 0)), owner, today))
             assertNull(calendarMoveProblem(draft(LocalDateTime.of(2026, 11, 27, 21, 0)), owner, today))
-            // Another date, past or future, is refused with the same-date reason.
             assertEquals(CalendarMoveProblem.OtherDate, calendarMoveProblem(draft(LocalDateTime.of(2026, 11, 29, 18, 0)), owner, today))
             assertEquals(CalendarMoveProblem.OtherDate, calendarMoveProblem(draft(LocalDateTime.of(2026, 11, 26, 18, 0)), owner, today))
         }
-        assertEquals("기록한 일정은 같은 날 안에서만 옮길 수 있어요.", CalendarMoveProblem.OtherDate.message)
-        assertEquals("이미 시작한 일정은 기록한 뒤에 옮길 수 있어요.", CalendarMoveProblem.Started.message)
+        assertEquals("지난 날짜에 기록한 일정은 같은 날 안에서만 옮길 수 있어요.", CalendarMoveProblem.OtherDate.message)
+        assertEquals("지난 날짜의 일정은 기록한 뒤에 옮길 수 있어요.", CalendarMoveProblem.Started.message)
     }
 
     @Test fun otherBoundsStillApplyAfterTheReportRule() {
@@ -155,35 +148,34 @@ class CalendarMoveTest {
             calendarMoveProblem(CalendarMoveDraft(study4, LocalDateTime.of(2026, 12, 4, 23, 30), true), latePlan, LocalDateTime.of(2026, 12, 4, 20, 0)))
     }
 
-    @Test fun anUnreportedSessionKeepsTheCurrentMinuteRule() {
+    @Test fun anUnreportedSessionUsesTheCurrentDateRule() {
         val today = LocalDateTime.of(2026, 11, 27, 15, 0)
         assertNull(calendarMoveProblem(draft(LocalDateTime.of(2026, 11, 30, 9, 0)), plan, today)) // later date
-        assertEquals(CalendarMoveProblem.Past, calendarMoveProblem(draft(LocalDateTime.of(2026, 11, 27, 8, 0)), plan, today))
+        assertNull(calendarMoveProblem(draft(LocalDateTime.of(2026, 11, 27, 8, 0)), plan, today))
         assertEquals(CalendarMoveProblem.Past, calendarMoveProblem(draft(LocalDateTime.of(2026, 11, 26, 18, 0)), plan, today))
     }
 
-    @Test fun theFinalCheckReadsTheSessionAsThePlanHoldsIt() {
-        val minute = LocalDateTime.of(2026, 11, 27, 18, 5) // study-1 (18:00) has started
+    @Test fun finalCheckAllowsTodayAndKeepsYesterdayRestrictions() {
+        val minute = LocalDateTime.of(2026, 11, 27, 18, 5)
         val future = LocalDateTime.of(2026, 11, 29, 20, 0)
         val sameDay = LocalDateTime.of(2026, 11, 27, 21, 0)
-        // Unreported and started: refused for a future time, another date and a past time alike.
-        assertEquals(CalendarMoveProblem.Started, calendarMoveFinalProblem(plan, "study-1", sameDay, minute))
-        assertEquals(CalendarMoveProblem.Started, calendarMoveFinalProblem(plan, "study-1", future, minute))
-        assertEquals(CalendarMoveProblem.Started, calendarMoveFinalProblem(plan, "study-1", LocalDateTime.of(2026, 11, 27, 8, 0), minute))
-        // Reported: its own date is accepted at any time, another date gets the same-date reason.
+        val earlierToday = LocalDateTime.of(2026, 11, 27, 8, 0)
+        val yesterday = LocalDateTime.of(2026, 11, 26, 8, 0)
+        for (owner in listOf(plan) + reports.map { (status, percent) -> reported(status, percent) }) {
+            assertNull(calendarMoveFinalProblem(owner, "study-1", sameDay, minute))
+            assertNull(calendarMoveFinalProblem(owner, "study-1", earlierToday, minute))
+            assertNull(calendarMoveFinalProblem(owner, "study-1", future, minute))
+            assertEquals(CalendarMoveProblem.Past, calendarMoveFinalProblem(owner, "study-1", yesterday, minute))
+        }
+        val midnight = LocalDateTime.of(2026, 11, 28, 0, 0)
+        assertEquals(CalendarMoveProblem.Started, calendarMoveFinalProblem(plan, "study-1", sameDay, midnight))
         reports.forEach { (status, percent) ->
             val owner = reported(status, percent)
-            assertNull(calendarMoveFinalProblem(owner, "study-1", sameDay, minute))
-            assertNull(calendarMoveFinalProblem(owner, "study-1", LocalDateTime.of(2026, 11, 27, 8, 0), minute))
-            assertEquals(CalendarMoveProblem.OtherDate, calendarMoveFinalProblem(owner, "study-1", future, minute))
+            assertNull(calendarMoveFinalProblem(owner, "study-1", earlierToday, midnight))
+            assertEquals(CalendarMoveProblem.OtherDate, calendarMoveFinalProblem(owner, "study-1", future, midnight))
         }
-        // Not started: the destination rules decide.
-        val early = LocalDateTime.of(2026, 11, 27, 17, 0)
-        assertNull(calendarMoveFinalProblem(plan, "study-1", future, early))
-        assertEquals(CalendarMoveProblem.Past, calendarMoveFinalProblem(plan, "study-1", LocalDateTime.of(2026, 11, 27, 16, 0), early))
-        // The same unreported session on another day and past the exam.
-        assertEquals(CalendarMoveProblem.AfterExam, calendarMoveFinalProblem(plan, "study-1", LocalDateTime.of(2026, 12, 4, 23, 30), early))
-        assertEquals(CalendarMoveProblem.StudyOverlap, calendarMoveFinalProblem(plan, "study-1", LocalDateTime.of(2026, 11, 28, 19, 0), early))
+        assertEquals(CalendarMoveProblem.AfterExam, calendarMoveFinalProblem(plan, "study-1", LocalDateTime.of(2026, 12, 4, 23, 30), minute))
+        assertEquals(CalendarMoveProblem.StudyOverlap, calendarMoveFinalProblem(plan, "study-1", LocalDateTime.of(2026, 11, 28, 19, 0), minute))
     }
 
     @Test fun timetableDropsMoveInQuarterHoursFromTheOriginalTime() {
@@ -206,7 +198,7 @@ class CalendarMoveTest {
 
     @Test fun problemsFollowTheServerRules() {
         assertNull(calendarMoveProblem(draft(LocalDateTime.of(2026, 11, 30, 18, 0)), plan, now))
-        assertEquals(CalendarMoveProblem.Past, calendarMoveProblem(draft(LocalDateTime.of(2026, 11, 26, 8, 45)), plan, now))
+        assertEquals(CalendarMoveProblem.Past, calendarMoveProblem(draft(LocalDateTime.of(2026, 11, 25, 8, 45)), plan, now))
         val earlyPlan = plan.copy(original = request.copy(preparationStart = "2026/11/30/00/00"))
         assertEquals(CalendarMoveProblem.BeforePreparation,
             calendarMoveProblem(draft(LocalDateTime.of(2026, 11, 29, 18, 0)), earlyPlan, now))

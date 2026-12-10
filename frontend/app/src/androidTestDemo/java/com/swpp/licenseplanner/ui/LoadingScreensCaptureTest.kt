@@ -751,6 +751,27 @@ class LoadingScreensCaptureTest {
         compose.onNodeWithText("자세히 보기").assertIsNotEnabled()
     }
 
+    @Test fun todaysEarlierSessionStillOffersMovingWhileYesterdayNeedsAReport() {
+        val day = LocalDate.of(2026, 12, 10)
+        val minute = day.atTime(20, 0)
+        val entry = CalendarEntry(plan.ordinal, "study-today-policy", "오늘 오전 학습", day.atTime(8, 0), day.atTime(9, 0))
+        val source = plan.copy(current = StudyPlanResponse(listOf(ScheduleRow(entry.id, WireDateTime.format(entry.start), WireDateTime.format(entry.end), entry.title))))
+        check(canStartCalendarMove(entry, source, minute))
+        check(!canStartCalendarMove(entry, source, day.plusDays(1).atStartOfDay()))
+        check(calendarMoveFinalProblem(source, entry.id, day.plusDays(1).atTime(10, 0), minute) == null)
+        var edited = false
+        compose.setContent { LicensePlannerTheme {
+            SessionDetailScreen(ordinal = source.ordinal,
+                session = PlanGrouping.sessions(source.current.schedules).single(), report = null, canReport = true,
+                unsaved = false, replacement = null, storage = PlanStorage.Ready, onReport = {}, onRetryLoad = {}, onRetrySave = {}, onBack = {},
+                onRecord = { true }, onEditTime = { edited = true }, onAutoMove = {}, started = false)
+        } }
+        compose.onNodeWithText("날짜·시간 수정").assertIsEnabled()
+        compose.onNodeWithText("날짜·시간 수정").performClick()
+        check(edited)
+        capture("today-session-move-date-cutoff")
+    }
+
     @Test fun aSessionCreationAlarmIsOnlyAppliedWhenTheScheduleIsSaved() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val prefs = com.swpp.licenseplanner.data.StudyReminderPreferences(context)

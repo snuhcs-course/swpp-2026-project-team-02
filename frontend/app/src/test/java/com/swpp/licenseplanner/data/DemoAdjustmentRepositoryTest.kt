@@ -39,7 +39,7 @@ class DemoAdjustmentRepositoryTest {
         assertEquals("2026/10/20/15/00", success.response.schedules.single().endDate)
         assertEquals(
             AdjustmentOutcome.Failure(ApiError.ManualMoveRejected(ManualMoveRejection.InPast)),
-            adjust(LocalDateTime.of(2026, 10, 19, 11, 0), true),
+            adjust(LocalDateTime.of(2026, 10, 18, 11, 0), true),
         )
     }
 
@@ -63,7 +63,7 @@ class DemoAdjustmentRepositoryTest {
         val earlier = LocalDateTime.of(2026, 10, 19, 11, 0)
         val moved = adjust(earlier, MoveRoute.Batch) as AdjustmentOutcome.Success
         assertEquals("2026/10/19/11/00", moved.response.schedules.first { it.scheduleId == "study-1" }.startDate)
-        assertEquals(refused(ManualMoveRejection.InPast), adjust(earlier, MoveRoute.Manual))
+        assertEquals("2026/10/19/11/00", (adjust(earlier, MoveRoute.Manual) as AdjustmentOutcome.Success).response.schedules.first { it.scheduleId == "study-1" }.startDate)
         // Everything else is still checked on that route.
         assertEquals(refused(ManualMoveRejection.StudySessionOverlap), adjust(LocalDateTime.of(2026, 10, 19, 9, 30), MoveRoute.Batch))
         assertEquals(refused(ManualMoveRejection.BeforePreparationStart), adjust(LocalDateTime.of(2026, 10, 18, 11, 0), MoveRoute.Batch))

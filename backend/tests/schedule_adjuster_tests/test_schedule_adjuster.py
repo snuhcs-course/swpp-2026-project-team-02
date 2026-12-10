@@ -106,7 +106,7 @@ external-3,2026/11/17/12/00,2026/11/17/13/00,
         result = self.move(start, confirm=True, external=True)
         self.assertEqual(result[0].start_datetime, start)
         self.assertEqual(result[1:], self.entries[1:])
-        for destination, code in ((datetime(2026, 11, 16, 11, 59), "MANUAL_MOVE_IN_PAST"),
+        for destination, code in ((datetime(2026, 11, 15, 11, 59), "MANUAL_MOVE_IN_PAST"),
                                   (datetime(2026, 12, 6, 23, 30), "EXAM_BOUND_EXCEEDED"),
                                   (datetime(2026, 11, 18, 18, 30), "STUDY_SESSION_OVERLAP")):
             self.assertEqual(self.code(destination, confirm=True, external=True), code)
@@ -141,7 +141,7 @@ external-3,2026/11/17/12/00,2026/11/17/13/00,
 
     def test_hard_failures_are_not_waived_by_confirmation(self):
         cases = {
-            datetime(2026, 11, 16, 11, 59): "MANUAL_MOVE_IN_PAST",
+            datetime(2026, 11, 15, 11, 59): "MANUAL_MOVE_IN_PAST",
             datetime(2026, 12, 6, 23, 30): "EXAM_BOUND_EXCEEDED",
             datetime(2026, 11, 18, 18, 30): "STUDY_SESSION_OVERLAP",
             datetime(2026, 11, 17, 12, 30): "EXTERNAL_EVENT_OVERLAP",
@@ -153,9 +153,12 @@ external-3,2026/11/17/12/00,2026/11/17/13/00,
                          "BEFORE_PREPARATION_START")
 
     def test_error_precedence_and_exact_boundaries(self):
-        # In the past and overlapping a study row: the past check comes first.
-        self.assertEqual(self.code(datetime(2026, 11, 16, 11, 30), confirm=True,
-                                   now=datetime(2026, 11, 16, 18, 30)), "MANUAL_MOVE_IN_PAST")
+        # Earlier today is permitted, including after the source has started.
+        self.assertEqual(self.move(datetime(2026, 11, 16, 11, 30), confirm=True,
+                                   now=datetime(2026, 11, 16, 18, 30))[0].start_datetime, datetime(2026, 11, 16, 11, 30))
+        # Once the date rolls over, the historical row cannot move to a different date.
+        self.assertEqual(self.code(datetime(2026, 11, 18, 11, 30), confirm=True,
+                                   now=datetime(2026, 11, 17, 0, 0)), "INVALID_INPUT")
         for start in (datetime(2026, 11, 16, 12, 0), datetime(2026, 11, 17, 13, 0),
                       datetime(2026, 11, 18, 19, 0), datetime(2026, 12, 6, 23, 0)):
             with self.subTest(start=start):

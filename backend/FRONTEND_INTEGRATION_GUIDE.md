@@ -771,7 +771,7 @@ alone.
 | `busy_intervals` | no | Timing-only `[{"start_date", "end_date"}]` items with end after start, for other plans and phone events. Never stored or returned |
 | `preparation_start` | no | Must equal the stored value; it is never changed |
 
-Move object: `schedule_id` (a current `study-N`) and `new_start_date` are required. The row keeps its duration and topic. ADJUST-16 defines when a move can start before the server's current minute on the stored row's Korea-local start date. Optional booleans `confirm_outside_availability` and `confirm_external_overlap` default to false. Optional `confirm_study_overlap_ids` is a non-empty array of distinct study IDs, allowed only on a date-only move (ADJUST-16).
+Move object: `schedule_id` (a current `study-N`) and `new_start_date` are required. The row keeps its duration and topic. ADJUST-16 uses today's Korea-local midnight as the move cutoff and preserves the same-date exception for historical rows. Optional booleans `confirm_outside_availability` and `confirm_external_overlap` default to false. Optional `confirm_study_overlap_ids` is a non-empty array of distinct study IDs, allowed only on a date-only move (ADJUST-16).
 
 Addition object: `schedule_id` (a new `study-N` above every current study suffix), `start_date`, `end_date` (after start) and a nonblank `topic` are required. The two optional boolean consents are the same as on a move.
 
@@ -848,10 +848,12 @@ Before the batch the plan held `study-2` 11/19 19:00–20:00, `study-3` 11/21 19
 }
 ```
 
-A started row can only be moved within its own Korea-local start date, including
-to a past time. A row that has yet to start can also move to an allowed past time
-on its own date; another date must follow the current-minute rule. Additions and
-remaining placements must start at or after the current minute. Every changed
+Existing-session moves use today's Korea-local date (midnight), not the current
+minute, as the cutoff. A row dated today or later may move to an earlier time today
+or another date from today onward, even after its start time. A row dated before
+today can only be re-timed on its original date. The app additionally requires a
+study report to pick up a historical row. Additions and remaining placements
+retain their current-minute checks; this change applies only to moving existing rows. Every changed
 row still follows preparation, exam, availability and overlap checks. A date-only
 move may keep an overlap by confirming the complete set of overlapping study IDs
 in its final candidate. The external and outside-window consents apply per row.
@@ -900,7 +902,7 @@ relax the minimum for the new placements or any time and conflict checks.
 
 The preview response has the API-35 success fields, with these differences. `revision` is the unchanged base. `exam_date` and `availability_snapshot` are the proposed or stored values. `schedules` and `schedule_csv` show the proposed full plan. `placements` lists `{"schedule_id", "source_schedule_id", "start_date", "end_date", "topic"}` in chronological order. `action` is `"remaining_preview"`.
 
-Batch `remaining` object: `replan_from` and `sources` follow the preview rules. `placements` is a non-empty array of `{"schedule_id", "source_schedule_id", "start_date", "end_date"}` with the two optional consents of API-35. Each source is removed from the plan and replaced by its placements, which take its topic. Each source's placements sum exactly to its `remaining_minutes`. A source has either one placement, or several of at least 30 minutes each. Placement IDs are fresh `study-N` above every current study suffix, normally the preview's IDs, except that a source with one placement of its full duration may keep its own ID (REMAIN-03). A source may have started or ended before the server's now; it is replaced, not moved, so the started-row same-date rule does not apply to it, and its placements follow the normal destination rules.
+Batch `remaining` object: `replan_from` and `sources` follow the preview rules. `placements` is a non-empty array of `{"schedule_id", "source_schedule_id", "start_date", "end_date"}` with the two optional consents of API-35. Each source is removed from the plan and replaced by its placements, which take its topic. Each source's placements sum exactly to its `remaining_minutes`. A source has either one placement, or several of at least 30 minutes each. Placement IDs are fresh `study-N` above every current study suffix, normally the preview's IDs, except that a source with one placement of its full duration may keep its own ID (REMAIN-03). A source may have started or ended before the server's now; it is replaced, not moved, so the historical-row same-date rule does not apply to it, and its placements follow the normal destination rules.
 
 ##### Example preview and commit
 
@@ -1002,7 +1004,7 @@ It includes `action: "automatic_preview"`, `target_schedule_id`, and a `move`
 object such as `{"schedule_id":"study-3","new_start_date":"2026/11/22/20/00"}`.
 `revision` identifies the unchanged saved plan. On confirmation, send `mode: "batch"`
 with that value as `base_revision`, the `move` in `moves`, and current `busy_intervals`.
-Discard the preview on cancellation. If a row has already started and a move to a
+Discard the preview on cancellation. If a row is dated before today and a move to a
 different day is needed, use the missed-study or remaining-work flow.
 
 ### Connect the calendar screens
