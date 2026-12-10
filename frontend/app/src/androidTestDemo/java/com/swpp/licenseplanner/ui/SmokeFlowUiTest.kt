@@ -16,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.assertCountEquals
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -75,25 +76,34 @@ class SmokeFlowUiTest {
         host.seedSnapshot(PlanSnapshot(plans))
         host.recreate()
         dismissStartupToday()
-        compose.onAllNodesWithText(topics[1]).onFirst().assertExists()
+        // Month cells deliberately collapse overflow into +N on smaller displays.
+        // Verify the date's complete entry count, not which chip fits in the cell.
+        val bothPlans = "2026년 11월 28일, 일정 2개"
+        val visiblePlan = "2026년 11월 28일, 일정 1개"
+        compose.waitUntil("Both plans contribute to the calendar date", 10_000) {
+            compose.onAllNodesWithContentDescription(bothPlans).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithContentDescription(bothPlans).assertIsDisplayed()
 
         clickDescription("계획 목록")
-        compose.onNodeWithContentDescription("계획 2 달력에 표시").assertIsOn().performClick().assertIsOff()
+        compose.onNodeWithContentDescription("계획 2 달력에 표시").performScrollTo()
+            .assertIsDisplayed().assertIsOn().performClick().assertIsOff()
         // The drawer no longer has an X. Dispatch Back to the test Activity
         // after dismissing its startup modal, then await the closed drawer.
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.waitUntil("Plan drawer closes and the visible plan returns", 10_000) {
             compose.onAllNodesWithContentDescription("계획 목록 도움말").fetchSemanticsNodes().isEmpty() &&
-                compose.onAllNodesWithText(topics[0]).fetchSemanticsNodes().isNotEmpty()
+                compose.onAllNodesWithContentDescription(visiblePlan).fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onAllNodesWithText(topics[0]).onFirst().assertExists()
+        compose.onNodeWithContentDescription(visiblePlan).assertIsDisplayed()
         compose.onAllNodesWithText(topics[1]).assertCountEquals(0)
 
         host.recreate()
         dismissStartupToday()
+        compose.onNodeWithContentDescription(visiblePlan).assertIsDisplayed()
         compose.onAllNodesWithText(topics[1]).assertCountEquals(0)
         clickDescription("계획 목록")
-        compose.onNodeWithContentDescription("계획 2 달력에 표시").assertIsOff()
+        compose.onNodeWithContentDescription("계획 2 달력에 표시").performScrollTo().assertIsDisplayed().assertIsOff()
     }
 
     @Test fun automaticMoveIsCountedFromItsExposureAndEndsOnceWhenTheEditorIsClosed() = withApp { host ->
