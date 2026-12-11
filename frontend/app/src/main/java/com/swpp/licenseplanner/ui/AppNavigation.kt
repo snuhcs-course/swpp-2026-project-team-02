@@ -794,6 +794,10 @@ fun AppNavigation(
                 notices = notices,
                 onEvaluator = evaluatorPanel?.let { { evaluatorOpen = true } },
                 onOpenEntry = ::openCalendarEntry,
+                onDiagnose = { ordinal ->
+                    viewModel.startReassessment(ordinal).also { if (it) nav.go(Routes.REASSESSMENT) }
+                },
+                diagnosisBlockReason = viewModel::reassessmentBlockReason,
                 onSearch = { nav.go(Routes.CALENDAR_SEARCH) },
                 onSettings = { nav.go(Routes.SETTINGS) },
                 onOverview = {

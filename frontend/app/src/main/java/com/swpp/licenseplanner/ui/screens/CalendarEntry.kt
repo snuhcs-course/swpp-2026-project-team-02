@@ -82,6 +82,7 @@ internal data class CalendarEntry(
     val percent: Int? = null,
     /** A staged time change; remains in the normal timetable lanes while blinking. */
     val staged: Boolean = false,
+    val blocksTime: Boolean = true,
 ) {
     val phone: Boolean get() = planOrdinal == null
 
@@ -119,7 +120,7 @@ internal fun calendarEntries(
                 percent = plan.checkInFor(session.scheduleId)?.percent)
         }
     }
-    return (study + phone.map { CalendarEntry(null, it.key, it.title, it.start, it.end, allDay = it.allDay) })
+    return (study + phone.map { CalendarEntry(null, it.key, it.title, it.start, it.end, allDay = it.allDay, blocksTime = it.blocksTime) })
         .sortedWith(compareBy({ it.start }, { it.planOrdinal }, { it.id }))
 }
 
@@ -169,7 +170,7 @@ private val PreviewOutline = Color(0xFF496C55)
  */
 @Composable
 internal fun CalendarEntryChip(entry: CalendarEntry, date: LocalDate, today: LocalDate,
-                               modifier: Modifier, onClick: () -> Unit, lines: Int = 1, size: ChipSize = ChipSize.Month,
+                               modifier: Modifier, onClick: () -> Unit, size: ChipSize = ChipSize.Month,
                                compactFraction: Float = 0f) {
     val motion = calendarAnimationsEnabled(LocalContext.current.contentResolver)
     val fill = animateFloatAsState(entryProgressPercent(entry) / 100f,
@@ -262,9 +263,14 @@ internal fun CalendarEntryChip(entry: CalendarEntry, date: LocalDate, today: Loc
                     lineHeight = titleSize * 1.35f, fontWeight = FontWeight.Medium))
                 // Show only complete title lines; short slots retain their full accessibility label.
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val shown = fittingTitleLines(maxOf(lines, 2)) { count ->
+                    val titleConstraints = Constraints(maxWidth = constraints.maxWidth)
+                    val wrapped = measurer.measure(entry.title, style = style, constraints = titleConstraints)
+                    val completeLines = (0 until wrapped.lineCount)
+                        .takeWhile { wrapped.getLineBottom(it) <= constraints.maxHeight }.size
+                    // Ellipsis and font padding must fit too; never grow the time-based event bounds.
+                    val shown = fittingTitleLines(completeLines) { count ->
                         measurer.measure(entry.title, style = style, maxLines = count, overflow = TextOverflow.Ellipsis,
-                            constraints = Constraints(maxWidth = constraints.maxWidth)).size.height <= constraints.maxHeight
+                            constraints = titleConstraints).size.height <= constraints.maxHeight
                     }
                     if (shown != null) Text(entry.title, titleModifier, style = style, maxLines = shown,
                         overflow = TextOverflow.Ellipsis, color = textColor)

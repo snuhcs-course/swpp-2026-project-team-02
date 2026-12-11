@@ -143,7 +143,7 @@ internal fun calendarMoveFinalProblem(
 /** Timed entries other than the moved session that overlap its proposed interval. */
 internal fun calendarMoveOverlaps(draft: CalendarMoveDraft, entries: List<CalendarEntry>): List<CalendarEntry> =
     entries.filter { other ->
-        !other.allDay && !(other.id == draft.entry.id && other.planOrdinal == draft.entry.planOrdinal) &&
+        other.blocksTime && !other.allDay && !(other.id == draft.entry.id && other.planOrdinal == draft.entry.planOrdinal) &&
             other.start < draft.end && other.end > draft.start
     }
 
@@ -315,7 +315,7 @@ internal data class CalendarConflict(val entry: CalendarEntry, val overlaps: Lis
 internal fun calendarConflicts(entries: List<CalendarEntry>, now: LocalDateTime): List<CalendarConflict> =
     entries.filter { !it.phone && !it.allDay && it.end > now }.mapNotNull { entry ->
         val overlaps = entries.filter { other ->
-            other.end > now && (!other.allDay || other.phone) && (other.planOrdinal to other.id) != (entry.planOrdinal to entry.id) && other.start < entry.end && other.end > entry.start
+            other.blocksTime && other.end > now && (!other.allDay || other.phone) && (other.planOrdinal to other.id) != (entry.planOrdinal to entry.id) && other.start < entry.end && other.end > entry.start
         }
         when {
             entry.conflict -> CalendarConflict(entry, overlaps)

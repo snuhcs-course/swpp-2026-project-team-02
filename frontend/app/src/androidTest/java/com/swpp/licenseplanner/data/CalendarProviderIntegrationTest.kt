@@ -55,13 +55,14 @@ class CalendarProviderIntegrationTest {
         )
     }
 
-    private fun createCalendar(name: String, visible: Boolean): Long {
+    private fun createCalendar(name: String, visible: Boolean, displayName: String = name,
+                               accessLevel: Int = CalendarContract.Calendars.CAL_ACCESS_OWNER): Long {
         val values = ContentValues().apply {
             put(CalendarContract.Calendars.ACCOUNT_NAME, ACCOUNT)
             put(CalendarContract.Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL)
             put(CalendarContract.Calendars.NAME, name)
-            put(CalendarContract.Calendars.CALENDAR_DISPLAY_NAME, name)
-            put(CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL, CalendarContract.Calendars.CAL_ACCESS_OWNER)
+            put(CalendarContract.Calendars.CALENDAR_DISPLAY_NAME, displayName)
+            put(CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL, accessLevel)
             put(CalendarContract.Calendars.OWNER_ACCOUNT, owner)
             put(CalendarContract.Calendars.VISIBLE, if (visible) 1 else 0)
             put(CalendarContract.Calendars.SYNC_EVENTS, 1)
@@ -109,6 +110,41 @@ class CalendarProviderIntegrationTest {
 
     @After fun tearDown() {
         if (canWrite()) removeTestCalendars()
+    }
+
+    @Test fun holidayFeedsDisplayWithoutBlockingWhilePersonalAllDayAppointmentsStillBlock() {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        automation.grantRuntimePermission(context.packageName, Manifest.permission.READ_CALENDAR)
+        automation.grantRuntimePermission(context.packageName, Manifest.permission.WRITE_CALENDAR)
+        removeTestCalendars()
+        val google = createCalendar("en.south_korea#holiday@group.v.calendar.google.com", true)
+        val readOnly = createCalendar("oem-feed", true, "대한민국의 휴일", CalendarContract.Calendars.CAL_ACCESS_READ)
+        val personal = createCalendar("personal", true)
+        fun allDay(calendar: Long, title: String, day: Int, free: Boolean = false) {
+            val start = LocalDate.of(2031, 3, day).atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli()
+            event(calendar, title, start, start + 86_400_000L) {
+                put(CalendarContract.Events.ALL_DAY, 1)
+                put(CalendarContract.Events.EVENT_TIMEZONE, "UTC")
+                put(CalendarContract.Events.AVAILABILITY, if (free) CalendarContract.Events.AVAILABILITY_FREE else CalendarContract.Events.AVAILABILITY_BUSY)
+            }
+        }
+        allDay(google, "합성 공휴일 busy", 3)
+        allDay(google, "합성 공휴일 free", 4, true)
+        allDay(readOnly, "합성 OEM 공휴일", 5)
+        allDay(personal, "휴일", 6) // Title alone must not remove a real appointment.
+        event(google, "합성 시간 약속", kst(7, 9), kst(7, 10))
+        val repo = AndroidCalendarReadRepository.create(context)
+        val busy = read()
+        assertEquals(2, busy.schedules.size)
+        assertEquals(1, busy.allDayOccurrences)
+        val shown = (runBlocking { repo.readDisplay(window) } as CalendarDisplayOutcome.Loaded).events
+        assertEquals(5, shown.size)
+        assertEquals(3, shown.count { !it.blocksTime })
+        assertTrue(shown.single { it.title == "휴일" }.blocksTime)
+        assertTrue(shown.single { it.title == "합성 시간 약속" }.blocksTime)
+        val target = ScheduleRow("study-1", "2031/03/03/18/00", "2031/03/03/19/00", "학습")
+        assertTrue(com.swpp.licenseplanner.domain.CalendarConflicts.compare(
+            com.swpp.licenseplanner.domain.CalendarConflicts.sessions(listOf(target)), busy.occurrences).matches.isEmpty())
     }
 
     @Test fun importKeepsOnlyBusyOccurrencesAndSkipsThisAppsExports() {

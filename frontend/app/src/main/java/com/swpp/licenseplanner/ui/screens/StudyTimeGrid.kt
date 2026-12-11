@@ -205,9 +205,9 @@ internal fun undoApplies(
 @Composable
 internal fun StudyTimeGrid(
     form: PlanFormState,
-    monday: LocalDate?,
+    sunday: LocalDate?,
     enabled: Boolean,
-    onPaint: (TimeBrush, Map<Weekday, Set<Int>>, Boolean) -> Unit,
+    onPaint: (LocalDate, TimeBrush, Map<Weekday, Set<Int>>, Boolean) -> Unit,
     onRestore: (AvailabilityPaintState) -> Unit,
     modifier: Modifier = Modifier,
     fullscreen: Boolean = false,
@@ -228,15 +228,20 @@ internal fun StudyTimeGrid(
     val scroll = rememberScrollState()
     LaunchedEffect(Unit) { scroll.scrollTo((cellPx * 36 - cellPx * 2).toInt()) }
     LaunchedEffect(undo) { if (undo != null) { delay(6000); undo = null } }
-    fun validUndo(recorded: PaintUndo): Boolean = recorded.week == monday && recorded.after == current
-    LaunchedEffect(monday, current) {
+    fun validUndo(recorded: PaintUndo): Boolean = recorded.week == sunday && recorded.after == current
+    LaunchedEffect(sunday, current) {
         val recorded = undo
         if (recorded != null && !validUndo(recorded)) undo = null
     }
     val shownForm = preview ?: form
     val shownBase = shownForm.availability
-    val shownRaw = monday?.let(shownForm.availabilityOverrides::get) ?: shownBase
-    val shownRest = monday?.let(shownForm.availabilityRest::get).orEmpty()
+    fun storedWeek(day: Weekday): LocalDate? = sunday?.let { StudyAvailability.mondayOf(availabilityDisplayDate(it, day)) }
+    val shownRaw = Weekday.entries.associateWith { day ->
+        (storedWeek(day)?.let(shownForm.availabilityOverrides::get) ?: shownBase)[day] ?: DayAvailability()
+    }
+    val shownRest = Weekday.entries.associateWith { day ->
+        storedWeek(day)?.let(shownForm.availabilityRest::get)?.get(day) ?: DayAvailability()
+    }
     val base = Weekday.entries.associateWith { gridCells(shownBase[it]?.windows().orEmpty()) }
     val raw = Weekday.entries.associateWith { gridCells(shownRaw[it]?.windows().orEmpty()) }
     val rests = Weekday.entries.associateWith { day ->
@@ -247,7 +252,7 @@ internal fun StudyTimeGrid(
     val shown = Weekday.entries.associateWith { day -> BooleanArray(CELLS) { raw.getValue(day)[it] && !rests.getValue(day)[it] } }
     // Keep each cell's transition independent, so newly touched cells do not restart earlier fades.
     // Read animation values only inside Canvas: frames redraw without recomposing the editor.
-    val animatedCells = key(monday) {
+    val animatedCells = key(sunday) {
         Weekday.entries.associateWith { day ->
             List(CELLS) { cell ->
                 val rest = rests.getValue(day)[cell]
@@ -270,14 +275,14 @@ internal fun StudyTimeGrid(
             .border(1.dp, Color(0xFFE9E9EC), RoundedCornerShape(10.dp))).testTag("study-time-grid")) {
         Row(Modifier.fillMaxWidth().background(Color(0xFFFAFAFA)).padding(vertical = 9.dp)) {
             Box(Modifier.width(railWidth))
-            Weekday.entries.forEachIndexed { index, day ->
+            availabilityDisplayDays.forEachIndexed { index, day ->
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(day.label, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = when (day) {
                         Weekday.SUNDAY -> Color(0xFFC96A6A)
                         Weekday.SATURDAY -> Color(0xFF628DBB)
                         else -> Color(0xFF777777)
                     })
-                    if (showDates && monday != null) Text("${monday.plusDays(index.toLong()).dayOfMonth}", Modifier.padding(top = 4.dp),
+                    if (showDates && sunday != null) Text("${sunday.plusDays(index.toLong()).dayOfMonth}", Modifier.padding(top = 4.dp),
                         fontSize = if (fullscreen) 17.sp else 11.sp, color = Color(0xFF777777))
                 }
             }
@@ -300,15 +305,15 @@ internal fun StudyTimeGrid(
                         contentDescription = gridDescription(shown) + if (existingBusy.isEmpty()) "" else
                             existingBusy.joinToString(prefix = "; 읽기 전용: ") { "${it.title} ${it.start}–${it.end}" }
                     }
-                    .pointerInput(enabled, current, brush, monday) {
-                        if (!enabled || monday == null) return@pointerInput
+                    .pointerInput(enabled, current, brush, sunday) {
+                        if (!enabled || sunday == null) return@pointerInput
                         awaitEachGesture {
                             val down = awaitFirstDown()
                             val column = size.width / 7f
                             fun cellAt(offset: Offset): Pair<Weekday, Int>? {
                                 val day = (offset.x / column).toInt()
                                 val cell = (offset.y / cellPx).toInt()
-                                return if (day in 0..6 && cell in 0 until CELLS) Weekday.entries[day] to cell else null
+                                return if (day in 0..6 && cell in 0 until CELLS) availabilityDisplayDays[day] to cell else null
                             }
                             val first = cellAt(down.position) ?: return@awaitEachGesture
                             val selected = when (brush) {
@@ -323,7 +328,7 @@ internal fun StudyTimeGrid(
                             }
                             var last = first
                             mark(first)
-                            preview = paintAvailability(form, monday, brush, touched, paint)
+                            preview = paintDisplayedAvailability(form, sunday, brush, touched, paint)
                             down.consume()
                             while (true) {
                                 val event = awaitPointerEvent()
@@ -338,20 +343,22 @@ internal fun StudyTimeGrid(
                                     for (cell in range) mark(target.first to cell)
                                 } else mark(target)
                                 last = target
-                                preview = paintAvailability(form, monday, brush, touched, paint)
+                                preview = paintDisplayedAvailability(form, sunday, brush, touched, paint)
                             }
-                            val after = paintAvailability(form, monday, brush, touched, paint).paintState()
+                            val after = paintDisplayedAvailability(form, sunday, brush, touched, paint).paintState()
                             if (after != current) {
-                                undo = PaintUndo(monday, current, after)
-                                onPaint(brush, touched.mapValues { it.value.toSet() }, paint)
+                                undo = PaintUndo(sunday, current, after)
+                                availabilityStrokeWeeks(form, sunday, touched, brush).forEach { (week, cells) ->
+                                    onPaint(week, brush, cells, paint)
+                                }
                             }
                             preview = null
                         }
                     }) {
                     val column = size.width / 7f
-                    for (day in Weekday.entries) {
+                    for ((index, day) in availabilityDisplayDays.withIndex()) {
                         val cells = animatedCells.getValue(day)
-                        val x = column * day.ordinal
+                        val x = column * index
                         for (cell in 0 until CELLS) {
                             drawRect(cells[cell].fill.value, Offset(x, cell * cellPx), Size(column, cellPx))
                             val restOpacity = cells[cell].restOpacity.value
@@ -366,9 +373,9 @@ internal fun StudyTimeGrid(
                         drawLine(if (cell % 2 == 0) Color(0xFFE7E7EA) else Color(0xFFF3F3F4), Offset(0f, cell * cellPx),
                             Offset(size.width, cell * cellPx), 1f)
                     }
-                    if (monday != null) existingBusy.forEach { event ->
+                    if (sunday != null) existingBusy.forEach { event ->
                         for (index in 0..6) {
-                            val date = monday.plusDays(index.toLong())
+                            val date = sunday.plusDays(index.toLong())
                             val from = maxOf(event.start, date.atStartOfDay())
                             val until = minOf(event.end, date.plusDays(1).atStartOfDay())
                             if (until.isAfter(from)) {
@@ -416,7 +423,7 @@ internal fun StudyTimeGrid(
 
 private fun gridDescription(cells: Map<Weekday, BooleanArray>): String {
     fun clock(minutes: Int) = "%02d:%02d".format(minutes / 60, minutes % 60)
-    val parts = Weekday.entries.mapNotNull { day ->
+    val parts = availabilityDisplayDays.mapNotNull { day ->
         val windows = gridWindows(cells.getValue(day))
         if (windows.isEmpty()) null else day.label + " " + windows.joinToString(", ") { window ->
             val start = window.start.toSecondOfDay() / 60

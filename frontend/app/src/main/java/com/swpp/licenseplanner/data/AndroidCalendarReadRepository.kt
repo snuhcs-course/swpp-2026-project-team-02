@@ -101,9 +101,23 @@ private class AndroidCalendarReadAccess(
     override fun displayRows(start: LocalDate, endExclusive: LocalDate): List<ProviderInstanceRow>? =
         query(start, endExclusive, includeTitles = true)
 
+    private fun holidayCalendarIds(): Set<Long>? = resolver.query(
+        CalendarContract.Calendars.CONTENT_URI,
+        arrayOf(CalendarContract.Calendars._ID, CalendarContract.Calendars.NAME,
+            CalendarContract.Calendars.CALENDAR_DISPLAY_NAME, CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL),
+        null, null, null,
+    )?.use { cursor ->
+        buildSet {
+            while (cursor.moveToNext()) {
+                if (isHolidayCalendar(cursor.getString(1), cursor.getString(2), cursor.getInt(3))) add(cursor.getLong(0))
+            }
+        }
+    }
+
     private fun query(start: LocalDate, endExclusive: LocalDate, includeTitles: Boolean): List<ProviderInstanceRow>? {
         val selected = selectedCalendarIds()
         if (selected != null && selected.isEmpty()) return emptyList()
+        val holidays = holidayCalendarIds() ?: return null
         val begin = start.atStartOfDay(CALENDAR_ZONE).toInstant().toEpochMilli()
         val end = endExclusive.atStartOfDay(CALENDAR_ZONE).toInstant().toEpochMilli()
         var projection = arrayOf(
@@ -142,6 +156,7 @@ private class AndroidCalendarReadAccess(
                         selfAttendeeStatus = optionalInt(8),
                         description = if (it.isNull(9)) null else it.getString(9),
                         title = if (includeTitles && !it.isNull(11)) it.getString(11) else null,
+                        informationalHoliday = it.getInt(3) != 0 && it.getLong(10) in holidays,
                     )
                 }.toCollection(this)
             }

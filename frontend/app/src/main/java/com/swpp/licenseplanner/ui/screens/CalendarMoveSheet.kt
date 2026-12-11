@@ -30,6 +30,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,6 +64,12 @@ private val SheetInk = Color(0xFF202124)
 private val SheetMuted = Color(0xFF888888)
 private val SheetGreen = Color(0xFF2B8A57)
 private val SheetWarning = Color(0xFFC92F3C)
+
+internal fun CalendarMoveProgress?.hasMoveNotice(): Boolean = when (this) {
+    CalendarMoveProgress.OutsideWindows, is CalendarMoveProgress.ExternalOverlap,
+    is CalendarMoveProgress.Rejected, is CalendarMoveProgress.Failed -> true
+    else -> false
+}
 
 /** Copy of the move preview's actions, shared with tests. */
 internal object CalendarMoveText {
@@ -106,6 +113,9 @@ internal fun CalendarMoveSheet(
     reload: PlanReload? = null,
     onReload: () -> Unit = {},
 ) {
+    LaunchedEffect(state, progress) {
+        if (progress.hasMoveNotice()) state.revealNotice()
+    }
     val dragging = state.dragging
     val minimal = state.sheetMinimal || (timeline && !state.sheetExpanded)
     val collapsed = !state.sheetExpanded
@@ -120,6 +130,8 @@ internal fun CalendarMoveSheet(
             maxOf(normalMonthHeight + 160.dp, screenHeight * .7f).coerceAtMost(maxOf(normalMonthHeight, screenHeight - 180.dp))
         LocalDensity.current.fontScale > 1.15f -> null
         timeline && dragging -> 104.dp
+        // Confirmations can span several lines. Let the header and full time cards set the height.
+        timeline && progress.hasMoveNotice() -> null
         timeline -> 232.dp
         // One expanded month height, independent of the agenda's state before pickup.
         // Match the normal expanded agenda plus its 90dp action bar to keep that grid stable.
@@ -127,6 +139,7 @@ internal fun CalendarMoveSheet(
     }
     val animatedHeight by animateDpAsState(fixedHeight ?: 0.dp, tween(280), label = "move sheet size")
     val dayScroll = rememberScrollState()
+    val noticeScroll = rememberScrollState()
     val hosted = LocalCalendarBottomContainer.current
     val swipeThreshold = with(LocalDensity.current) { 28.dp.toPx() }
     CalendarPanelSurface(
@@ -150,13 +163,17 @@ internal fun CalendarMoveSheet(
             if (minimal) {
                 Column(Modifier.fillMaxWidth().weight(1f).then(toggle).clipToBounds()
                     .padding(horizontal = 18.dp), verticalArrangement = Arrangement.Center) {
-                    if (dragging || progress != null) {
+                    if (dragging) {
                         MoveStatus(draft, problem, overlaps.isNotEmpty(), dragging, progress, true, timeline, tight = true)
                     }
                 }
             } else {
             // Reserve the footer first while the shared container remeasures intermediate heights.
-            Column(Modifier.fillMaxWidth().then(if (fixedHeight != null) Modifier.weight(1f) else Modifier).clipToBounds()) {
+            Column(Modifier.fillMaxWidth().then(when {
+                fixedHeight != null -> Modifier.weight(1f)
+                timeline -> Modifier.weight(1f, fill = false).verticalScroll(noticeScroll)
+                else -> Modifier
+            }).clipToBounds()) {
             // Header
             Column(Modifier.fillMaxWidth().then(toggle).padding(start = 18.dp, end = 18.dp, bottom = 4.dp)) {
                 Text(CalendarMoveText.EYEBROW, Modifier.padding(bottom = 4.dp), fontSize = UiMetrics.PreviewCaption, lineHeight = UiMetrics.PreviewCaptionLine,

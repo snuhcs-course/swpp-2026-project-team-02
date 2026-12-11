@@ -34,7 +34,7 @@ internal data class CalendarDayEdit(val sources: List<SessionPlan>, val date: Lo
         }
         return shown.map { entry ->
             if (!entry.covers(date)) entry else entry.copy(conflict = !entry.phone && !entry.allDay && shown.any { other ->
-                !other.allDay && (other.planOrdinal to other.id) != (entry.planOrdinal to entry.id) &&
+                other.blocksTime && !other.allDay && (other.planOrdinal to other.id) != (entry.planOrdinal to entry.id) &&
                     other.start < entry.end && other.end > entry.start
             })
         }

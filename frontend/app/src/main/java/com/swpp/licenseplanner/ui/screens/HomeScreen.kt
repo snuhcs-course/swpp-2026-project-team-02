@@ -192,6 +192,8 @@ internal fun HomeScreen(
     onAddSession: ((LocalDate) -> Unit)? = null,
     /** Records a percent from 오늘의 일정; null hides it. */
     onQuickReport: (suspend (Map<Pair<Int, String>, Int>) -> Boolean)? = null,
+    onDiagnose: ((Int) -> Boolean)? = null,
+    diagnosisBlockReason: (Int) -> String? = { null },
     canReport: (Int, String) -> Boolean = { _, _ -> false },
     /** False while another navigation destination or an external result dialog covers home. */
     completionAllowed: Boolean = true,
@@ -202,6 +204,7 @@ internal fun HomeScreen(
     val selectedDate = calendar.selectedDate
     val hidden = calendar.hiddenPlans
     val activePlans = remember(plans, hidden) { plans.filter { it.ordinal !in hidden } }
+    var choosingDiagnosis by remember { mutableStateOf(false) }
     var dayEdit by remember { mutableStateOf<CalendarDayEdit?>(null) }
     var dayEditSaving by remember { mutableStateOf(false) }
     var dayEditError by remember { mutableStateOf<String?>(null) }
@@ -682,7 +685,11 @@ internal fun HomeScreen(
         if (conflictBatch?.applying != true) { onBatchClose(); calendar.conflictListOpen = true }
     }
     BackHandler(enabled = dayEdit != null) { if (!dayEditSaving) closeDayEdit() }
-    if (calendar.todayOpen && storage in setOf(PlanStorage.Ready, PlanStorage.Saving, PlanStorage.SaveFailure) && onQuickReport != null) {
+    if (choosingDiagnosis) TodayDiagnosisDialog(activePlans, diagnosisBlockReason,
+        onSelect = { ordinal ->
+            if (onDiagnose?.invoke(ordinal) == true) { choosingDiagnosis = false; calendar.todayOpen = false }
+        }, onClose = { choosingDiagnosis = false })
+    if (calendar.todayOpen && !choosingDiagnosis && storage in setOf(PlanStorage.Ready, PlanStorage.Saving, PlanStorage.SaveFailure) && onQuickReport != null) {
         val todayEntries = todayCalendarEntries(entries, today)
         val todayExams = activePlans.filter { WireDateTime.parseOrNull(it.original.examDate)?.toLocalDate() == today }
             .map { "${Certifications.nameFor(it.original.certificationId)} ${it.displayName}" }
@@ -692,6 +699,8 @@ internal fun HomeScreen(
             onReport = onQuickReport,
             storage = storage,
             onRetrySave = onRetrySave,
+            onDiagnose = onDiagnose?.let { { choosingDiagnosis = true } },
+            diagnosisEnabled = activePlans.isNotEmpty(),
             onOpen = { entry -> calendar.todayOpen = false; openEntry(entry) },
             onClose = { calendar.todayOpen = false })
     }
