@@ -428,6 +428,12 @@ class RemainingPreviewTests(unittest.TestCase):
         self.assertEqual((result["action"], result["revision"], result["exam_date"], result["tool_calls"]),
                          ("remaining_preview", base, "2026/12/04/00/00", []))
         self.assertEqual(result["agent_summary"], "남은 공부 1개, 총 120분을 일정 3개로 나눠 배치할 수 있어요.")
+        preview_explanation = result["allocation_explanation"]
+        self.assertEqual(preview_explanation["after_total_minutes"], sum(t["after_minutes"] for t in preview_explanation["topics"]))
+        self.assertTrue(all(t["reasons"] for t in preview_explanation["topics"]))
+        topic = next(t for t in preview_explanation["topics"] if t["topic"] == "정보 보안")
+        self.assertEqual(topic["remaining_minutes"], 120)
+
         self.assertEqual(result["availability_snapshot"]["weekly_availability"]["monday"],
                          [{"start": "19:00", "duration_minutes": 90, "end": "20:30"}])
         self.assertNotIn("study-7", {row["schedule_id"] for row in result["schedules"]})
@@ -442,6 +448,7 @@ class RemainingPreviewTests(unittest.TestCase):
                   "busy_intervals": PREVIEW_EXAMPLE["busy_intervals"]}
         # A fresh store instance (as after a restart) accepts the same base.
         result = self.commit({"mode": "batch", "schedule_csv_file": self.identifier, "base_revision": base, **commit})
+        self.assertEqual(result["allocation_explanation"]["topics"], preview_explanation["topics"])
         rows = {row["schedule_id"]: row for row in result["schedules"]}
         self.assertNotIn("study-7", rows)
         self.assertEqual((rows["study-11"]["start_date"], rows["study-11"]["topic"]), ("2026/11/23/19/00", "정보 보안"))

@@ -1,0 +1,83 @@
+[
+  {
+    "before": [],
+    "after": [
+      {
+        "schedule_id": "study-2",
+        "topic": "회계원리",
+        "start_date": "2026/12/13/18/00",
+        "end_date": "2026/12/13/19/30"
+      }
+    ],
+    "explanation": {
+      "version": 1,
+      "kind": "generation",
+      "reason_source": "verified_rules",
+      "scope": "all_study_schedules",
+      "scope_note": "새로 생성한 학습 일정의 배정 시간이에요.",
+      "before_total_minutes": null,
+      "after_total_minutes": 90,
+      "topics": [
+        {
+          "topic": "회계원리",
+          "before_minutes": null,
+          "after_minutes": 90,
+          "delta_minutes": null,
+          "diagnostic_percent": 0.0,
+          "completed_minutes": null,
+          "remaining_minutes": null,
+          "reasons": [
+            "진단 정답률 0%를 기준으로 취약도 가중치 2를 적용했어요. 주제별 최소 분량을 확보한 뒤 낮은 점수의 주제에 더 배분하는 규칙이에요.",
+            "실제로 배치된 이 주제의 일정 합계는 90분이에요."
+          ]
+        }
+      ],
+      "constraints": []
+    }
+  },
+  {
+    "before": [
+      {
+        "schedule_id": "study-1",
+        "topic": "회계원리",
+        "start_date": "2026/12/12/18/00",
+        "end_date": "2026/12/12/19/00"
+      }
+    ],
+    "after": [
+      {
+        "schedule_id": "study-2",
+        "topic": "회계원리",
+        "start_date": "2026/12/13/18/00",
+        "end_date": "2026/12/13/19/30"
+      }
+    ],
+    "explanation": {
+      "version": 1,
+      "kind": "reassessment",
+      "reason_source": "verified_rules",
+      "scope": "all_study_schedules",
+      "scope_note": "과거 기록과 유지되는 완료 일정을 포함한 전체 학습 일정의 배정 시간을 비교해요.",
+      "before_total_minutes": 60,
+      "after_total_minutes": 90,
+      "topics": [
+        {
+          "topic": "회계원리",
+          "before_minutes": 60,
+          "after_minutes": 90,
+          "delta_minutes": 30,
+          "diagnostic_percent": 40.0,
+          "completed_minutes": null,
+          "remaining_minutes": 60,
+          "reasons": [
+            "새 진단 정답률 40%를 배분 입력으로 사용했어요.",
+            "진단 정답률이 취약 기준 80% 미만이어서 남은 공부에 반드시 포함되는 주제예요.",
+            "계획 대비 아직 채우지 못한 학습량 60분을 입력으로 사용했어요. 이 값이 새 배정 시간과 같아야 하는 것은 아니에요.",
+            "진단·학습 기록을 반영한 검증된 제안에서 다른 주제와의 배분을 조정해 이 주제의 배정이 30분 늘었어요."
+          ]
+        }
+      ],
+      "constraints": []
+    }
+  }
+]

@@ -2,6 +2,8 @@ package com.swpp.licenseplanner.ui.screens
 
 import com.swpp.licenseplanner.ui.theme.ButtonIntent
 import com.swpp.licenseplanner.ui.theme.UiButtonColors
+import com.swpp.licenseplanner.ui.components.PrimaryButton
+import com.swpp.licenseplanner.ui.components.SecondaryButton
 import com.swpp.licenseplanner.ui.theme.UiColors
 import com.swpp.licenseplanner.ui.theme.UiMetrics
 
@@ -110,6 +112,7 @@ internal fun ExamDateDialog(
             Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 22.dp)) {
                 Row(Modifier.padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("시험일 변경", Modifier.weight(1f), fontSize = UiMetrics.DialogTitle, fontWeight = FontWeight.SemiBold, color = ExamInk)
+                    PopupHelpButton(PopupHelpTopic.EXAM)
                     Box(Modifier.size(UiMetrics.IconTarget).clip(RoundedCornerShape(UiMetrics.ControlRadius))
                         .clickable(enabled = !busy, role = Role.Button, onClick = onCancel)
                         .semantics { contentDescription = "시험일 변경 닫기" }, contentAlignment = Alignment.Center) {
@@ -227,6 +230,34 @@ private fun ExamDateBox(label: String, date: LocalDate, modifier: Modifier, fill
     }
 }
 
+/** Offer an optional diagnosis before the existing remaining-study confirmation. */
+@Composable
+internal fun ReplanDiagnosisDialog(
+    planName: String,
+    diagnosisReason: String?,
+    replanReason: String?,
+    onDiagnose: () -> Unit,
+    onReplan: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    Dialog(onDismissRequest = onCancel) {
+        Surface(shape = RoundedCornerShape(24.dp), color = Color.White) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(26.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                PopupHelpTitle("자가 진단을 먼저 할까요?", PopupHelpTopic.REPLAN_CHOICE)
+                Text(planName, fontSize = 13.sp, color = ExamMuted)
+                Text("현재 이해도를 확인하면 부족한 학습 주제를 고려해 남은 일정을 다시 배정할 수 있어요.",
+                    fontSize = 13.sp, lineHeight = 21.sp, color = ExamMuted)
+                PrimaryButton("자가 진단하기", onDiagnose, enabled = diagnosisReason == null, intent = ButtonIntent.Preview)
+                diagnosisReason?.let { Text(it, fontSize = 12.sp, lineHeight = 18.sp, color = ExamMuted) }
+                PrimaryButton("바로 재배정하기", onReplan, enabled = replanReason == null, intent = ButtonIntent.Preview)
+                replanReason?.let { Text(it, fontSize = 12.sp, lineHeight = 18.sp, color = ExamMuted) }
+                SecondaryButton("취소", onCancel)
+            }
+        }
+    }
+}
+
 /** Confirms what a remaining-study replan will place again before its preview is made. */
 @Composable
 internal fun RemainingReplanDialog(
@@ -235,7 +266,7 @@ internal fun RemainingReplanDialog(
     Dialog(onDismissRequest = { if (!busy) onCancel() }) {
         Surface(shape = RoundedCornerShape(24.dp), color = Color.White) {
             Column(Modifier.padding(26.dp)) {
-                Text("남은 진행도로 일정 다시 짜기", fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = ExamInk)
+                PopupHelpTitle("남은 진행도로 일정 다시 짜기", PopupHelpTopic.REMAINING)
                 Text("남은 공부가 있는 일정 ${sources}개, 총 ${com.swpp.licenseplanner.domain.PlanGrouping.formatDuration(minutes)}을 " +
                     "지금부터 시험일 전까지의 빈 공부 시간에 다시 배치해요. 다 한 일정은 그대로 두고, 일부 한 일정은 남은 분량만 옮겨요.",
                     Modifier.padding(top = 14.dp), fontSize = 13.sp, lineHeight = 21.sp, color = Color(0xFF666666))

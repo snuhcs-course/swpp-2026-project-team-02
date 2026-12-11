@@ -88,8 +88,9 @@ internal fun SessionDetailScreen(
     /** The rest of a partly or missed session to study later, and how to schedule it. */
     followUpMinutes: Int? = null,
     onFollowUp: (() -> Unit)? = null,
-    /** Whether the session has already started; the archived-record note applies only then. */
+    /** Whether the session is dated before today; the archived-record note applies only then. */
     started: Boolean = true,
+    reminder: (@Composable () -> Unit)? = null,
 ) {
     val editsEnabled = !autoMoving && storage == PlanStorage.Ready
     val followUpEnabled = storage == PlanStorage.Ready
@@ -101,7 +102,7 @@ internal fun SessionDetailScreen(
     var confirmDelete by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
     if (confirmDelete && session != null && onDelete != null) DeleteSessionDialog(session.topic.ifBlank { "학습 일정" },
         onCancel = { confirmDelete = false }, onDelete = { confirmDelete = false; onDelete() })
-    DetailPage("학습 일정", onBack, trailing = {
+    DetailPage("학습 일정", onBack, helpTopic = ContextHelpTopic.SESSION, trailing = {
         if (onDelete != null && session != null) ToolbarIcon(CalendarIcon.Trash, "학습 일정 삭제",
             enabled = storage == PlanStorage.Ready, busy = storage == PlanStorage.Saving) { confirmDelete = true }
     }) {
@@ -158,6 +159,10 @@ internal fun SessionDetailScreen(
                         if (autoMessage != null) Text(autoMessage, Modifier.padding(top = 8.dp), fontSize = 12.sp, color = Color(0xFFC23039))
                     } else pastSessionNote(started)?.let { Text(it, fontSize = 11.sp, color = Color(0xFF999999)) }
                 }
+                reminder?.let {
+                    androidx.compose.foundation.layout.Spacer(Modifier.height(com.swpp.licenseplanner.ui.theme.UiMetrics.SectionGap))
+                    it()
+                }
                 if (unsaved && storage != PlanStorage.Saving) Note(UNSAVED_REPORT, Modifier.padding(top = 10.dp, start = 8.dp))
                 if (!canReport) {
                     Text("${monthDay(session.start.toLocalDate())}부터 학습 결과를 기록할 수 있어요.",
@@ -186,9 +191,9 @@ internal fun SessionDetailScreen(
     }
 }
 
-/** Why a session cannot be moved: only a session that has started is kept as a record. */
+/** Why a session cannot be moved: only a session dated before today is kept as a record. */
 internal fun pastSessionNote(started: Boolean): String? =
-    if (started) "지난 일정은 기록으로 보관되어 날짜와 시간을 수정할 수 없어요." else null
+    if (started) "어제까지의 일정은 기록으로 보관되어 날짜와 시간을 수정할 수 없어요." else null
 
 private fun statusColor(status: com.swpp.licenseplanner.domain.StudyCheckInStatus?): Color = when (status) {
     com.swpp.licenseplanner.domain.StudyCheckInStatus.Done -> com.swpp.licenseplanner.ui.theme.CalendarStudyDone

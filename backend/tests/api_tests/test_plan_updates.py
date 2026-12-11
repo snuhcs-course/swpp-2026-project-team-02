@@ -958,7 +958,7 @@ class RetainedContextAndManualMoveTests(unittest.TestCase):
         self.assertEqual((NoAgent.constructed, result["tool_calls"]), (0, []))
 
     def test_external_consent_does_not_waive_bounds_or_study_overlap(self):
-        for start, code in (("2026/11/16/11/59", "MANUAL_MOVE_IN_PAST"),
+        for start, code in (("2026/11/15/11/59", "MANUAL_MOVE_IN_PAST"),
                             ("2026/12/06/23/30", "EXAM_BOUND_EXCEEDED"),
                             ("2026/11/18/18/30", "STUDY_SESSION_OVERLAP")):
             self.assert_rejected(self.manual(start, confirm_external_overlap=True,
@@ -992,7 +992,7 @@ class RetainedContextAndManualMoveTests(unittest.TestCase):
         self.assertEqual(NoAgent.constructed, 0)
 
     def test_hard_rejections_ignore_confirmation(self):
-        cases = [("2026/11/16/11/59", "MANUAL_MOVE_IN_PAST"),
+        cases = [("2026/11/15/11/59", "MANUAL_MOVE_IN_PAST"),
                  ("2026/12/06/23/30", "EXAM_BOUND_EXCEEDED"),
                  ("2026/11/18/18/30", "STUDY_SESSION_OVERLAP"),
                  ("2026/11/17/12/30", "EXTERNAL_EVENT_OVERLAP")]
@@ -1356,7 +1356,7 @@ class BatchEditTests(unittest.TestCase):
         self.assertEqual((moved["end_date"], moved["topic"]), ("2026/11/21/15/00", "스프레드시트 기본"))
         self.before = self.files()
         cases = [
-            ({"moves": [{"schedule_id": "study-4", "new_start_date": "2026/11/21/12/00",
+            ({"moves": [{"schedule_id": "study-4", "new_start_date": "2026/11/20/12/00",
                          "confirm_outside_availability": True}]}, "MANUAL_MOVE_IN_PAST", "study-4"),
             ({"additions": [{"schedule_id": "study-8", "start_date": "2026/11/21/14/30",
                              "end_date": "2026/11/21/14/45", "topic": "보충", "confirm_outside_availability": True}]},
@@ -1367,8 +1367,11 @@ class BatchEditTests(unittest.TestCase):
         for fields, code, schedule_id in cases:
             with self.subTest(code=code, schedule_id=schedule_id):
                 result = self.assert_rejected(self.batch(**fields), 422, code, schedule_id)
-        self.assertEqual(result["error"]["message"], "A session that has started can only be re-timed on its own day.")
-        # A started row may be re-timed on its own date, including to a past time.
+        self.assertEqual(result["error"]["message"], "A session before today can only be re-timed on its own day.")
+        # A row from today, even after its start, can change date; tomorrow can move to earlier today.
+        self.commit(self.batch(moves=[{"schedule_id": "study-3", "new_start_date": "2026/11/23/12/00", "confirm_outside_availability": True}]))
+        self.commit(self.batch(moves=[{"schedule_id": "study-4", "new_start_date": "2026/11/21/12/00", "confirm_outside_availability": True}]))
+        # Historical rows retain their same-date exception.
         self.commit(self.batch(moves=[{"schedule_id": "study-2", "new_start_date": "2026/11/19/20/30"}]))
 
     def test_bounds_consents_and_windows(self):

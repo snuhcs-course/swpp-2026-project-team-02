@@ -19,7 +19,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /** Line icons of calendar-prototype, drawn on its 24-unit grid with a 1.8 stroke. */
-internal enum class CalendarIcon { Menu, Prev, Next, Search, Help, Alert, Back, Calendar, CalendarCheck, Edit, Trash, Clock, Palette, Settings, Comment, Close }
+internal enum class CalendarIcon { Menu, Prev, Next, Search, Help, Alert, Back, Calendar, CalendarCheck, Edit, Trash, Clock, Palette, Settings, Comment, Bell, Close }
 
 @Composable
 internal fun CalendarIconGlyph(icon: CalendarIcon, color: Color = UiColors.Ink, size: Dp = UiMetrics.IconSize, modifier: Modifier = Modifier) {
@@ -38,6 +38,25 @@ internal fun CalendarIconGlyph(icon: CalendarIcon, color: Color = UiColors.Ink, 
             CalendarIcon.Close -> {
                 line(6f to 6f, 18f to 18f)
                 line(18f to 6f, 6f to 18f)
+            }
+            CalendarIcon.Bell -> {
+                val bell = Path().apply {
+                    moveTo(6f * unit, 9f * unit)
+                    cubicTo(6f * unit, 5.7f * unit, 8.7f * unit, 3f * unit, 12f * unit, 3f * unit)
+                    cubicTo(15.3f * unit, 3f * unit, 18f * unit, 5.7f * unit, 18f * unit, 9f * unit)
+                    lineTo(18f * unit, 15f * unit)
+                    lineTo(20f * unit, 18f * unit)
+                    lineTo(4f * unit, 18f * unit)
+                    lineTo(6f * unit, 15f * unit)
+                    close()
+                }
+                drawPath(bell, color, style = stroke)
+                line(12f to 1.5f, 12f to 3f)
+                val clapper = Path().apply {
+                    moveTo(10f * unit, 21f * unit)
+                    cubicTo(11f * unit, 22.3f * unit, 13f * unit, 22.3f * unit, 14f * unit, 21f * unit)
+                }
+                drawPath(clapper, color, style = stroke)
             }
             CalendarIcon.Comment -> {
                 line(4f to 4f, 20f to 4f, 20f to 17f, 10f to 17f, 4f to 21f, 4f to 4f)

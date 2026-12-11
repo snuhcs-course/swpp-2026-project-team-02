@@ -223,19 +223,25 @@ class FreeTimeViewModelTest {
         spans.mapIndexed { index, (start, end) -> CalendarOccurrence("event-$index", null, start, end, false) }))
     private fun at(day: Int, hour: Int, minute: Int = 0) = LocalDateTime.of(2026, 11, day, hour, minute)
 
-    @Test fun autoFixForAReportedSessionStaysOnItsDateAndReadsPhoneEventsFromTheDayBefore() = runTest(dispatcher) {
+    @Test fun autoFixForTodaysReportedSessionSearchesFromNowAndReadsFromToday() = runTest(dispatcher) {
         val o = open(autoFixPlan(reported = true))
         // One event runs past midnight into the date and one sits before now on it; 07:30-08:00 is too short.
         o.calendar.outcome = events(at(16, 22) to at(17, 7, 30), at(17, 8) to at(17, 8, 30))
         val result = o.vm.calendarAutoFix(1, "study-1")
 
-        assertEquals(CalendarAutoFix.Suggested(at(17, 8, 30), false), result)
-        assertEquals(listOf(CalendarReadWindow(LocalDate.of(2026, 11, 16), LocalDate.of(2026, 11, 24))), o.calendar.windows)
+        assertEquals(CalendarAutoFix.Suggested(at(17, 9, 10), false), result)
+        assertEquals(listOf(CalendarReadWindow(LocalDate.of(2026, 11, 17), LocalDate.of(2026, 11, 24))), o.calendar.windows)
     }
-    @Test fun autoFixForAReportedSessionWithNoFreeTimeOnItsDateSuggestsNoOtherDate() = runTest(dispatcher) {
+    @Test fun autoFixForTodaysReportedSessionCanSuggestAnotherDate() = runTest(dispatcher) {
         val o = open(autoFixPlan(reported = true))
         o.calendar.outcome = events(at(17, 0) to at(18, 0))
+        assertEquals(CalendarAutoFix.Suggested(at(18, 7), false), o.vm.calendarAutoFix(1, "study-1"))
+    }
+    @Test fun autoFixForHistoricalReportedSessionsStillStaysOnTheirDate() = runTest(dispatcher) {
+        val o = open(autoFixPlan(reported = true, day = 16))
+        o.calendar.outcome = events(at(16, 0) to at(17, 0))
         assertEquals(CalendarAutoFix.NoTime, o.vm.calendarAutoFix(1, "study-1"))
+        assertEquals(LocalDate.of(2026, 11, 15), o.calendar.windows.single().start)
     }
     @Test fun autoFixForAnUnreportedSessionStillSearchesFromNowAndReadsFromToday() = runTest(dispatcher) {
         val o = open(autoFixPlan(reported = false))

@@ -2,6 +2,7 @@ package com.swpp.licenseplanner.ui.screens
 
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -275,7 +276,8 @@ internal fun Modifier.calendarDropTarget(state: CalendarMoveState?, date: LocalD
     }
 
 /**
- * Picks up [entry] after a long press when [enabled]. The rest of the gesture is followed by
+ * Picks up [entry] after a long press, or an ordinary drag while a move is already open.
+ * A tap in move mode stays a tap. The rest of the gesture is followed by
  * [calendarMoveTracking] on an ancestor, so it continues when this chip leaves the page.
  */
 internal fun Modifier.calendarMoveHandle(
@@ -289,6 +291,16 @@ internal fun Modifier.calendarMoveHandle(
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             val initial = layout[0]?.takeIf { it.isAttached } ?: return@awaitEachGesture
+            if (state.active) {
+                val origin = initial.localToRoot(down.position)
+                val dragged = awaitTouchSlopOrCancellation(down.id) { change, _ -> change.consume() }
+                    ?: return@awaitEachGesture
+                val coordinates = layout[0]?.takeIf { it.isAttached } ?: return@awaitEachGesture
+                // Keep the original grab offset, including the movement that passed touch slop.
+                state.begin(entry, dragged.id, origin, timed)
+                state.moveTo(coordinates.localToRoot(dragged.position))
+                return@awaitEachGesture
+            }
             val feedback = state.startHold(initial.localToRoot(down.position), viewConfiguration.longPressTimeoutMillis)
             try {
                 val pressed = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture

@@ -4,6 +4,7 @@ import com.swpp.licenseplanner.data.model.ScheduleRow
 import com.swpp.licenseplanner.data.model.StudyPlanRequest
 import com.swpp.licenseplanner.data.model.StudyPlanResponse
 import java.time.Duration
+import java.time.LocalDate
 
 /** Whether a session plan's shown rows may be sent for adjustment. */
 enum class PlanRecovery {
@@ -144,6 +145,28 @@ data class SessionPlan(
      */
     fun withRows(next: List<ScheduleRow>, deleted: Set<String> = emptySet()): SessionPlan =
         withRows(current.copy(schedules = next), deleted)
+
+    /** Recorded rows whose date change to the future needs consent before their reports are cleared. */
+    fun movedReportIds(response: StudyPlanResponse, today: LocalDate): Set<String> {
+        val previous = current.schedules.associateBy { it.scheduleId }
+        return response.schedules.mapNotNull { next ->
+            if (next.scheduleId !in checkIns && next.scheduleId !in legacyReportMinutes) return@mapNotNull null
+            val before = previous[next.scheduleId]?.takeIf { isStudy(it.scheduleId) } ?: return@mapNotNull null
+            val oldDate = WireDateTime.parseOrNull(before.startDate)?.toLocalDate() ?: return@mapNotNull null
+            val newDate = WireDateTime.parseOrNull(next.startDate)?.toLocalDate() ?: return@mapNotNull null
+            next.scheduleId.takeIf { newDate != oldDate && newDate > today }
+        }.toSet()
+    }
+
+    /** Adopt confirmed rows; a recorded session moved to a different future date becomes unreported. */
+    fun withMovedRows(response: StudyPlanResponse, today: LocalDate, deleted: Set<String> = emptySet()): SessionPlan {
+        val reset = movedReportIds(response, today)
+        val adopted = withRows(response, deleted)
+        return if (reset.isEmpty()) adopted else adopted.copy(
+            checkIns = adopted.checkIns - reset,
+            legacyReportMinutes = adopted.legacyReportMinutes - reset,
+        )
+    }
 
     /**
      * This plan after it adopts [response] as its shown rows, the one place where rows replace rows.

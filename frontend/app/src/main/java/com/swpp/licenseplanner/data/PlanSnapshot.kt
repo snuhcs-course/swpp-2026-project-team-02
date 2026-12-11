@@ -53,6 +53,8 @@ data class PlanSnapshot(
     val inFlightAdjustmentOrdinal: Int? = null,
     val creationDraft: CreationDraft? = null,
     val nextOrdinal: Int = (plans.maxOfOrNull { it.ordinal } ?: 0) + 1,
+    /** In-memory save instruction; deliberately excluded from the versioned plan JSON. */
+    val newSessionReminder: com.swpp.licenseplanner.domain.NewSessionReminder? = null,
 ) {
     companion object {
         val EMPTY = PlanSnapshot(emptyList())

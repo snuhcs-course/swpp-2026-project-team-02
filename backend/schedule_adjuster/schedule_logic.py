@@ -24,7 +24,7 @@ class ManualMoveError(ValueError):
         self.schedule_id = schedule_id
 
 
-STARTED_ROW_DATE_CHANGE_MESSAGE = "A session that has started can only be re-timed on its own day."
+STARTED_ROW_DATE_CHANGE_MESSAGE = "A session before today can only be re-timed on its own day."
 
 
 @dataclass(frozen=True)
@@ -48,8 +48,8 @@ def validate_final_candidate(candidate: tuple[ScheduleEntry, ...], changes: tupl
                              exam_date: datetime, now: datetime, replan_from: datetime | None = None) -> None:
     """Check every changed row against the complete final row set; untouched rows are not checked.
 
-    A move may start before ``now`` only on its stored row's own date, and a
-    started row may not change date.  Additions start at or after ``now``;
+    Moves use today's midnight as the cutoff. A row before today may only be
+    re-timed on its original date. Additions start at or after ``now``;
     placements start after the current minute and not before ``replan_from``.
     Each consent waives only its own check for its own row.  The first failing
     row raises ``ManualMoveError`` naming it.
@@ -63,9 +63,9 @@ def validate_final_candidate(candidate: tuple[ScheduleEntry, ...], changes: tupl
 
         if change.kind == "move":
             same_date = start.date() == change.source.start_datetime.date()
-            if change.source.start_datetime < now and not same_date:
+            if change.source.start_datetime.date() < now.date() and not same_date:
                 reject("INVALID_INPUT", STARTED_ROW_DATE_CHANGE_MESSAGE)
-            if start < now and not same_date:
+            if start.date() < now.date() and not same_date:
                 reject("MANUAL_MOVE_IN_PAST", "The chosen start time has already passed.")
         elif start < (now + timedelta(minutes=1) if change.kind == "placement" else now):
             reject("MANUAL_MOVE_IN_PAST", "The chosen start time has already passed.")
@@ -257,8 +257,11 @@ def place_study_entry_manually(schedule: tuple[ScheduleEntry, ...], schedule_id:
     if target is None or target.schedule_type != "study":
         raise ValueError("schedule_id must identify a study entry for a manual move")
     new_end = new_start + (target.end_datetime - target.start_datetime)
-    if new_start < now:
-        raise ManualMoveError("MANUAL_MOVE_IN_PAST", "The chosen start time has already passed.")
+    same_date = new_start.date() == target.start_datetime.date()
+    if target.start_datetime.date() < now.date() and not same_date:
+        raise ManualMoveError("INVALID_INPUT", STARTED_ROW_DATE_CHANGE_MESSAGE)
+    if new_start.date() < now.date() and not same_date:
+        raise ManualMoveError("MANUAL_MOVE_IN_PAST", "The chosen date is before today.")
     if new_start < preparation_start:
         raise ManualMoveError("BEFORE_PREPARATION_START", "The chosen start time is before the preparation period.")
     if new_end > exam_date:

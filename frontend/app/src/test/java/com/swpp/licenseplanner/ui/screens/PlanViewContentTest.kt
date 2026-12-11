@@ -43,22 +43,4 @@ class PlanViewContentTest {
         assertNull(planViewAlert(SessionPlan.register(3, request, StudyPlanResponse(rows), isDemo = true)))
     }
 
-    @Test
-    fun inputActionIsOfferedOnlyForThePlanWhoseInputsAreHeld() {
-        assertEquals(PlanInputAction.EditInputs, planInputAction(ordinal = 2, generatedPlan = 2, hasSessions = true))
-        assertEquals("입력 바꿔 새 계획 만들기", PlanInputAction.EditInputs.label)
-        assertNull(planInputAction(ordinal = 1, generatedPlan = 2, hasSessions = true))
-    }
-
-    @Test
-    fun inputActionDisappearsOnceTheHeldInputsAreCleared() {
-        assertNull(planInputAction(ordinal = 2, generatedPlan = null, hasSessions = true))
-    }
-
-    @Test
-    fun emptyPlanOffersNewCreationUnlessItsInputsAreHeld() {
-        assertEquals(PlanInputAction.NewPlan, planInputAction(ordinal = 1, generatedPlan = null, hasSessions = false))
-        assertEquals("새 계획 만들기", PlanInputAction.NewPlan.label)
-        assertEquals(PlanInputAction.EditInputs, planInputAction(ordinal = 1, generatedPlan = 1, hasSessions = false))
-    }
 }

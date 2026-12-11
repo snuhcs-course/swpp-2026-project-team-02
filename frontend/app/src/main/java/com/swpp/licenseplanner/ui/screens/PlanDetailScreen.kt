@@ -109,8 +109,9 @@ internal class PlanDetailActions(
     val onDelete: (() -> Unit)? = null,
     val onRegenerate: (() -> Unit)? = null,
     val regenerationReason: String? = null,
-    /** Reopens this plan's inputs to make another plan; only for the plan the form still holds. */
+    /** Copies the saved inputs to make another plan while retaining this plan and its records. */
     val onEditInputs: (() -> Unit)? = null,
+    val inputEditReason: String? = null,
     /** Set only while a live plan must be read back from the server before it can be edited. */
     val reload: PlanReload? = null,
     val onReload: () -> Unit = {},
@@ -169,7 +170,7 @@ internal fun PlanDetailScreen(plan: SessionPlan, stats: PlanStatistics, today: L
     BackHandler(onBack = actions.onBack)
     var expanded by rememberSaveable(plan.ordinal) { mutableStateOf(false) }
     val overall = stats.overall
-    DetailPage("학습 계획 상세", actions.onBack, trailing = {
+    DetailPage("학습 계획 상세", actions.onBack, helpTopic = ContextHelpTopic.PLAN_PROGRESS, trailing = {
         actions.onRename?.let { ToolbarIcon(CalendarIcon.Edit, "계획 이름 변경", onClick = it) }
         actions.onDelete?.let { ToolbarIcon(CalendarIcon.Trash, "계획 삭제", onClick = it) }
     }) {
@@ -198,7 +199,10 @@ internal fun PlanDetailScreen(plan: SessionPlan, stats: PlanStatistics, today: L
                         Text(reason, fontSize = UiMetrics.Caption, lineHeight = 18.sp, color = NoteGray)
                     }
                 }
-                actions.onEditInputs?.let { edit -> OutlineAction("입력 바꿔 새 계획 만들기", true, edit) }
+                actions.onEditInputs?.let { edit ->
+                    OutlineAction("입력 바꿔 새 계획 만들기", actions.inputEditReason == null, edit)
+                    actions.inputEditReason?.let { Text(it, fontSize = UiMetrics.Caption, lineHeight = 18.sp, color = NoteGray) }
+                }
             }
         }
         Spacer(Modifier.height(22.dp))
@@ -225,7 +229,7 @@ internal fun PlanStatusesScreen(plan: SessionPlan, progress: StudyProgress, init
     BackHandler(onBack = onBack)
     var filter by rememberSaveable(plan.ordinal) { mutableStateOf(initialFilter) }
     var expanded by rememberSaveable(plan.ordinal) { mutableStateOf(true) }
-    DetailPage("전체 일정 상태별 개수", onBack) {
+    DetailPage("전체 일정 상태별 개수", onBack, helpTopic = ContextHelpTopic.PLAN_PROGRESS) {
         PlanHeading(plan, null, overline = plan.displayName)
         StatusCard("전체 일정 상태별 개수", progress, filter) { state ->
             filter = if (state == null || state == filter) null else state
@@ -252,7 +256,7 @@ private fun PlanReloadCard(reload: PlanReload, onReload: () -> Unit) {
 @Composable
 internal fun PlanTopicsScreen(plan: SessionPlan, stats: PlanStatistics, onBack: () -> Unit, onTopic: (String) -> Unit) {
     BackHandler(onBack = onBack)
-    DetailPage("학습 주제별 시간 배정", onBack) {
+    DetailPage("학습 주제별 시간 배정", onBack, helpTopic = ContextHelpTopic.PLAN_PROGRESS) {
         PlanHeading(plan, null, overline = "${plan.displayName}")
         AllocationCard(stats.topics, stats.overall.minutes, onTopic, onDetails = null)
         SectionHeading("학습 주제별 현황")
@@ -267,7 +271,7 @@ internal fun PlanTopicScreen(plan: SessionPlan, topic: TopicProgress, onBack: ()
     BackHandler(onBack = onBack)
     var filter by rememberSaveable(plan.ordinal, topic.name) { mutableStateOf<StudyState?>(null) }
     val progress = topic.progress
-    DetailPage("학습 주제 상세", onBack) {
+    DetailPage("학습 주제 상세", onBack, helpTopic = ContextHelpTopic.PLAN_PROGRESS) {
         PlanHeading(plan, topic.name, overline = "${plan.displayName}")
         Card { ProgressComparison(progress, "학습 주제 진행률") }
         Spacer(Modifier.height(18.dp))
@@ -293,7 +297,8 @@ internal fun PlanTopicScreen(plan: SessionPlan, topic: TopicProgress, onBack: ()
 
 @Composable
 internal fun DetailPage(
-    title: String, onBack: () -> Unit, trailing: @Composable () -> Unit = {}, content: @Composable ColumnScope.() -> Unit,
+    title: String, onBack: () -> Unit, trailing: @Composable () -> Unit = {},
+    helpTopic: ContextHelpTopic? = null, content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(Modifier.fillMaxSize().background(DetailBackground).windowInsetsPadding(WindowInsets.safeDrawing)) {
         Row(Modifier.fillMaxWidth().height(UiMetrics.ToolbarHeight).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -302,6 +307,7 @@ internal fun DetailPage(
                 CalendarIconGlyph(CalendarIcon.Back)
             }
             Text(title, Modifier.padding(start = 7.dp).weight(1f).semantics { heading() }, fontSize = UiMetrics.ToolbarTitle, fontWeight = FontWeight.Medium)
+            helpTopic?.let { ContextHelpButton(it) }
             trailing()
         }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = UiMetrics.PageInset, vertical = 14.dp)

@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from allocation_explanation import allocation_explanation, wire_rows
 from license_planner.agent import PlanningAgent
 from license_planner.csv_io import parse_busy_csv, parse_datetime, render_schedule_csv
 from license_planner.models import PlanRequest
@@ -240,12 +241,16 @@ def create_study_plan(payload: dict[str, Any], store: StudyPlanStore | None = No
         raise RuntimeError("Agent did not generate a schedule")
     csv_text = render_schedule_csv(request.busy_periods, tools.schedule)
     target = store if store is not None else StudyPlanStore(STUDY_PLAN_OUTPUT_DIR)
+    statistics = getattr(tools, "topic_statistics", ())
+    explanation = allocation_explanation([], _csv_rows(csv_text), "generation",
+        scores={item.topic: item.score_percent for item in statistics}, weighted=bool(statistics),
+        constraints=["준비 기간과 시험일, 공부 가능 시간 및 제공된 바쁜 시간을 반영했어요."])
     csv_file, revision = _save_study_plan_csv(csv_text, request, target)
     return {"schedules": _csv_rows(csv_text), "schedule_csv": csv_text,
             "schedule_csv_file": csv_file,
             "schedule_csv_url": f"/api/v1/study-plans/{Path(csv_file).name}",
             "revision": revision,
-            "agent_summary": summary, "tool_calls": tools.trace.calls,
+            "agent_summary": summary, "allocation_explanation": explanation, "tool_calls": tools.trace.calls,
             "availability_snapshot": context_payload(request.weekly_availability, include_end=True)}
 
 
@@ -415,13 +420,18 @@ def _adjust_remaining(payload: dict[str, Any], store: StudyPlanStore) -> dict[st
         entries, instructions, availability=snapshot.availability, preparation_start=snapshot.preparation_start,
         exam_date=snapshot.exam_date, replan_from=replan_from, now=current_korea_minute(), **options)
     csv_text = render_adjusted_csv(result_entries)
+    by_id = {row.schedule_id: row for row in snapshot.entries}
+    explanation = allocation_explanation(wire_rows(snapshot.entries), _csv_rows(csv_text), "remaining_replan",
+        sources=[(by_id[item.schedule_id], item.remaining_minutes) for item in instructions],
+        constraints=["선택한 일정의 남은 분량을 시험일 전 공부 가능 시간에 다시 배치했어요."])
     revision = store.update(snapshot, csv_text)
     replacements = {instruction.replacement_schedule_id for instruction in instructions}
     placed = [e for e in result_entries if e.schedule_id in replacements]
     return {"schedules": _csv_rows(csv_text), "schedule_csv": csv_text, **plan_fields(snapshot.identifier),
             "revision": revision,
             "availability_snapshot": context_payload(snapshot.availability, include_end=True),
-            "action": "replanned_remaining", "agent_summary": _remaining_summary(placed), "tool_calls": []}
+            "action": "replanned_remaining", "agent_summary": _remaining_summary(placed),
+            "allocation_explanation": explanation, "tool_calls": []}
 
 
 def _adjust_reassessment(payload: dict[str, Any], store: StudyPlanStore) -> dict[str, Any]:
@@ -492,12 +502,16 @@ def _adjust_reassessment(payload: dict[str, Any], store: StudyPlanStore) -> dict
         revised, summary, trace = previewed, "확인한 재평가 계획을 저장했어요.", []
         token = payload["preview_token"]
         csv_text = render_adjusted_csv(revised)
+        explanation = allocation_explanation(wire_rows(snapshot.entries), _csv_rows(csv_text), "reassessment",
+            context=agent_context, constraints=["이미 시작했거나 기록이 있는 보호 일정은 유지하고 기존 미래 시간대 안에서 조정했어요."])
         revision = store.update(snapshot, csv_text)
     else:
         revised, summary, trace = ReassessmentAgent().run(agent_context)
         # Agent latency may cross the start of a session; do not issue a stale preview.
         context()
         csv_text = render_adjusted_csv(revised)
+        explanation = allocation_explanation(wire_rows(snapshot.entries), _csv_rows(csv_text), "reassessment",
+            context=agent_context, constraints=["이미 시작했거나 기록이 있는 보호 일정은 유지하고 기존 미래 시간대 안에서 조정했어요."])
         token = reassessment_preview.issue(agent_context, _csv_rows(csv_text))
         # Show only facts we can establish from the input/output. The model's
         # free-form explanation remains in the proposal trace, not product copy.
@@ -512,7 +526,7 @@ def _adjust_reassessment(payload: dict[str, Any], store: StudyPlanStore) -> dict
     return {**_edited_plan_fields(snapshot, snapshot.exam_date, snapshot.availability, csv_text,
                                  revision if revision is not None else snapshot.revision),
             "action": "reassessed" if payload["commit"] else "reassessment_preview",
-            "preview_token": token, "agent_summary": summary, "tool_calls": trace,
+            "preview_token": token, "agent_summary": summary, "allocation_explanation": explanation, "tool_calls": trace,
             **({"time_adjustment": adjustment} if adjustment else {})}
 
 
@@ -847,6 +861,10 @@ def _adjust_batch(payload: dict[str, Any], store: StudyPlanStore) -> dict[str, A
     csv_text = render_adjusted_csv(candidate)
     exam_changed = exam_date != snapshot.exam_date
     times_changed = availability != snapshot.availability
+    explanation = allocation_explanation(wire_rows(snapshot.entries), _csv_rows(csv_text),
+        "study_time_change" if times_changed else "exam_change" if exam_changed else "batch_edit",
+        sources=list(resolved_sources.values()),
+        constraints=["변경한 시험일·공부 가능 시간과 기존 일정에 맞춰 확인한 변경만 적용했어요."])
     if exam_changed or times_changed:
         metadata = metadata_record(exam_date, snapshot.preparation_start, availability, snapshot.certification_id)
         revision = store.update_with_context(snapshot, csv_text, metadata)
@@ -856,7 +874,7 @@ def _adjust_batch(payload: dict[str, Any], store: StudyPlanStore) -> dict[str, A
             "action": "edited_schedule",
             "agent_summary": _batch_summary(len(parsed_moves), len(parsed_additions), len(deletions), len(sources),
                                             exam_changed, times_changed),
-            "tool_calls": []}
+            "allocation_explanation": explanation, "tool_calls": []}
 
 
 def _preview_remaining(payload: dict[str, Any], store: StudyPlanStore) -> dict[str, Any]:
@@ -899,6 +917,9 @@ def _preview_remaining(payload: dict[str, Any], store: StudyPlanStore) -> dict[s
     summary = (f"남은 공부 {len(resolved)}개, 총 {total}분을 일정 {len(placements)}개로 나눠 배치할 수 있어요."
                if len(placements) > len(resolved)
                else f"남은 공부 {len(resolved)}개, 총 {total}분을 다시 배치할 수 있어요.")
+    explanation = allocation_explanation(wire_rows(snapshot.entries), _csv_rows(csv_text),
+        "study_time_change" if availability != snapshot.availability else "exam_change" if exam_date != snapshot.exam_date else "remaining_replan",
+        sources=resolved, constraints=["준비 시작일과 시험일, 공부 가능 시간, 기존 바쁜 시간을 지키며 배치했어요."])
     fmt = EXAM_DATE_FORMAT
     return {**_edited_plan_fields(snapshot, exam_date, availability, csv_text, snapshot.revision),
             "placements": [{"schedule_id": item.entry.schedule_id, "source_schedule_id": item.source_schedule_id,
@@ -906,7 +927,7 @@ def _preview_remaining(payload: dict[str, Any], store: StudyPlanStore) -> dict[s
                             "end_date": item.entry.end_datetime.strftime(fmt), "topic": item.entry.topic}
                            for item in placements],
             "action": "remaining_preview", "shortened_sessions": shortened,
-            "agent_summary": summary, "tool_calls": []}
+            "agent_summary": summary, "allocation_explanation": explanation, "tool_calls": []}
 
 
 def _preview_automatic_move(payload: dict[str, Any], store: StudyPlanStore) -> dict[str, Any]:

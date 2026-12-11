@@ -144,6 +144,11 @@ class ReassessmentApiTests(unittest.TestCase):
         self.assertEqual(status, 200, committed)
         self.assertEqual(committed["action"], "reassessed")
         self.assertEqual(committed["schedules"], preview["schedules"])
+        self.assertEqual(committed["allocation_explanation"], preview["allocation_explanation"])
+        explanation = preview["allocation_explanation"]
+        self.assertEqual(explanation["kind"], "reassessment")
+        self.assertEqual(sum(t["after_minutes"] for t in explanation["topics"]), explanation["after_total_minutes"])
+        self.assertTrue(all(t["after_minutes"] - t["before_minutes"] == t["delta_minutes"] for t in explanation["topics"]))
         self.assertEqual(committed["availability_snapshot"], preview["availability_snapshot"])
         self.assertEqual({r.schedule_id: r for r in self.store.snapshot(self.plan).entries},
                          {r.schedule_id: r for r in parse_schedule_rows(preview["schedules"])})

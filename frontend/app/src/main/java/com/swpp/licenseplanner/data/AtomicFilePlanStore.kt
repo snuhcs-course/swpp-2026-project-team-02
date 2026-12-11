@@ -16,7 +16,28 @@ object AtomicFilePlanStore {
         val bytes: PlanBytes = AtomicFileBytes(AtomicFile(File(dir, PlanStorageScope.fileName(scope))))
         val earlier = PlanStorageScope.predecessor(scope)
             ?.let { old -> CarriedPlanBytes(bytes, AtomicFileBytes(AtomicFile(File(dir, PlanStorageScope.fileName(old)))), old, scope) }
-        return BytesPlanStore(earlier ?: bytes, scope)
+        val delegate = BytesPlanStore(earlier ?: bytes, scope)
+        return object : LocalPlanStore {
+            override suspend fun load() = delegate.load()
+            override suspend fun save(snapshot: PlanSnapshot): Boolean = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable + kotlinx.coroutines.Dispatchers.IO) {
+                val change = snapshot.newSessionReminder
+                val preferences = StudyReminderPreferences(context)
+                val previous = preferences.load()
+                // Install the chosen setting before scheduling the new row: explicit 'none' must
+                // never briefly schedule the default alarm. A failed plan write restores this key.
+                if (change != null && !preferences.save(change.applyTo(previous))) return@withContext false
+                fun rollbackReminder() {
+                    if (change == null) return
+                    val key = com.swpp.licenseplanner.domain.reminderKey(change.ordinal, change.scheduleId)
+                    val rollback = com.swpp.licenseplanner.domain.NewSessionReminder(change.ordinal, change.scheduleId, previous.overrides[key])
+                    preferences.save(rollback.applyTo(preferences.load()))
+                }
+                val saved = try { delegate.save(snapshot) } catch (error: Exception) { rollbackReminder(); throw error }
+                if (!saved) rollbackReminder()
+                if (saved) StudyReminderController.refresh(context.applicationContext)
+                saved
+            }
+        }
     }
 
     internal class AtomicFileBytes(private val file: AtomicFile) : PlanBytes {

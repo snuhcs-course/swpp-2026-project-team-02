@@ -41,7 +41,8 @@ class LiveRemainingStudyRepository(
                 val parsed = runCatching { ApiJson.decodeFromString(RemainingStudyResponse.serializer(), outcome.body) }.getOrNull()
                     ?: return AdjustmentOutcome.Failure(ApiError.InvalidResponse("남은 공부 응답을 읽을 수 없어요."))
                 val response = StudyPlanResponse(parsed.schedules, parsed.scheduleCsv, parsed.agentSummary,
-                    parsed.scheduleCsvFile, parsed.availabilitySnapshot)
+                    parsed.scheduleCsvFile, parsed.availabilitySnapshot,
+                    allocationExplanation = parsed.allocationExplanation?.takeIf { it.validFor(parsed.schedules, source.current.schedules) })
                 val problem = if (parsed.action != "replanned_remaining") "unexpected remaining action" else remainingResponseProblem(input, response)
                 if (problem == null) AdjustmentOutcome.Success(response) else AdjustmentOutcome.Failure(ApiError.InvalidResponse(problem))
             }

@@ -103,7 +103,10 @@ data class StudyPlanResponse(
     @SerialName("schedule_csv_file") val scheduleCsvFile: String? = null,
     @SerialName("availability_snapshot") val availabilitySnapshot: AvailabilitySnapshot? = null,
     @SerialName("time_adjustment") val reassessmentTimeAdjustment: ReassessmentTimeAdjustment? = null,
-)
+    @SerialName("allocation_explanation") val allocationExplanation: AllocationExplanation? = null,
+) {
+    val commentSummary: String? get() = allocationComment(agentSummary, allocationExplanation, schedules)
+}
 
 /**
  * `POST /schedules/adjust` request: the selected plan's server file,
@@ -135,6 +138,7 @@ data class ScheduleAdjustmentResponse(
     @SerialName("agent_summary") val agentSummary: String? = null,
     @SerialName("schedule_csv_file") val scheduleCsvFile: String? = null,
     @SerialName("availability_snapshot") val availabilitySnapshot: AvailabilitySnapshot? = null,
+    @SerialName("allocation_explanation") val allocationExplanation: AllocationExplanation? = null,
 )
 
 @Serializable
@@ -168,6 +172,7 @@ data class RemainingStudyResponse(
     @SerialName("schedule_csv_file") val scheduleCsvFile: String,
     @SerialName("availability_snapshot") val availabilitySnapshot: AvailabilitySnapshot,
     @SerialName("agent_summary") val agentSummary: String? = null,
+    @SerialName("allocation_explanation") val allocationExplanation: AllocationExplanation? = null,
 )
 
 /**
@@ -237,6 +242,7 @@ data class ReassessmentResponse(
     @SerialName("agent_summary") val agentSummary: String? = null,
     @SerialName("preview_token") val previewToken: String? = null,
     @SerialName("time_adjustment") val timeAdjustment: ReassessmentTimeAdjustment? = null,
+    @SerialName("allocation_explanation") val allocationExplanation: AllocationExplanation? = null,
 )
 
 @Serializable

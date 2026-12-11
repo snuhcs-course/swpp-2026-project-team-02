@@ -96,14 +96,10 @@ internal fun CalendarPlanDrawer(
                 verticalAlignment = Alignment.CenterVertically) {
                 Text("계획 목록", Modifier.weight(1f), fontSize = UiMetrics.ToolbarTitle, fontWeight = FontWeight.Medium,
                     color = UiColors.Ink)
+                ContextHelpButton(ContextHelpTopic.PLAN_LIST)
                 IconButton(onClick = { close(onSettings) }, modifier = Modifier.size(44.dp)
                     .semantics { contentDescription = "설정" }) {
                     CalendarIconGlyph(CalendarIcon.Settings)
-                }
-                Spacer(Modifier.width(8.dp))
-                Box(Modifier.size(44.dp).clip(CircleShape).clickable { close() }
-                    .semantics { contentDescription = "계획 목록 닫기" }, contentAlignment = Alignment.Center) {
-                    CalendarIconGlyph(CalendarIcon.Close)
                 }
             }
             LazyColumn(contentPadding = PaddingValues(start = UiMetrics.PageInset, end = UiMetrics.PageInset, bottom = 30.dp)) {

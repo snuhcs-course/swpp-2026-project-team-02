@@ -74,3 +74,15 @@ internal fun calendarLanes(entries: List<Pair<LocalDateTime, LocalDateTime>>): L
     finishGroup()
     return result
 }
+
+/** Focus ordinary timeline navigation on the earliest visible timed event, with an hour of context. */
+internal fun calendarInitialTimeMinute(range: ClosedRange<LocalDate>, entries: List<CalendarEntry>, now: LocalDateTime): Int {
+    val firstMinute = entries.asSequence().filter { !it.allDay }.flatMap { entry ->
+        generateSequence(range.start) { it.plusDays(1).takeIf { day -> day <= range.endInclusive } }
+            .filter(entry::covers).map { day ->
+                if (entry.start.toLocalDate() < day) 0 else entry.start.hour * 60 + entry.start.minute
+            }
+    }.minOrNull()
+    if (firstMinute != null) return (firstMinute - 60).coerceAtLeast(0)
+    return if (now.toLocalDate() in range) (now.hour * 60 + now.minute - 60).coerceAtLeast(0) else 9 * 60
+}

@@ -548,6 +548,8 @@ class PlanFormViewModel(
      */
     private val _inputEditSource = MutableStateFlow<Int?>(null)
     val inputEditSource: StateFlow<Int?> = _inputEditSource.asStateFlow()
+    private val _restoredInputAnswers = MutableStateFlow(false)
+    val restoredInputAnswers: StateFlow<Boolean> = _restoredInputAnswers.asStateFlow()
 
     private val _remainingStudy = MutableStateFlow<RemainingStudyState?>(null)
     val remainingStudy: StateFlow<RemainingStudyState?> = _remainingStudy.asStateFlow()
@@ -901,6 +903,7 @@ class PlanFormViewModel(
             else it.copy(certificationId = id, questions = emptyList(), attempt = null, answers = emptyMap())
         }
         if (_form.value.certificationId != before) {
+            _restoredInputAnswers.value = false
             _questionLoad.value = QuestionLoadState.Idle
             _questionIndex.value = 0
             checkpointQuestion = 0
@@ -1254,6 +1257,7 @@ class PlanFormViewModel(
             if (_form.value.certificationId != certificationId) return@launch
             when (outcome) {
                 is QuestionOutcome.Loaded -> {
+                    _restoredInputAnswers.value = false
                     _form.update { it.copy(questions = outcome.questions, attempt = outcome.attempt, answers = emptyMap()) }
                     _questionLoad.value = QuestionLoadState.Loaded
                     _questionIndex.value = 0
@@ -2075,7 +2079,7 @@ class PlanFormViewModel(
             when (outcome) {
                 is ReassessmentOutcome.Committed -> {
                     updatePlan(ordinal) {
-                        val adopted = it.withRows(outcome.response)
+                        val adopted = it.withAppliedRows(outcome.response)
                         adopted.copy(recovery = PlanRecovery.Ready, recoveryScheduleId = null)
                     }
                     if (_adjustment.value.planOrdinal == ordinal) _adjustment.value = AdjustmentSelection(planOrdinal = ordinal)
@@ -2156,7 +2160,7 @@ class PlanFormViewModel(
             } else received
             when (outcome) {
                 is AdjustmentOutcome.Success -> {
-                    updatePlan(ordinal) { it.withRows(outcome.response).copy(recovery = PlanRecovery.Ready, recoveryScheduleId = null) }
+                    updatePlan(ordinal) { it.withAppliedRows(outcome.response).copy(recovery = PlanRecovery.Ready, recoveryScheduleId = null) }
                     if (_adjustment.value.planOrdinal == ordinal) _adjustment.value = AdjustmentSelection(planOrdinal = ordinal)
                     pendingAdjustment = null
                     acceptedManualReview = null
@@ -2250,8 +2254,8 @@ class PlanFormViewModel(
             val saveOrder = if (requireConflictFree) commitOrder.mapNotNull(originals::get) else live + originals.values.filter { it.isDemo }
             for (source in saveOrder) {
                 if (source.isDemo) {
-                    updatePlan(source.ordinal) { it.withRows(it.current.copy(schedules = candidates.getValue(source.ordinal).current.schedules,
-                        scheduleCsv = "", agentSummary = null)) }
+                    updatePlan(source.ordinal) { it.withAppliedRows(it.current.copy(schedules = candidates.getValue(source.ordinal).current.schedules,
+                        scheduleCsv = "", agentSummary = null, allocationExplanation = null)) }
                     accepted++
                     continue
                 }
@@ -2273,7 +2277,7 @@ class PlanFormViewModel(
                 when (val result = planEditRepository.moveSessions(source, edits.filter { it.ordinal == source.ordinal },
                     confirmOutside = acceptWarnings, confirmExternal = acceptWarnings, busy = phone + otherBusy)) {
                     is PlanEditOutcome.Success -> {
-                        updatePlan(source.ordinal) { it.withRows(result.value).copy(recovery = PlanRecovery.Ready, recoveryScheduleId = null) }
+                        updatePlan(source.ordinal) { it.withAppliedRows(result.value).copy(recovery = PlanRecovery.Ready, recoveryScheduleId = null) }
                         accepted++
                     }
                     is PlanEditOutcome.Failure -> {
@@ -2477,9 +2481,10 @@ class PlanFormViewModel(
         val exam = WireDateTime.parseOrNull(original.examDate) ?: return CalendarAutoFix.Unavailable
         val preparation = WireDateTime.parseOrNull(original.preparationStart) ?: return CalendarAutoFix.Unavailable
         val now = currentMinute()
-        // A reported session stays on its own date, which can be past, so its phone events are read from the day before.
+        // A reported historical session stays on its own date; today's reported sessions may also use future dates.
         val ownDate = plan.checkInFor(scheduleId)?.let {
             PlanGrouping.sessions(plan.current.schedules).firstOrNull { session -> session.scheduleId == scheduleId }?.start?.toLocalDate()
+                ?.takeIf { date -> date < now.toLocalDate() }
         }
         val readFrom = ownDate?.let { minOf(now.toLocalDate(), it.minusDays(1)) } ?: now.toLocalDate()
         // Never prompts: without access the phone calendar is simply not considered.
@@ -2586,17 +2591,24 @@ class PlanFormViewModel(
 
     /** What replacing [ordinal]'s weekly study times with [weekly] would do, or why it cannot be done. */
     fun studyTimeImpact(ordinal: Int, weekly: WeekWindows): StudyTimeImpact {
+        val current = plan(ordinal)?.let { AvailabilityWire.context(it.original) }
+            ?: return StudyTimeImpact.Invalid("공부 시간을 읽을 수 없어요.")
+        return studyTimeImpact(ordinal, StudyAvailability(weekly, current.overrides))
+    }
+
+    /** Judges the complete edited preference, including week-specific additions and rest. */
+    fun studyTimeImpact(ordinal: Int, availability: StudyAvailability): StudyTimeImpact {
         val plan = plan(ordinal) ?: return StudyTimeImpact.Invalid("계획을 찾을 수 없어요.")
         val current = AvailabilityWire.context(plan.original) ?: return StudyTimeImpact.Invalid("공부 시간을 읽을 수 없어요.")
-        val week = weekly.mapValues { (_, windows) -> windows.sortedWith(compareBy({ it.start }, { it.durationMinutes })) }
+        fun canonical(week: WeekWindows) = week.mapValues { (_, windows) -> windows.sortedWith(compareBy({ it.start }, { it.durationMinutes })) }
             .filterValues { it.isNotEmpty() }
-        val next = StudyAvailability(week, current.overrides)
+        val next = StudyAvailability(canonical(availability.base), availability.overrides.mapValues { canonical(it.value) })
         return when {
             plan.isDemo -> StudyTimeImpact.Invalid("데모 계획에서는 공부 시간을 바꿀 수 없어요.")
             !plan.canAdjust -> StudyTimeImpact.Invalid("계획을 다시 불러온 뒤 바꿀 수 있어요.")
-            week.isEmpty() -> StudyTimeImpact.Invalid("공부 시간을 한 곳 이상 넣어 주세요.")
-            StudyAvailability(week).firstOverlap() != null -> StudyTimeImpact.Invalid("겹치는 공부 시간이 있어요. 시간을 조정해 주세요.")
-            next.firstOverlap() != null -> StudyTimeImpact.Invalid("따로 정한 주의 공부 시간과 겹쳐요. 그 주의 시간은 여기서 바꿀 수 없어요. 시간을 조정해 주세요.")
+            !next.hasWindows() -> StudyTimeImpact.Invalid("공부 시간을 한 곳 이상 넣어 주세요.")
+            AvailabilityWire.context(AvailabilityWire.week(next.base), AvailabilityWire.overrides(next.overrides)) == null ->
+                StudyTimeImpact.Invalid("겹치거나 올바르지 않은 공부 시간이 있어요. 시간을 조정해 주세요.")
             next == current -> StudyTimeImpact.Unchanged
             else -> StudyTimeSplit.sources(plan, next, currentMinute())
                 ?.let { StudyTimeImpact.Ready(next, it) } ?: StudyTimeImpact.Invalid(UNREADABLE_REPORT)
@@ -2604,12 +2616,17 @@ class PlanFormViewModel(
     }
 
     /**
-     * Replaces [ordinal]'s weekly study times, keeping its per-week replacements. With no session
+     * Replaces [ordinal]'s study times. With no session
      * that stops fitting they are saved at once; otherwise those sessions are first placed again
      * under the new times, as an unsaved preview.
      */
     fun startStudyTimeChange(ordinal: Int, weekly: WeekWindows): Boolean {
-        val impact = studyTimeImpact(ordinal, weekly) as? StudyTimeImpact.Ready ?: return false
+        val current = plan(ordinal)?.let { AvailabilityWire.context(it.original) } ?: return false
+        return startStudyTimeChange(ordinal, StudyAvailability(weekly, current.overrides))
+    }
+
+    fun startStudyTimeChange(ordinal: Int, availability: StudyAvailability): Boolean {
+        val impact = studyTimeImpact(ordinal, availability) as? StudyTimeImpact.Ready ?: return false
         if (busy || !storageReady || _examChange.value.let { it is ExamChangeState.Loading || it is ExamChangeState.Saving }) return false
         val plan = plan(ordinal) ?: return false
         val exam = WireDateTime.parseOrNull(plan.original.examDate) ?: return false
@@ -2683,8 +2700,8 @@ class PlanFormViewModel(
             }
             _examChange.value = ExamChangeState.Saving(plan.ordinal, preview.examDate, preview, preview.kind)
             viewModelScope.launch {
-                updatePlan(plan.ordinal) { it.withRows(it.current.copy(schedules = preview.preview.rows,
-                    scheduleCsv = "", agentSummary = null)) }
+                updatePlan(plan.ordinal) { it.withAppliedRows(it.current.copy(schedules = preview.preview.rows,
+                    scheduleCsv = "", agentSummary = null, allocationExplanation = null)) }
                 if (!commit(_plans.value)) {
                     finishTask(TrackedTask.RemainingStudy, TaskResult.Failure, TaskReason.LocalStorage)
                     _examChange.value = ExamChangeState.Failed(plan.ordinal, preview.examDate, "이 기기에 저장하지 못했어요. 다시 저장해 주세요.", preview.kind)
@@ -2755,8 +2772,8 @@ class PlanFormViewModel(
         viewModelScope.launch {
             if (plan.isDemo) {
                 updatePlan(ordinal) { source ->
-                    val updated = preview?.let { source.withRows(source.current.copy(schedules = it.preview.rows,
-                        scheduleCsv = "", agentSummary = null)) } ?: source
+                    val updated = preview?.let { source.withAppliedRows(source.current.copy(schedules = it.preview.rows,
+                        scheduleCsv = "", agentSummary = null, allocationExplanation = null)) } ?: source
                     updated.copy(original = if (wire == null) updated.original else updated.original.copy(examDate = wire))
                 }
                 val saved = commit(_plans.value)
@@ -2788,7 +2805,7 @@ class PlanFormViewModel(
             when (val outcome = applied) {
                 is PlanEditOutcome.Success -> {
                     updatePlan(ordinal) {
-                        it.withRows(outcome.value).copy(
+                        it.withAppliedRows(outcome.value).copy(
                             original = when {
                                 availability != null -> it.original.withWindows(availability)
                                 wire != null -> it.original.copy(examDate = wire)
@@ -2981,9 +2998,9 @@ class PlanFormViewModel(
                     if (plan.isDemo) {
                         // Undo only hid the row; after its deadline, save this demo edit locally.
                         updatePlan(pending.ordinal) { current ->
-                            current.withRows(current.current.copy(
+                            current.withAppliedRows(current.current.copy(
                                 schedules = current.current.schedules.filterNot { it.scheduleId == pending.scheduleId },
-                                scheduleCsv = "", agentSummary = null), setOf(pending.scheduleId))
+                                scheduleCsv = "", agentSummary = null, allocationExplanation = null), setOf(pending.scheduleId))
                         }
                         if (commit(_plans.value)) SessionEditResult.Saved
                         else SessionEditResult.Failed("이 기기에 저장하지 못했어요. 다시 저장하기를 눌러주세요.")
@@ -3002,14 +3019,16 @@ class PlanFormViewModel(
     fun addSession(draft: SessionDraft, confirmOutside: Boolean = false, confirmOverlap: Boolean = false): Boolean {
         val plan = plan(draft.ordinal)?.takeIf { it.canAdjust } ?: return false
         if (plan.isDemo && draft.followUpSource != null) return false
+        if (draft.reminderMinutes != null && draft.reminderMinutes !in com.swpp.licenseplanner.domain.REMINDER_MINUTES) return false
         if (!storageReady || busy || _sessionAdd.value is SessionAddState.Sending || !draft.end.isAfter(draft.start) ||
             draft.topic.isBlank()) return false
         _sessionAdd.value = SessionAddState.Sending(draft)
         viewModelScope.launch {
             val id = "study-${com.swpp.licenseplanner.data.highestReservedStudyId(plan) + 1}"
             val addition = com.swpp.licenseplanner.data.PlanEditPlacement(id, id, draft.start, draft.end, draft.topic.trim())
-            val result = if (plan.isDemo) addDemoSession(plan, addition, confirmOutside, confirmOverlap)
-                else sendSessionEdit(draft.ordinal, listOf(addition), emptyList(), confirmOutside, confirmOverlap, draft.followUpSource)
+            val reminder = com.swpp.licenseplanner.domain.NewSessionReminder(draft.ordinal, id, draft.reminderMinutes)
+            val result = if (plan.isDemo) addDemoSession(plan, addition, confirmOutside, confirmOverlap, reminder)
+                else sendSessionEdit(draft.ordinal, listOf(addition), emptyList(), confirmOutside, confirmOverlap, draft.followUpSource, reminder)
             _sessionAdd.value = when (result) {
                 SessionEditResult.Saved -> SessionAddState.Done(draft.ordinal, id, draft.start)
                 is SessionEditResult.Consent -> SessionAddState.NeedsConsent(draft,
@@ -3022,7 +3041,7 @@ class PlanFormViewModel(
 
     /** UI-only demo additions never enter the server edit/revision/recovery flow. */
     private suspend fun addDemoSession(plan: SessionPlan, addition: com.swpp.licenseplanner.data.PlanEditPlacement,
-        confirmOutside: Boolean, confirmOverlap: Boolean): SessionEditResult {
+        confirmOutside: Boolean, confirmOverlap: Boolean, reminder: com.swpp.licenseplanner.domain.NewSessionReminder): SessionEditResult {
         val row = com.swpp.licenseplanner.data.model.ScheduleRow(addition.scheduleId,
             WireDateTime.format(addition.start), WireDateTime.format(addition.end), addition.topic)
         val checked = com.swpp.licenseplanner.domain.DemoScheduleAdjuster.moveManually(plan.original,
@@ -3042,9 +3061,9 @@ class PlanFormViewModel(
                         .any { it.start < addition.end && addition.start < it.end }) {
                     return SessionEditResult.Consent(false, true, "휴대폰 캘린더나 다른 계획의 일정과 겹쳐요. 그래도 추가할까요?")
                 }
-                updatePlan(plan.ordinal) { it.withRows(it.current.copy(schedules = checked.schedules,
-                    scheduleCsv = checked.csv, agentSummary = null)) }
-                return if (commit(_plans.value)) SessionEditResult.Saved
+                updatePlan(plan.ordinal) { it.withAppliedRows(it.current.copy(schedules = checked.schedules,
+                    scheduleCsv = checked.csv, agentSummary = null, allocationExplanation = null)) }
+                return if (commit(_plans.value, newSessionReminder = reminder)) SessionEditResult.Saved
                     else SessionEditResult.Failed("이 기기에 저장하지 못했어요. 다시 저장하기를 눌러주세요.")
             }
         }
@@ -3092,6 +3111,7 @@ class PlanFormViewModel(
     private suspend fun sendSessionEdit(
         ordinal: Int, additions: List<com.swpp.licenseplanner.data.PlanEditPlacement>, deletions: List<String>,
         confirmOutside: Boolean, confirmOverlap: Boolean, followUpSource: String? = null,
+        reminder: com.swpp.licenseplanner.domain.NewSessionReminder? = null,
     ): SessionEditResult {
         val plan = plan(ordinal) ?: return SessionEditResult.Failed("계획을 찾을 수 없어요.")
         val attempt = startTask(TrackedTask.SessionEdit)
@@ -3110,11 +3130,12 @@ class PlanFormViewModel(
         val busyTimes = if (additions.isEmpty()) emptyList() else examChangeBusy(ordinal, now, until)
         return when (val outcome = planEditRepository.editSessions(plan, additions, deletions, confirmOutside, confirmOverlap, busyTimes)) {
             is PlanEditOutcome.Success -> {
-                updatePlan(ordinal) { it.withRows(outcome.value, deletions.toSet()).copy(recovery = PlanRecovery.Ready, recoveryScheduleId = null) }
+                updatePlan(ordinal) { it.withAppliedRows(outcome.value, deletions.toSet()).copy(recovery = PlanRecovery.Ready, recoveryScheduleId = null) }
                 if (_adjustment.value.planOrdinal == ordinal) _adjustment.value = AdjustmentSelection(planOrdinal = ordinal)
                 pendingAdjustment = null
                 acceptedManualReview = null
-                write(PendingLocalWrite(PlanSnapshot(_plans.value, creationDraft = _committedDraft.value, nextOrdinal = nextOrdinal)))
+                write(PendingLocalWrite(PlanSnapshot(_plans.value, creationDraft = _committedDraft.value, nextOrdinal = nextOrdinal,
+                    newSessionReminder = reminder)))
                 finishTask(attempt, TaskResult.Success)
                 SessionEditResult.Saved
             }
@@ -3432,7 +3453,7 @@ class PlanFormViewModel(
                         return@launch
                     }
                     updatePlan(ordinal) {
-                        val reloaded = it.withRows(it.current.copy(schedules = outcome.schedules, scheduleCsv = "", agentSummary = null)).copy(
+                        val reloaded = it.withAppliedRows(it.current.copy(schedules = outcome.schedules, scheduleCsv = "", agentSummary = null, allocationExplanation = null)).copy(
                             recovery = PlanRecovery.Ready,
                             recoveryScheduleId = null,
                             uncertainContextEdit = false,
@@ -3904,6 +3925,10 @@ class PlanFormViewModel(
         _planDeletion.value = PlanDeletion(ordinal, PlanDeletionStatus.Deleted)
     }
 
+    /** Only confirmed results and verified reloads adopt rows; previews retain their reports. */
+    private fun SessionPlan.withAppliedRows(response: StudyPlanResponse, deleted: Set<String> = emptySet()): SessionPlan =
+        withMovedRows(response, currentMinute().toLocalDate(), deleted)
+
     /**
      * Changes only the entry [ordinal]; every other plan stays as it is. A legacy minutes report whose
      * row the change shows again becomes a percent report in the same update.
@@ -3956,7 +3981,7 @@ class PlanFormViewModel(
             when (outcome) {
                 is AdjustmentOutcome.Success -> {
                     // Replace only the captured plan; keep its ordinal, identity and creation request.
-                    updatePlan(ordinal) { it.withRows(outcome.response.copy(scheduleCsvFile = it.current.scheduleCsvFile)) }
+                    updatePlan(ordinal) { it.withAppliedRows(outcome.response.copy(scheduleCsvFile = it.current.scheduleCsvFile)) }
                     if (_keepFeedback.value?.let { it.ordinal == ordinal && it.scheduleId == input.scheduleId } == true) {
                         _keepFeedback.value = null
                     }
@@ -4134,13 +4159,38 @@ class PlanFormViewModel(
      */
     fun creationExitNeedsDecision(): Boolean = _form.value.hasInputBeyondDefaults(today)
 
-    /**
-     * Records that the held inputs, which produced the shown plan [ordinal], are reopened to make a
-     * new plan. Returns false, recording nothing, unless [ordinal] is that generated plan.
-     */
+    /** Copying inputs does not edit the source plan, require its server identity or require a recent generation. */
+    fun inputEditBlockReason(ordinal: Int): String? = when {
+        plan(ordinal) == null -> "계획을 찾을 수 없어요."
+        !canDecideDraft() || _examChange.value.let { it is ExamChangeState.Loading || it is ExamChangeState.Saving } ->
+            "진행 중인 작업을 마치고 저장한 뒤 사용할 수 있어요."
+        com.swpp.licenseplanner.data.savedPlanInputs(plan(ordinal)!!.original) == null -> "저장된 입력을 읽을 수 없어요."
+        else -> null
+    }
+
+    /** Restore this saved plan's inputs into a separate creation, without writing plans or records. */
     fun startInputEdit(ordinal: Int): Boolean {
-        if (_generatedPlan.value != ordinal) return false
+        if (inputEditBlockReason(ordinal) != null) return false
+        val restored = com.swpp.licenseplanner.data.savedPlanInputs(plan(ordinal)!!.original) ?: return false
+        abandonTask(TrackedTask.Assessment)
+        abandonTask(TrackedTask.Availability)
+        clearCreationResults()
+        _form.value = restored
+        _questionLoad.value = if (restored.questions.isEmpty()) QuestionLoadState.Idle else QuestionLoadState.Loaded
+        _questionIndex.value = 0
+        checkpointQuestion = 0
+        _creationStep.value = when {
+            restored.level == null -> CreationStep.LEVEL
+            !restored.allAnswered -> CreationStep.QUESTIONS
+            restored.datesError != null || restored.examDate?.isAfter(currentDate()) != true -> CreationStep.DATES
+            else -> CreationStep.AVAILABILITY
+        }
+        _availabilityWeek.value = restored.studyWeeks.firstOrNull { it >= StudyAvailability.mondayOf(currentDate()) }
+            ?: restored.studyWeeks.lastOrNull()
+        _calendarRead.value = if (restored.busySchedules.isEmpty()) CalendarReadState.Idle
+            else CalendarReadState.Loaded(restored.busySchedules.size, 0, 0)
         _inputEditSource.value = ordinal
+        _restoredInputAnswers.value = restored.questions.isNotEmpty()
         return true
     }
 
@@ -4270,6 +4320,7 @@ class PlanFormViewModel(
         _generation.value = GenerationState.Idle
         _generatedPlan.value = null
         _inputEditSource.value = null
+        _restoredInputAnswers.value = false
         calendarReadId += 1
     }
 
@@ -4308,7 +4359,8 @@ class PlanFormViewModel(
         keep: KeepFeedback? = null,
         attempt: TaskTelemetry.Attempt? = null,
         completion: CalendarSuccess? = null,
-    ): Boolean = write(PendingLocalWrite(PlanSnapshot(plans, inFlightAdjustment, _committedDraft.value, nextOrdinal),
+        newSessionReminder: com.swpp.licenseplanner.domain.NewSessionReminder? = null,
+    ): Boolean = write(PendingLocalWrite(PlanSnapshot(plans, inFlightAdjustment, _committedDraft.value, nextOrdinal, newSessionReminder),
         checkIn = checkIn, move = move, keep = keep, attempts = listOfNotNull(attempt), completion = completion))
 
     private suspend fun completeCreation(snapshot: PlanSnapshot, attempt: TaskTelemetry.Attempt?): Boolean =
@@ -4580,6 +4632,7 @@ data class PendingSessionDeletion(val ordinal: Int, val scheduleId: String, val 
 data class SessionDraft(
     val ordinal: Int, val topic: String, val start: LocalDateTime, val end: LocalDateTime,
     val followUpSource: String? = null,
+    val reminderMinutes: Int? = null,
 )
 
 sealed interface SessionAddState {

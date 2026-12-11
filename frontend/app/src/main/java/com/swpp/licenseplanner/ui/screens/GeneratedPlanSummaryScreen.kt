@@ -56,10 +56,10 @@ internal fun GeneratedPlanSummaryScreen(plan: SessionPlan, onBack: () -> Unit, o
         "%04d.%02d.%02d".format(it.year, it.monthValue, it.dayOfMonth)
     } ?: "—"
 
-    CreationFrame(stage = CreationStage.Schedule, toolbarTitle = "학습 계획 생성하기",
+    CreationFrame(stage = CreationStage.Schedule, helpTopic = ContextHelpTopic.PLAN_SUMMARY, toolbarTitle = "학습 계획 생성하기",
         stageLabels = listOf("선호 시간 설정", "학습 계획 요약", "일정 미리보기"), stageIndex = 1, title = plan.displayName,
         description = null, onBack = requestBack, scrollState = scrollState,
-        aboveAction = { AgentCommentButton(plan.current.agentSummary, enabled = !deleting) }, navigationEnabled = !deleting,
+        aboveAction = { AgentCommentButton(plan.current.commentSummary, enabled = !deleting) }, navigationEnabled = !deleting,
         action = CreationAction("일정 미리보기", intent = ButtonIntent.Preview, enabled = !deleting, onClick = onPreview, secondary = "이전 단계" to requestBack, secondaryEnabled = !deleting,
             note = null)) {
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {

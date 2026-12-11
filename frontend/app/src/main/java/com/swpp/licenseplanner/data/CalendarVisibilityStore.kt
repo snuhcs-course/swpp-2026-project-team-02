@@ -6,14 +6,14 @@ import java.io.File
 import kotlinx.serialization.json.Json
 
 /** Display choices live separately from the plan snapshot and use the same storage scope. */
-class CalendarVisibilityStore internal constructor(private val bytes: PlanBytes) {
+class CalendarVisibilityStore internal constructor(private val bytes: PlanBytes, private val onSaved: () -> Unit = {}) {
     internal fun load(): Set<Int> = runCatching {
         val saved = bytes.read()?.decodeToString() ?: return emptySet()
         Json.decodeFromString<Set<Int>>(saved).takeIf { hidden -> hidden.all { it > 0 } }.orEmpty()
     }.getOrDefault(emptySet())
 
     internal fun save(hidden: Set<Int>) {
-        runCatching { bytes.write(Json.encodeToString(hidden.sorted()).encodeToByteArray()) }
+        runCatching { bytes.write(Json.encodeToString(hidden.sorted()).encodeToByteArray()) }.onSuccess { onSaved() }
     }
 
     companion object {
@@ -27,7 +27,7 @@ class CalendarVisibilityStore internal constructor(private val bytes: PlanBytes)
             return CalendarVisibilityStore(if (earlier == null) current else object : PlanBytes {
                 override fun read(): ByteArray? = current.read() ?: runCatching { earlier.read() }.getOrNull()
                 override fun write(bytes: ByteArray) = current.write(bytes)
-            })
+            }, onSaved = { StudyReminderController.requestRefresh(context) })
         }
     }
 }

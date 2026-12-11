@@ -153,7 +153,7 @@ private fun ReassessmentRowView(row: ReassessmentRow, onOpen: () -> Unit) {
 internal fun ReassessmentHistoryScreen(plan: SessionPlan, onOpenRecord: (Int) -> Unit, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     val rows = reassessmentRows(plan.reassessments, plan.isDemo)
-    DetailPage("전체 진단 기록", onBack) {
+    DetailPage("전체 진단 기록", onBack, helpTopic = ContextHelpTopic.HISTORY) {
         Text(plan.displayName, Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp), fontSize = 12.sp, color = Color(0xFF777777))
         Text(if (rows.isEmpty()) REASSESSMENT_HISTORY_EMPTY else "총 ${rows.size}회 · 기록을 누르면 그날의 결과를 볼 수 있어요.",
             Modifier.padding(start = 8.dp, end = 8.dp, bottom = 14.dp), fontSize = 11.sp, lineHeight = 20.sp, color = HistoryGray)
@@ -175,7 +175,7 @@ internal fun ReassessmentHistoryScreen(plan: SessionPlan, onOpenRecord: (Int) ->
 internal fun ReassessmentRecordScreen(plan: SessionPlan, index: Int, record: ReassessmentRecord, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     val title = reassessmentTitle(index)
-    DetailPage(title, onBack) {
+    DetailPage(title, onBack, helpTopic = ContextHelpTopic.HISTORY) {
         Row(Modifier.padding(start = 8.dp, end = 8.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Text(plan.displayName, fontSize = 12.sp, color = Color(0xFF777777))

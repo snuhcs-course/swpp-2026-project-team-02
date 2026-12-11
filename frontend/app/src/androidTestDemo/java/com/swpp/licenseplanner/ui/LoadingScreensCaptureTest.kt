@@ -49,6 +49,205 @@ class LoadingScreensCaptureTest {
     private val compose = CaptureHost()
     @After fun close() { compose.close() }
 
+    @Test fun settingsCardsUseTheSameActionSizeAndReminderOpensWithoutSaving() {
+        var refreshes = 0
+        var resets = 0
+        compose.setContent { LicensePlannerTheme {
+            CalendarSettingsScreen(CalendarDisplay.Ready(com.swpp.licenseplanner.data.CalendarReadWindow(today, today.plusDays(7)), emptyList()),
+                onBack = {}, onRefresh = { refreshes++ }, onPermissions = {}, onResetColors = { resets++ })
+        } }
+        val sync = compose.onNodeWithText("캘린더 동기화").buttonBounds()
+        compose.onNodeWithText("캘린더 동기화").performClick()
+        check(refreshes == 1)
+        compose.scrollToAction("기본 학습 일정 알람 설정")
+        val reminder = compose.onNodeWithText("기본 학습 일정 알람 설정").buttonBounds()
+        check(kotlin.math.abs(sync.left - reminder.left) <= 2 && kotlin.math.abs(sync.right - reminder.right) <= 2 &&
+            kotlin.math.abs(sync.height() - reminder.height()) <= 2) { "Settings action bounds: $sync, $reminder" }
+        capture("settings-unified-calendar-and-reminder-cards")
+        val prefs = com.swpp.licenseplanner.data.StudyReminderPreferences(InstrumentationRegistry.getInstrumentation().targetContext)
+        val before = prefs.load()
+        compose.onNodeWithText("기본 학습 일정 알람 설정").performClick()
+        compose.onNodeWithText("닫기").performClick()
+        check(prefs.load() == before)
+        val colorLabel = com.swpp.licenseplanner.ui.theme.ScheduleColor.entries.first().label + " 색상 변경"
+        compose.scrollToAction(colorLabel)
+        val color = compose.onNodeWithText(colorLabel).buttonBounds()
+        check(kotlin.math.abs(sync.left - color.left) <= 2 && kotlin.math.abs(sync.right - color.right) <= 2 &&
+            kotlin.math.abs(sync.height() - color.height()) <= 2) { "Settings action bounds: $sync, $color" }
+        capture("settings-unified-color-card")
+        compose.scrollToAction("기본값으로")
+        compose.onNodeWithText("기본값으로").performClick()
+        check(resets == 1)
+    }
+
+    @Test fun savedPlanCopyButtonSurvivesClearedCreationInputsAndOpensStoredAnswers() {
+        val certification = request.certificationId
+        val originalRequest = request.copy(
+            selfAssessment = requireNotNull(Certifications.selfAssessment(certification, CurrentLevel.BEGINNER)),
+            assessmentResults = AssessmentResults(certification, listOf(AssessmentResult(2, "저장된 진단 문항",
+                mapOf("A" to "가", "B" to "나", "UNKNOWN" to "모르겠음"), "B", "B", true, 1.0))))
+        val source = SessionPlan.register(1, originalRequest, plan.current.copy(scheduleCsvFile = "plans/copied-source.csv"), false)
+            .copy(name = "복원 대상 계획", checkIns = mapOf("study-1" to StudyCheckIn(StudyCheckInStatus.Partly, 37)))
+        var saved = com.swpp.licenseplanner.data.PlanSnapshot(listOf(source), nextOrdinal = 2)
+        val store = object : com.swpp.licenseplanner.data.LocalPlanStore {
+            override suspend fun load() = com.swpp.licenseplanner.data.PlanStoreLoad.Loaded(saved)
+            override suspend fun save(snapshot: com.swpp.licenseplanner.data.PlanSnapshot): Boolean { saved = snapshot; return true }
+        }
+        var model: PlanFormViewModel? = null
+        compose.setContent { LicensePlannerTheme {
+            val vm = remember { PlanFormViewModel(
+                object : com.swpp.licenseplanner.data.QuestionRepository {
+                    override suspend fun load(certificationId: String): com.swpp.licenseplanner.data.QuestionOutcome = error("saved answers must be restored locally")
+                }, object : com.swpp.licenseplanner.data.PlanningRepository {
+                    override suspend fun generate(request: StudyPlanRequest): com.swpp.licenseplanner.data.PlanOutcome = error("preview not requested")
+                }, object : com.swpp.licenseplanner.data.AdjustmentRepository {
+                    override suspend fun adjust(input: com.swpp.licenseplanner.data.AdjustmentInput): com.swpp.licenseplanner.data.AdjustmentOutcome = error("source must stay unchanged")
+                    override suspend fun reload(scheduleCsvFile: String?): com.swpp.licenseplanner.data.ReloadOutcome = error("copy requires no reload")
+                }, today = today, currentDate = { today }, currentMinute = { today.atTime(10, 0) }, planStore = store,
+            ).also { it.calendarHome.todayOpen = false } }
+            SideEffect { model = vm }
+            AppNavigation(vm)
+        } }
+        check(model!!.generatedPlan.value == null)
+        fun openSource() {
+            compose.onNodeWithText("계획 목록").performClick()
+            compose.onNodeWithText("복원 대상 계획 열기").performClick()
+            compose.scrollToText("입력 바꿔 새 계획 만들기")
+            compose.onNodeWithText("입력 바꿔 새 계획 만들기").assertIsEnabled()
+        }
+        openSource()
+        capture("saved-plan-input-copy-action")
+        compose.onNodeWithText("입력 바꿔 새 계획 만들기").performClick()
+        compose.onNodeWithText("공부 선호 시간").assertIsDisplayed()
+        compose.onNodeWithText("계획 1은 그대로 두고 새 계획을 만들어요.").assertIsDisplayed()
+        check(model!!.form.value.answers == mapOf(2 to "B"))
+        check(model!!.form.value.examDate == LocalDate.of(2026, 12, 31))
+        check(model!!.generatedPlan.value == null && saved.plans.single() == source)
+        capture("saved-plan-input-copy-preferences")
+        compose.onNodeWithText("학습 계획 생성 닫기").performClick()
+        compose.onNodeWithText("입력 버리고 나가기").performClick()
+        openSource()
+        check(saved.plans.single() == source && model!!.form.value.certificationId == null)
+        compose.onNodeWithText("입력 바꿔 새 계획 만들기").performClick()
+        compose.onNodeWithText("공부 선호 시간").assertIsDisplayed()
+        check(model!!.form.value.answers == mapOf(2 to "B"))
+    }
+
+    @Test fun savedStudyTimeEditorPaintsWeeksAndSubmitsOnlyTheConfirmedDraft() {
+        val monday = LocalDate.of(2026, 12, 7)
+        val base = Weekday.entries.associateWith { listOf(WindowSpec(java.time.LocalTime.of(18, 0), 120)) }
+        val initial = StudyAvailability(base)
+        var observed = initial
+        var submitted: StudyAvailability? = null
+        compose.setContent { LicensePlannerTheme {
+            StudyTimeEditor(base, emptyMap(), monday, impact = { next ->
+                observed = next
+                if (next == initial) StudyTimeImpact.Unchanged else StudyTimeImpact.Ready(next,
+                    listOf(com.swpp.licenseplanner.data.PlanEditSource("study-1", 60)))
+            }, busy = false, onCancel = {}, onConfirm = { submitted = it },
+                preparationStart = monday, examDate = monday.plusWeeks(3),
+                existingBusy = listOf(AvailabilityBusy("다른 계획 학습", monday.plusDays(2).atTime(18, 30), monday.plusDays(2).atTime(19, 30))))
+        } }
+        compose.onNodeWithText("공부 시간 바꾸기").assertIsDisplayed()
+        compose.onNodeWithText("변경 예정 보기").assertIsNotEnabled()
+        fun stroke(hour: String) {
+            val rail = compose.onNodeWithText(hour).bounds()
+            val metrics = InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics
+            val x = rail.right + (metrics.widthPixels - rail.right) / 7f * 1.5f
+            val y = rail.top + 12 * metrics.density
+            val end = rail.top + 42 * metrics.density
+            val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+            val down = SystemClock.uptimeMillis()
+            for ((action, at) in listOf(MotionEvent.ACTION_DOWN to y, MotionEvent.ACTION_MOVE to end, MotionEvent.ACTION_UP to end)) {
+                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, at, 0)
+                check(automation.injectInputEvent(event, true)); event.recycle()
+            }
+            SystemClock.sleep(350)
+        }
+        compose.onNodeWithText("시간 설정 팔레트").performClick()
+        compose.onNodeWithText("이번 주 추가").assertIsDisplayed()
+        check(observed == initial && submitted == null)
+        stroke("5")
+        val added = observed
+        check(observed.fitsOneWindow(monday.plusDays(1).atTime(17, 0), monday.plusDays(1).atTime(18, 0)))
+        compose.onNodeWithText("실행 취소").performClick()
+        check(observed == initial)
+        stroke("5")
+        check(observed == added)
+        compose.onNodeWithText("시간 설정 팔레트").performClick()
+        compose.onNodeWithText("이번 주 쉬어요").assertIsDisplayed()
+        stroke("6")
+        check(!observed.fitsOneWindow(monday.plusDays(1).atTime(18, 0), monday.plusDays(1).atTime(19, 0)))
+        check(observed.weekFor(monday.plusWeeks(1)) == base && observed.base == base)
+        check(submitted == null)
+        capture("study-time-editor-week-specific-preferences")
+        compose.onNodeWithText("다음 주").performClick()
+        compose.onNodeWithText("12월 14일 – 12월 20일").assertIsDisplayed()
+        compose.onNodeWithText("이전 주").performClick()
+        compose.onNodeWithText("공부 시간 변경 도움말 · 공부 시간 안내").performClick()
+        capture("study-time-editor-help")
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        compose.onNodeWithText("변경 예정 보기").assertIsEnabled()
+        compose.onNodeWithText("변경 예정 보기").performClick()
+        check(submitted == observed)
+    }
+
+    @Test fun helpDialogsAndBubblesKeepTheirParentAndResetOnReopen() {
+        var todayOpen by mutableStateOf(false)
+        var closed = 0
+        compose.setContent { LicensePlannerTheme {
+            Surface(Modifier.fillMaxSize()) {
+                Column(Modifier.padding(24.dp)) {
+                    ContextHelpButton(ContextHelpTopic.AVAILABILITY)
+                    androidx.compose.material3.TextButton(onClick = { todayOpen = true }) { Text("오늘 팝업 열기") }
+                }
+                if (todayOpen) TodaySessionsDialog(today, emptyList(), emptyList(), { _, _ -> false },
+                    percentFor = { _, _ -> null }, onReport = { true }, onOpen = {},
+                    onClose = { todayOpen = false; closed++ })
+            }
+        } }
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        fun back() {
+            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            compose.waitForIdle()
+        }
+        compose.onNodeWithText(ContextHelpTopic.AVAILABILITY.label).performClick()
+        compose.onNodeWithText(ContextHelpTopic.AVAILABILITY.title).assertIsDisplayed()
+        capture("help-screen-availability")
+        val display = InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics
+        val down = SystemClock.uptimeMillis()
+        for (i in 0..12) {
+            val action = when (i) { 0 -> MotionEvent.ACTION_DOWN; 12 -> MotionEvent.ACTION_UP; else -> MotionEvent.ACTION_MOVE }
+            val event = MotionEvent.obtain(down, down + i * 25L, action, display.widthPixels * .5f,
+                display.heightPixels * (.75f - .48f * i / 12), 0)
+            check(automation.injectInputEvent(event, true)); event.recycle()
+        }
+        compose.waitForIdle()
+        back()
+        compose.onNodeWithText(ContextHelpTopic.AVAILABILITY.label).performClick()
+        compose.onNodeWithText(ContextHelpTopic.AVAILABILITY.title).assertIsDisplayed()
+        back()
+        compose.onNodeWithText("오늘 팝업 열기").performClick()
+        val closeBounds = compose.onNodeWithText("오늘의 일정 닫기").bounds(preferClickable = true)
+        compose.onNodeWithText(PopupHelpTopic.TODAY.label).performClick()
+        compose.onNodeWithText(PopupHelpTopic.TODAY.body).assertIsDisplayed()
+        capture("help-bubble-today")
+        val time = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(time, SystemClock.uptimeMillis(), action, closeBounds.exactCenterX(), closeBounds.exactCenterY(), 0)
+            check(automation.injectInputEvent(event, true)); event.recycle()
+        }
+        compose.waitForIdle()
+        check(closed == 0 && todayOpen) { "Dismissing help must not click the underlying dialog" }
+        check(!compose.hasVisibleText(PopupHelpTopic.TODAY.body))
+        compose.onNodeWithText(PopupHelpTopic.TODAY.label).performClick()
+        compose.onNodeWithText(PopupHelpTopic.TODAY.body).assertIsDisplayed()
+        back()
+        check(closed == 0 && todayOpen)
+        compose.onNodeWithText("오늘의 일정 닫기").performClick()
+        check(closed == 1 && !todayOpen)
+    }
+
     /** Raw UI automation avoids Espresso's unavailable InputManager reflection on this AVD. */
     private class CaptureHost {
         private val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -117,6 +316,23 @@ class LoadingScreensCaptureTest {
                 SystemClock.sleep(180)
             }
         }
+        /** Merged Material surfaces can remain accessibility-visible outside a scroll viewport. */
+        fun scrollToAction(text: String) {
+            val metrics = instrumentation.targetContext.resources.displayMetrics
+            repeat(12) {
+                val all = nodes(freshRoot())
+                val candidates = all.filter { it.text?.toString() == text || it.contentDescription?.toString() == text }
+                if (candidates.any { node ->
+                    val action = generateSequence(node) { it.parent }.firstOrNull { it.isClickable } ?: node
+                    val rect = android.graphics.Rect().also { action.getBoundsInScreen(it) }
+                    node.isVisibleToUser && rect.height() > 0 && rect.top >= 88 * metrics.density &&
+                        rect.bottom <= metrics.heightPixels - 32 * metrics.density
+                }) return
+                all.firstOrNull { it.isScrollable }?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                SystemClock.sleep(400)
+            }
+            error("Action not inside the screen: $text")
+        }
         private fun nodes(root: AccessibilityNodeInfo?): List<AccessibilityNodeInfo> = if (root == null) emptyList()
             else listOf(root) + (0 until root.childCount).flatMap { nodes(root.getChild(it)) }
         inner class CaptureNode(private val text: String) {
@@ -154,6 +370,53 @@ class LoadingScreensCaptureTest {
             }
         }
     }
+    @Test fun shortWeekEntryTitlesAreHidden() = verifyShortEntryTitles(ChipSize.Week)
+
+    @Test fun shortDayEntryTitlesAreHidden() = verifyShortEntryTitles(ChipSize.Day)
+
+    private fun verifyShortEntryTitles(chipSize: ChipSize) {
+        val day = LocalDate.of(2026, 12, 15)
+        val rows = listOf(5L, 10L, 15L, 60L).map { minutes ->
+            CalendarEntry(1, "short-$minutes", "Title $minutes", day.atTime(8, 0), day.atTime(8, 0).plusMinutes(minutes))
+        }
+        compose.setContent { LicensePlannerTheme {
+            Surface(Modifier.fillMaxSize()) {
+                Column(Modifier.padding(24.dp)) {
+                    rows.forEach { entry ->
+                        CalendarEntryChip(entry, day, day,
+                            Modifier.width(180.dp).height(java.time.Duration.between(entry.start, entry.end).toMinutes().toInt().dp),
+                            onClick = {}, lines = 2, size = chipSize)
+                    }
+                }
+            }
+        } }
+        compose.onNodeWithText(rows.last().title).assertIsDisplayed()
+        rows.take(3).forEach {
+            check(!compose.hasVisibleText(it.title))
+            check(compose.hasVisibleLabel(it.accessibilityLabel()))
+        }
+        capture(if (chipSize == ChipSize.Day) "short-day-actual-height" else "short-week-actual-height")
+    }
+
+    @Test fun movingARecordedSessionToTomorrowWaitsForResetConsentAndCancelKeepsPreview() {
+        val recorded = plan.copy(checkIns = mapOf("study-2" to StudyCheckIn(StudyCheckInStatus.Partly, 40)))
+        val calendar = state().apply { pendingMove = CalendarMoveRequest(1, "study-2", today.plusDays(1).atTime(20, 0)) }
+        var submitted = 0
+        compose.setContent { LicensePlannerTheme { Calendar(calendar, shownPlans = listOf(recorded),
+            moveSubmit = { _, id, _ -> check(id == "study-2"); submitted++; true }) } }
+        compose.onNodeWithText("적용하기").performClick()
+        compose.onNodeWithText("학습률 초기화 안내").assertIsDisplayed()
+        compose.onNodeWithText("미래 일정에는 학습률을 기록할 수 없어요.").assertIsDisplayed()
+        check(submitted == 0 && recorded.checkInFor("study-2")!!.percent == 40)
+        capture("recorded-session-future-move-warning")
+        compose.onNodeWithText("취소").performClick()
+        compose.onNodeWithText("적용하기").assertIsDisplayed()
+        check(submitted == 0)
+        compose.onNodeWithText("적용하기").performClick()
+        compose.onNodeWithText("초기화하고 이동하기").performClick()
+        check(submitted == 1)
+    }
+
     private val today = LocalDate.of(2026, 12, 5)
     private val request = StudyPlanRequest(Certifications.all.first().id, "2026/12/05/00/00", "2026/12/31/00/00", "beginner",
         AssessmentResults(Certifications.all.first().id, emptyList()), 7,
@@ -266,7 +529,7 @@ class LoadingScreensCaptureTest {
         compose.runOnIdle { shown = source }
         check(!compose.hasVisibleLabel("최신 계획 확인 필요"))
         check(!compose.hasVisibleText("다시 불러오기"))
-        compose.onNodeWithText("계획 목록 닫기").performClick()
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
         check(compose.onNodeWithText("계획 목록").stateDescription() == null)
         capture("187-network-menu-recovery-cleared")
     }
@@ -723,6 +986,161 @@ class LoadingScreensCaptureTest {
         compose.onNodeWithText("자세히 보기").assertIsNotEnabled()
     }
 
+    @Test fun todaysEarlierSessionStillOffersMovingWhileYesterdayNeedsAReport() {
+        val day = LocalDate.of(2026, 12, 10)
+        val minute = day.atTime(20, 0)
+        val entry = CalendarEntry(plan.ordinal, "study-today-policy", "오늘 오전 학습", day.atTime(8, 0), day.atTime(9, 0))
+        val source = plan.copy(current = StudyPlanResponse(listOf(ScheduleRow(entry.id, WireDateTime.format(entry.start), WireDateTime.format(entry.end), entry.title))))
+        check(canStartCalendarMove(entry, source, minute))
+        check(!canStartCalendarMove(entry, source, day.plusDays(1).atStartOfDay()))
+        check(calendarMoveFinalProblem(source, entry.id, day.plusDays(1).atTime(10, 0), minute) == null)
+        var edited = false
+        compose.setContent { LicensePlannerTheme {
+            SessionDetailScreen(ordinal = source.ordinal,
+                session = PlanGrouping.sessions(source.current.schedules).single(), report = null, canReport = true,
+                unsaved = false, replacement = null, storage = PlanStorage.Ready, onReport = {}, onRetryLoad = {}, onRetrySave = {}, onBack = {},
+                onRecord = { true }, onEditTime = { edited = true }, onAutoMove = {}, started = false)
+        } }
+        compose.onNodeWithText("날짜·시간 수정").assertIsEnabled()
+        compose.onNodeWithText("날짜·시간 수정").performClick()
+        check(edited)
+        capture("today-session-move-date-cutoff")
+    }
+
+    @Test fun aSessionCreationAlarmIsOnlyAppliedWhenTheScheduleIsSaved() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs = com.swpp.licenseplanner.data.StudyReminderPreferences(context)
+        val previous = prefs.load()
+        val store = com.swpp.licenseplanner.data.AtomicFilePlanStore.open(context, com.swpp.licenseplanner.data.StudyReminderController.scope)
+        val snapshot = kotlinx.coroutines.runBlocking { (store.load() as com.swpp.licenseplanner.data.PlanStoreLoad.Loaded).snapshot }
+        try {
+            check(prefs.save(StudyReminderSettings()))
+            var submitted: com.swpp.licenseplanner.ui.SessionDraft? = null
+            compose.setContent { LicensePlannerTheme {
+                AddSessionDialog(listOf(plan), today.plusDays(1), null,
+                    onSubmit = { draft, _, _ -> submitted = draft }, onDismiss = {})
+            } }
+            compose.scrollToText("일정 알람 설정")
+            compose.onNodeWithText("일정 알람 설정").performClick()
+            compose.onNodeWithText("없음").performClick()
+            check(prefs.load() == StudyReminderSettings()) { "Editing the creation draft changed saved alarm settings" }
+            capture("study-reminder-creation-choice")
+            compose.scrollToText("추가하기")
+            compose.onNodeWithText("추가하기").performClick()
+            check(checkNotNull(submitted).reminderMinutes == -1)
+            val ordinal = maxOf(snapshot.nextOrdinal, 9001)
+            val id = "study-creation-alarm"
+            val row = plan.current.schedules.first { !it.scheduleId.startsWith("external-") }.copy(scheduleId = id)
+            val savedPlan = plan.copy(ordinal = ordinal, current = StudyPlanResponse(listOf(row)))
+            val pending = snapshot.copy(plans = snapshot.plans + savedPlan, nextOrdinal = ordinal + 1,
+                newSessionReminder = NewSessionReminder(ordinal, id, submitted!!.reminderMinutes))
+            check(kotlinx.coroutines.runBlocking { store.save(pending) })
+            check(prefs.load().defaultMinutes == 10)
+            check(prefs.load().minutes(ordinal, id) == -1)
+            check(kotlinx.coroutines.runBlocking { (store.load() as com.swpp.licenseplanner.data.PlanStoreLoad.Loaded).snapshot.newSessionReminder } == null)
+        } finally {
+            check(prefs.save(previous))
+            check(kotlinx.coroutines.runBlocking { store.save(snapshot) })
+        }
+    }
+
+    @Test fun reminderDefaultsAndOverridesAreSelectable() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs = com.swpp.licenseplanner.data.StudyReminderPreferences(context)
+        val previous = prefs.load()
+        try {
+            check(prefs.save(StudyReminderSettings()))
+            var individual by mutableStateOf(false)
+            compose.setContent { LicensePlannerTheme { Surface(Modifier.fillMaxSize()) {
+                if (individual) StudyReminderSetting(9001, "study-alarm-test") else StudyReminderSetting()
+            } } }
+            compose.onNodeWithText("10분 전").assertIsDisplayed()
+            compose.onNodeWithText("10분 전").performClick()
+            compose.onNodeWithText("30분 전").performClick()
+            SystemClock.sleep(400)
+            check(prefs.load().defaultMinutes == 30)
+            capture("study-reminder-default-setting")
+            compose.runOnIdle { individual = true }
+            compose.onNodeWithText("30분 전 · 기본값").assertIsDisplayed()
+            compose.onNodeWithText("30분 전 · 기본값").performClick()
+            compose.onNodeWithText("없음").performClick()
+            SystemClock.sleep(400)
+            check(prefs.load().minutes(9001, "study-alarm-test") == -1)
+            capture("study-reminder-session-override")
+            compose.onNodeWithText("없음").performClick()
+            compose.onNodeWithText("기본값 사용 (30분 전)").performClick()
+            SystemClock.sleep(400)
+            check(!prefs.load().overrides.containsKey(reminderKey(9001, "study-alarm-test")))
+        } finally {
+            check(prefs.save(previous))
+            kotlinx.coroutines.runBlocking { com.swpp.licenseplanner.data.StudyReminderController.refresh(context) }
+        }
+    }
+
+    @Test fun reminderActuallyNotifiesAndTapOpensTheSavedSession() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val controller = com.swpp.licenseplanner.data.StudyReminderController
+        check(controller.ready(context)) { "Grant notification and exact-alarm access to this isolated demo test app before running." }
+        val prefs = com.swpp.licenseplanner.data.StudyReminderPreferences(context)
+        val previous = prefs.load()
+        val store = com.swpp.licenseplanner.data.AtomicFilePlanStore.open(context, controller.scope)
+        val original = kotlinx.coroutines.runBlocking { (store.load() as com.swpp.licenseplanner.data.PlanStoreLoad.Loaded).snapshot }
+        val start = java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Seoul")).plusMinutes(1).withSecond(0).withNano(0)
+        val id = "study-alarm-test"
+        val ordinal = maxOf(original.nextOrdinal, 9001)
+        val reminderPlan = SessionPlan.register(ordinal, plan.original.copy(
+            preparationStart = WireDateTime.formatDate(start.toLocalDate()), examDate = WireDateTime.formatDate(start.toLocalDate().plusDays(1))),
+            StudyPlanResponse(listOf(ScheduleRow(id, WireDateTime.format(start), WireDateTime.format(start.plusMinutes(30)), "알람 검증 학습"))), true)
+        val notifications = context.getSystemService(android.app.NotificationManager::class.java)
+        try {
+            check(prefs.save(StudyReminderSettings(-1, mapOf(reminderKey(ordinal, id) to 0))))
+            check(kotlinx.coroutines.runBlocking { store.save(original.copy(plans = original.plans + reminderPlan, nextOrdinal = ordinal + 1)) })
+            compose.setContent { LicensePlannerTheme { Text("학습 일정 알람 도착 확인 중") } }
+            val deadline = SystemClock.uptimeMillis() + 75_000
+            var notification: android.service.notification.StatusBarNotification? = null
+            while (notification == null && SystemClock.uptimeMillis() < deadline) {
+                notification = notifications.activeNotifications.firstOrNull { it.tag == reminderKey(ordinal, id) }
+                if (notification == null) SystemClock.sleep(250)
+            }
+            val delivered = checkNotNull(notification) { "The scheduled AlarmManager notification did not arrive." }
+            check(delivered.notification.extras.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString() == "알람 검증 학습")
+            delivered.notification.contentIntent.send()
+            SystemClock.sleep(700)
+            compose.onNodeWithText("학습 일정").assertIsDisplayed()
+            compose.onNodeWithText("알람 검증 학습").assertIsDisplayed()
+            capture("study-reminder-notification-opens-session")
+        } finally {
+            check(prefs.save(previous))
+            check(kotlinx.coroutines.runBlocking { store.save(original) })
+            notifications.cancel(reminderKey(ordinal, id), 1)
+        }
+    }
+
+    @Test fun structuredAllocationCommentShowsVerifiedBeforeAfterReasons() {
+        val before = listOf(ScheduleRow("study-1", "2026/12/15/18/00", "2026/12/15/19/00", "회계원리"))
+        val after = listOf(ScheduleRow("study-2", "2026/12/16/18/00", "2026/12/16/19/30", "회계원리"))
+        val reason = "새 진단 정답률 40%를 배분 입력으로 사용했어요."
+        val evidence = AllocationExplanation(version = 1, kind = "reassessment", reasonSource = "verified_rules",
+            scope = "all_study_schedules", scopeNote = "과거 기록과 유지되는 완료 일정을 포함한 전체 학습 일정의 배정 시간을 비교해요.",
+            beforeTotalMinutes = 60, afterTotalMinutes = 90, topics = listOf(AllocationTopicExplanation(
+                topic = "회계원리", beforeMinutes = 60, afterMinutes = 90, deltaMinutes = 30, diagnosticPercent = 40.0,
+                reasons = listOf(reason, "진단 정답률이 취약 기준 80% 미만이어서 남은 공부에 반드시 포함되는 주제예요."))))
+        val comment = allocationComment("진단 결과를 반영한 배정 미리보기예요.", evidence, after, before)
+        check(comment != null && comment.contains("60분 → 90분 (+30분)"))
+        compose.setContent { LicensePlannerTheme {
+            AllocationComparisonScreen("주택관리사보 1차", listOf(AllocationChange("회계원리", 60, 90)), {}, {}, agentSummary = comment)
+        } }
+        compose.onNodeWithText("AI 코멘트 보기").performClick()
+        compose.onNodeWithText("AI 코멘트").assertIsDisplayed()
+        compose.onNodeWithText("전체 배정 60분 → 90분").assertIsDisplayed()
+        val detail = "회계원리 · 60분 → 90분 (+30분)\n" + evidence.topics.single().reasons.joinToString("\n") { "• $it" }
+        compose.scrollToText(detail)
+        compose.onNodeWithText(detail).assertIsDisplayed()
+        capture("allocation-comment-verified-reasons")
+        compose.onNodeWithText("닫기").performClick()
+        compose.onNodeWithText("달력에서 변경 예정 일정 보기").assertIsDisplayed()
+    }
+
     @Test fun generatedSummaryCommentOpensScrollsAndResetsAndEmptyValuesAreDisabled() {
         val paragraphs = (1..20).map { "API 코멘트 $it: 학습 주제와 배정 시간을 검증한 서버 안내입니다." }
         var summary by mutableStateOf<String?>(paragraphs.joinToString("\n\n"))
@@ -1088,7 +1506,7 @@ class LoadingScreensCaptureTest {
                     onResetColors = { com.swpp.licenseplanner.ui.theme.ScheduleColors.replace(emptyMap()) })
                 else Calendar(calendar)
             } }
-            compose.scrollToText("미확인·앞으로의 일정 색상 변경")
+            compose.scrollToAction("미확인·앞으로의 일정 색상 변경")
             compose.onNodeWithText("미확인·앞으로의 일정 색상 변경").performClick()
             compose.onNodeWithText("#7B61B5 선택").performClick()
             compose.onNodeWithText("취소").performClick()
@@ -1104,7 +1522,7 @@ class LoadingScreensCaptureTest {
             SystemClock.sleep(350)
             capture("65-calendar-custom-schedule-colors")
             compose.runOnIdle { settings = true }
-            compose.scrollToText("기본값으로")
+            compose.scrollToAction("기본값으로")
             compose.onNodeWithText("기본값으로").performClick()
             check(com.swpp.licenseplanner.ui.theme.ScheduleColors.overrides.isEmpty())
         } finally { compose.runOnIdle { com.swpp.licenseplanner.ui.theme.ScheduleColors.replace(before) } }
@@ -1127,9 +1545,10 @@ class LoadingScreensCaptureTest {
         compose.onNodeWithText("계획 목록").performClick()
         SystemClock.sleep(400)
         val settings = compose.onNodeWithText("설정").bounds()
-        val close = compose.onNodeWithText("계획 목록 닫기").bounds()
+        val help = compose.onNodeWithText("계획 목록 도움말").bounds()
+        check(!compose.hasVisibleLabel("계획 목록 닫기"))
         capture("61-drawer-settings-gear")
-        check(settings.right <= close.left + 2 && kotlin.math.abs(settings.centerY() - close.centerY()) <= 2) { "Settings $settings; close $close" }
+        check(help.right <= settings.left + 2 && kotlin.math.abs(settings.centerY() - help.centerY()) <= 2) { "Settings $settings; help $help" }
         compose.onNodeWithText("설정").performClick()
         compose.onNodeWithText("캘린더 권한 설정").assertIsDisplayed()
         capture("62-calendar-settings")
@@ -1137,12 +1556,21 @@ class LoadingScreensCaptureTest {
         check(refreshes == 1)
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
         SystemClock.sleep(800)
-        compose.onNodeWithText("계획 목록 닫기").assertIsDisplayed()
+        compose.onNodeWithText("계획 목록 도움말").assertIsDisplayed()
         compose.onNodeWithText("설정").performClick()
         compose.onNodeWithText("캘린더 권한 설정").assertIsDisplayed()
         compose.onNodeWithText("뒤로 가기").performClick()
         SystemClock.sleep(800)
-        compose.onNodeWithText("계획 목록 닫기").assertIsDisplayed()
+        compose.onNodeWithText("계획 목록 도움말").assertIsDisplayed()
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        val metrics = InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics
+        val down = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, metrics.widthPixels - 8f, metrics.heightPixels * .5f, 0)
+            check(automation.injectInputEvent(event, true)); event.recycle()
+        }
+        SystemClock.sleep(400)
+        check(!compose.hasVisibleLabel("계획 목록 도움말")) { "Outside tap should dismiss the drawer without a close icon" }
     }
 
     @Test fun generatedPlanSummaryWaitsForPreviewAction() {

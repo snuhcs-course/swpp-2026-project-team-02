@@ -76,7 +76,7 @@ internal fun CalendarSearchScreen(
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
     fun finishInput() { keyboard?.hide(); focus.clearFocus() }
-    AppScreen("일정 검색", onNav = { finishInput(); onBack() }, scrollable = false) {
+    AppScreen("일정 검색", onNav = { finishInput(); onBack() }, scrollable = false, trailing = { ContextHelpButton(ContextHelpTopic.SEARCH) }) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(periodTitle(calendar.view, calendar.anchor), Modifier.weight(1f),
                 style = MaterialTheme.typography.titleSmall)

@@ -193,6 +193,58 @@ class StudyTimeChangeViewModelTest {
         assertArrayEquals(bytes, o.disk.read())
     }
 
+    @Test fun weekSpecificRestMovesOnlyThatWeeksAffectedSessionAndPersistsAfterApply() = runTest(dispatcher) {
+        val o = open()
+        val next = oldContext.copy(overrides = oldContext.overrides + (today to withoutWednesday))
+        val impact = o.vm.studyTimeImpact(1, next) as StudyTimeImpact.Ready
+        assertEquals(listOf(PlanEditSource("study-1", 60)), impact.sources)
+        assertTrue(o.vm.startStudyTimeChange(1, next))
+        advanceUntilIdle()
+        val preview = o.vm.examChange.value as ExamChangeState.Preview
+        assertEquals(setOf("study-1"), preview.moved)
+        assertEquals(next, o.times.previews.single().second)
+        assertWindows(oldContext, o.vm.planOne())
+        assertTrue(o.vm.applyExamChange())
+        advanceUntilIdle()
+        val after = o.vm.planOne()
+        assertTrue(after.current.schedules.containsAll(rows.drop(1)))
+        assertWindows(next, after)
+        assertWindows(next, savedPlan(o))
+    }
+
+    @Test fun cancellingAnEditedWeekPreviewKeepsSavedWindowsAndSchedules() = runTest(dispatcher) {
+        val o = open()
+        val before = o.vm.planOne()
+        val bytes = o.disk.read()
+        val next = oldContext.copy(overrides = mapOf(today to emptyMap()))
+        assertTrue(o.vm.startStudyTimeChange(1, next))
+        advanceUntilIdle()
+        assertEquals(setOf("study-1", "study-2"), (o.vm.examChange.value as ExamChangeState.Preview).moved)
+        o.vm.closeExamChange()
+        advanceUntilIdle()
+        assertTrue(o.times.applied.isEmpty())
+        assertEquals(before, o.vm.planOne())
+        assertArrayEquals(bytes, o.disk.read())
+    }
+
+    @Test fun addingTimeToOneWeekSavesPreferencesWithoutFillingItWithNewSessions() = runTest(dispatcher) {
+        val o = open()
+        val added = oldContext.base + (Weekday.MONDAY to listOf(WindowSpec(LocalTime.of(18, 0), 360)))
+        val next = oldContext.copy(overrides = oldContext.overrides + (today to added))
+        assertTrue(o.vm.startStudyTimeChange(1, next))
+        advanceUntilIdle()
+        assertTrue(o.times.previews.isEmpty())
+        assertEquals(next, o.times.applied.single().second)
+        assertEquals(rows, o.vm.planOne().current.schedules)
+        assertWindows(next, savedPlan(o))
+    }
+
+    @Test fun studyTimesMayComeOnlyFromWeekSpecificAdditions() = runTest(dispatcher) {
+        val o = open()
+        val next = StudyAvailability(emptyMap(), mapOf(today to oldContext.base))
+        assertTrue(o.vm.studyTimeImpact(1, next) is StudyTimeImpact.Ready)
+    }
+
     @Test fun anEmptyWeekAndUnchangedTimesSendNothing() = runTest(dispatcher) {
         val o = open()
         assertTrue(o.vm.studyTimeImpact(1, emptyMap()) is StudyTimeImpact.Invalid)

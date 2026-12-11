@@ -320,7 +320,7 @@ internal fun TimedCalendar(
                         key(entry.planOrdinal, entry.id) {
                         val (start, end) = intervals[entryIndex]
                         val top = minuteHeight * ChronoUnit.MINUTES.between(startOfDay, start).toInt()
-                        val height = (minuteHeight * ChronoUnit.MINUTES.between(start, end).toInt() - 2.dp).coerceAtLeast(28.dp)
+                        val height = minuteHeight * ChronoUnit.MINUTES.between(start, end).toInt()
                         val laneWidth = width / laneCount
                         val left by animateDpAsState(laneWidth * laneIndex + 1.dp,
                             if (motion && zoomTransition == null) tween(180) else snap(), label = "calendar lane position")

@@ -11,11 +11,10 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -86,6 +85,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInRoot
@@ -100,6 +100,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -264,6 +267,7 @@ internal fun HomeScreen(
     }
     var createMenuOpen by remember { mutableStateOf(false) }
     var timedZoom by remember { mutableStateOf<CalendarViewZoom?>(null) }
+    var timelineFocusRequest by remember { mutableStateOf<Pair<CalendarView, LocalDate>?>(null) }
     LaunchedEffect(calendar.view, calendar.anchor) {
         timedZoom?.let { if (calendar.view != it.fromView || calendar.anchor != it.fromAnchor) timedZoom = null }
     }
@@ -272,6 +276,8 @@ internal fun HomeScreen(
     var actionsBounds by remember { mutableStateOf(Rect.Zero) }
     val createMenuRotation by animateFloatAsState(if (createMenuOpen) 45f else 0f,
         animationSpec = tween(240), label = "calendar menu rotation")
+    val createMenuReveal by animateFloatAsState(if (createMenuOpen) 1f else 0f,
+        animationSpec = tween(240), label = "calendar menu reveal")
     val move = rememberCalendarMoveState()
     // A drag keeps the bottom panel as it was: collapsed stays collapsed, expanded stays expanded.
     LaunchedEffect(calendar.agendaExpanded, calendar.overviewOpen, move.draft == null) {
@@ -308,6 +314,13 @@ internal fun HomeScreen(
     val dateOnlyEnabled = !dateOnlySaving && storage == PlanStorage.Ready && dateOnlyProblem == null
     var dateOnlyError by remember(draft) { mutableStateOf<String?>(null) }
     var dateOnlyApiError by remember(draft) { mutableStateOf<com.swpp.licenseplanner.data.ApiError?>(null) }
+    var reportResetPrompt by remember { mutableStateOf<CalendarReportResetPrompt?>(null) }
+    var approvedReportReset by remember { mutableStateOf<CalendarReportResetConsent?>(null) }
+    fun withReportResetConsent(sources: List<SessionPlan>, edits: List<com.swpp.licenseplanner.domain.CalendarTimeEdit>, proceed: () -> Unit) {
+        val consent = calendarReportResetConsent(sources, edits, currentMinute().toLocalDate())
+        if (consent == null || consent == approvedReportReset) proceed()
+        else reportResetPrompt = CalendarReportResetPrompt(consent, proceed)
+    }
     val moveReload = move.submission?.ordinal?.let { ordinal -> plans.firstOrNull { it.ordinal == ordinal } }
         ?.let { planReload(it, adjustment) }
     val rawProgress = move.submission?.let { calendarMoveProgress(it, adjustment, reviewingMove) }
@@ -350,8 +363,8 @@ internal fun HomeScreen(
         val current = move.draft
         val owner = current?.entry?.planOrdinal?.let(plansByOrdinal::get)
         current != null && owner != null &&
-            // A reported session stays on its own date; an unreported one may not go to a past date.
-            ((if (owner.checkInFor(current.entry.id) != null) date != current.entry.start.toLocalDate() else date < today) ||
+            // Only reported historical sessions stay on their own date; today and future sessions stay from today onward.
+            ((if (owner.checkInFor(current.entry.id) != null && current.entry.start.toLocalDate() < today) date != current.entry.start.toLocalDate() else date < today) ||
                 calendarMoveProblem(current.copy(start = monthMoveStart(current.entry, date)), owner, LocalDate.MIN.atStartOfDay()) in
                 setOf(CalendarMoveProblem.BeforePreparation, CalendarMoveProblem.AfterExam))
     }
@@ -361,15 +374,17 @@ internal fun HomeScreen(
         if (moved?.origin == CalendarMoveOrigin.Detail && ordinal != null) onReturnToSession(ordinal, moved.entry.id)
     }
     fun closeMove() {
+        reportResetPrompt = null; approvedReportReset = null
         if (move.submission != null) onMoveCancel()
         onMoveClosed()
         finishMove(move.draft)
     }
     // Only explicit browsing abandons a proposal. Guided time review below deliberately
     // uses calendar.show directly, and paging within the same view keeps the move alive.
-    fun browseView(view: CalendarView, date: LocalDate) {
+    fun browseView(view: CalendarView, date: LocalDate, preserveTime: Boolean = false) {
         if (view != calendar.view) {
             if (progress == CalendarMoveProgress.Sending || dateOnlySaving || dayEditSaving) return
+            reportResetPrompt = null; approvedReportReset = null
             if (move.submission != null) onMoveCancel()
             move.cancel()
             askTimeReview = false
@@ -379,6 +394,29 @@ internal fun HomeScreen(
             dayEditConsent = null
         }
         calendar.show(view, date)
+        timelineFocusRequest = if (!preserveTime && view in setOf(CalendarView.Week, CalendarView.Day)) view to date else null
+    }
+    fun pageCalendar(periods: Long) {
+        calendar.page(periods)
+        // Ordinary paging focuses the new period. A held move keeps its pointer/time alignment.
+        timelineFocusRequest = if (!move.active && dayEdit == null &&
+            calendar.view in setOf(CalendarView.Week, CalendarView.Day)) calendar.view to calendar.anchor else null
+    }
+    LaunchedEffect(timelineFocusRequest, entries, storage) {
+        val request = timelineFocusRequest ?: return@LaunchedEffect
+        if (storage == PlanStorage.Loading) return@LaunchedEffect
+        if (calendar.view != request.first || calendar.anchor != request.second) {
+            timelineFocusRequest = null
+            return@LaunchedEffect
+        }
+        val minute = calendarInitialTimeMinute(request.first.range(request.second), entries, currentMinute())
+        val scroll = if (request.first == CalendarView.Week) calendar.weekScroll else calendar.dayScroll
+        withFrameNanos { }
+        val target = with(density) { (minute.dp * calendar.timeScale).toPx() }.toInt().coerceIn(0, scroll.maxValue)
+        if (calendarAnimationsEnabled(animationResolver)) {
+            scroll.animateScrollTo(target, animationSpec = tween(380, easing = FastOutSlowInEasing))
+        } else scroll.scrollTo(target)
+        timelineFocusRequest = null
     }
     fun adjustMoveTime() {
         val current = move.draft ?: return
@@ -401,6 +439,7 @@ internal fun HomeScreen(
         if (action == androidx.compose.material3.SnackbarResult.ActionPerformed) calendarApiDetails = result.apiError
     }
     fun closeDayEdit() {
+        reportResetPrompt = null; approvedReportReset = null
         val date = dayEdit?.date ?: return
         move.cancel()
         dayEdit = null
@@ -467,12 +506,19 @@ internal fun HomeScreen(
         move.cancel()
     }
     calendarApiDetails?.let { ErrorDetailsDialog(it) { calendarApiDetails = null } }
+    reportResetPrompt?.let { prompt -> CalendarReportResetDialog(prompt.consent.count,
+        onCancel = { reportResetPrompt = null },
+        onMove = {
+            val pending = reportResetPrompt
+            reportResetPrompt = null
+            if (pending != null) { approvedReportReset = pending.consent; pending.proceed() }
+        }) }
     dayEditConsent?.let { message -> AlertDialog(
         onDismissRequest = { dayEditConsent = null }, title = { Text("조정한 시간을 적용할까요?") }, text = { Text(message) },
         confirmButton = { TextButton(onClick = { dayEditConsent = null; applyDayEdit(true) }) { Text("적용하기") } },
         dismissButton = { DialogDismissButton(onClick = { dayEditConsent = null }) { Text("계속 조정하기") } },
     ) }
-    if (askTimeReview && monthTimeReview != null) AlertDialog(
+    if (askTimeReview && reportResetPrompt == null && monthTimeReview != null) AlertDialog(
         onDismissRequest = { if (!dateOnlySaving) askTimeReview = false },
         title = { Text("일 보기에서 조정할까요?") },
         text = { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -490,7 +536,13 @@ internal fun HomeScreen(
                 DialogDismissButton(enabled = !dateOnlySaving, onClick = { askTimeReview = false }) { Text("취소") }
                 TextButton(enabled = dateOnlyEnabled,
                     colors = ButtonDefaults.textButtonColors(disabledContainerColor = Color(0xFFE5E5E8), disabledContentColor = Color(0xFFAAAAAA)),
-                    onClick = ::moveDateOnly) {
+                    onClick = {
+                        val current = move.draft
+                        val ordinal = current?.entry?.planOrdinal
+                        if (current != null && ordinal != null) withReportResetConsent(plans,
+                            listOf(com.swpp.licenseplanner.domain.CalendarTimeEdit(ordinal, current.entry.id,
+                                monthMoveStart(current.entry, current.start.toLocalDate()))), ::moveDateOnly)
+                    }) {
                     Text(if (dateOnlySaving) "이동하는 중…" else "날짜만 이동")
                 }
             }
@@ -613,10 +665,12 @@ internal fun HomeScreen(
             else scope.launch { snackbar.showSnackbar("이 위치로는 조정할 수 없어요. 날짜와 학습 기록을 확인해 주세요.") }
         } else if (monthTimeReview != null) {
             askTimeReview = true
-        } else if (ordinal != null && onMoveSubmit?.invoke(ordinal, current.entry.id, current.start) == true) {
-            move.submitted(CalendarMoveSubmission(ordinal, current.entry.id, current.start))
         } else if (ordinal != null) {
-            scope.launch { snackbar.showSnackbar("지금은 옮길 수 없어요. 진행 중인 작업이 끝난 뒤 다시 확인해 주세요.") }
+            withReportResetConsent(plans, listOf(com.swpp.licenseplanner.domain.CalendarTimeEdit(ordinal, current.entry.id, current.start))) {
+                if (onMoveSubmit?.invoke(ordinal, current.entry.id, current.start) == true)
+                    move.submitted(CalendarMoveSubmission(ordinal, current.entry.id, current.start))
+                else scope.launch { snackbar.showSnackbar("지금은 옮길 수 없어요. 진행 중인 작업이 끝난 뒤 다시 확인해 주세요.") }
+            }
         }
     }
     BackHandler(enabled = overviewShown) { calendar.closeOverview() }
@@ -667,15 +721,27 @@ internal fun HomeScreen(
         Row(actionModifier.fillMaxWidth().onGloballyPositioned { actionsBounds = it.boundsInRoot() }
             .padding(start = 20.dp, end = 20.dp, top = if (floating) 0.dp else 20.dp, bottom = 12.dp),
             horizontalArrangement = Arrangement.Start, verticalAlignment = Alignment.CenterVertically) {
-            Box(if (createMenuOpen) Modifier else Modifier.weight(1f)) {
+            Box(Modifier.weight(1f)) {
                 PlanLoadFeedback(if (completionFeedback != null) PlanLoadPhase.Complete else planLoadFeedback,
                     createMenuOpen, floating, completionMessage = completionFeedback?.success?.message)
             }
-            AnimatedVisibility(createMenuOpen, modifier = Modifier.weight(1f),
-                enter = expandHorizontally(tween(260), expandFrom = Alignment.End) + fadeIn(tween(180)),
-                exit = shrinkHorizontally(tween(240), shrinkTowards = Alignment.End) + fadeOut(tween(180))) {
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(end = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+            Box {
+            // Keep the popup mounted through the exit animation. Animate only its drawing,
+            // so the menu stays anchored above + without changing the calendar's layout.
+            if (createMenuOpen || createMenuReveal > 0f) Popup(
+                alignment = Alignment.BottomEnd,
+                offset = IntOffset(0, -with(density) { 68.dp.roundToPx() }),
+                onDismissRequest = { createMenuOpen = false },
+                properties = PopupProperties(focusable = true),
+            ) {
+                Column(Modifier.padding(6.dp).graphicsLayer {
+                    alpha = createMenuReveal
+                    translationY = (1f - createMenuReveal) * 18.dp.toPx()
+                    scaleX = 0.96f + 0.04f * createMenuReveal
+                    scaleY = 0.96f + 0.04f * createMenuReveal
+                    transformOrigin = TransformOrigin(1f, 1f)
+                }, horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     CalendarQuickAction(CalendarIcon.Edit, "학습 계획 생성", storage == PlanStorage.Ready) {
                         createMenuOpen = false
                         onCreate()
@@ -689,14 +755,20 @@ internal fun HomeScreen(
                         onAddSession(calendar.selectedDate)
                     }
                     if (overviewOffered(calendar.view, previewing)) {
-                        QuickOverviewButton(overviewShown, onClick = calendar::toggleOverview)
+                        CalendarQuickActionLabel("전체 학습 현황", calendar::toggleOverview) {
+                            QuickOverviewButton(overviewShown, onClick = calendar::toggleOverview)
+                        }
                     }
-                    if (onQuickReport != null) Surface(onClick = { calendar.todayOpen = true }, shape = CircleShape,
-                        color = if (calendar.todayOpen) CalendarActionStyle.selectedBackground else CalendarActionStyle.background,
-                        shadowElevation = CalendarActionStyle.elevation,
-                        modifier = Modifier.size(CalendarActionStyle.size).testTag("today-schedule-button")
-                            .semantics { contentDescription = "오늘의 일정" }) {
-                        Box(contentAlignment = Alignment.Center) { CalendarIconGlyph(CalendarIcon.CalendarCheck, if (calendar.todayOpen) CalendarActionStyle.selectedForeground else CalendarActionStyle.foreground) }
+                    if (onQuickReport != null) CalendarQuickActionLabel("오늘의 일정", { calendar.todayOpen = true }) {
+                        Surface(onClick = { calendar.todayOpen = true }, shape = CircleShape,
+                            color = if (calendar.todayOpen) CalendarActionStyle.selectedBackground else CalendarActionStyle.background,
+                            shadowElevation = CalendarActionStyle.elevation,
+                            modifier = Modifier.size(CalendarActionStyle.size).testTag("today-schedule-button")
+                                .semantics { contentDescription = "오늘의 일정" }) {
+                            Box(contentAlignment = Alignment.Center) {
+                                CalendarIconGlyph(CalendarIcon.CalendarCheck, if (calendar.todayOpen) CalendarActionStyle.selectedForeground else CalendarActionStyle.foreground)
+                            }
+                        }
                     }
                 }
             }
@@ -711,6 +783,7 @@ internal fun HomeScreen(
                     Text("+", Modifier.graphicsLayer { rotationZ = createMenuRotation }, fontSize = 32.sp,
                         color = if (createMenuOpen) CalendarActionStyle.selectedForeground else CalendarActionStyle.foreground)
                 }
+            }
             }
         }
     }
@@ -757,8 +830,8 @@ internal fun HomeScreen(
                     DemoBadge()
                 }
                 val unit = if (calendar.view == CalendarView.Month) "달" else calendar.view.label
-                CalendarIconButton(CalendarIcon.Prev, "이전 $unit", enabled = dayEdit == null) { calendar.page(-1) }
-                CalendarIconButton(CalendarIcon.Next, "다음 $unit", enabled = dayEdit == null) { calendar.page(1) }
+                CalendarIconButton(CalendarIcon.Prev, "이전 $unit", enabled = dayEdit == null) { pageCalendar(-1) }
+                CalendarIconButton(CalendarIcon.Next, "다음 $unit", enabled = dayEdit == null) { pageCalendar(1) }
                 CalendarIconButton(CalendarIcon.Search, "일정 검색", enabled = dayEdit == null, onClick = onSearch)
                 TodayButton(currentDate(), enabled = dayEdit == null) { calendar.show(calendar.view, currentDate()) }
                 ContextHelpButton(ContextHelpTopic.CALENDAR)
@@ -810,8 +883,13 @@ internal fun HomeScreen(
             if (conflictBatch != null && conflictBatch.ready && !conflictBatch.completed && draft == null) {
                 val recoveryTarget = plans.firstOrNull { owner -> conflictBatch.sources.any { it.ordinal == owner.ordinal } && planReload(owner, adjustment) != null }
                 ConflictBatchSheet(conflictBatch, reload = recoveryTarget?.let { planReload(it, adjustment) },
-                    onReload = { recoveryTarget?.ordinal?.let(onReloadPlan) }, expanded = conflictBatchExpanded, onExpandedChange = { conflictBatchExpanded = it }, onConfirm = onBatchConfirm,
-                    onCancel = { onBatchClose(); calendar.conflictListOpen = true }, onRetry = onBatchRetry,
+                    onReload = { recoveryTarget?.ordinal?.let(onReloadPlan) }, expanded = conflictBatchExpanded, onExpandedChange = { conflictBatchExpanded = it }, onConfirm = {
+                        withReportResetConsent(conflictBatch.sources, conflictBatch.edits, onBatchConfirm)
+                    },
+                    onCancel = {
+                        reportResetPrompt = null; approvedReportReset = null
+                        onBatchClose(); calendar.conflictListOpen = true
+                    }, onRetry = onBatchRetry,
                     onLocate = { edit ->
                         calendar.show(CalendarView.Week, edit.start.toLocalDate())
                         scope.launch { calendar.weekScroll.animateScrollTo(with(density) {
@@ -819,7 +897,7 @@ internal fun HomeScreen(
                     })
             } else if (dayEdit != null) {
                 CalendarDayEditSheet(dayEdit!!, dayEditSaving, move.active, dayEditError, apiError = dayEditApiError,
-                    onConfirm = { applyDayEdit(false) }, onCancel = ::closeDayEdit)
+                    onConfirm = { dayEdit?.let { edit -> withReportResetConsent(edit.sources, edit.edits) { applyDayEdit(false) } } }, onCancel = ::closeDayEdit)
             } else if (examPreview != null && draft == null) Box(Modifier.fillMaxWidth()) {
                 ExamPreviewSheet(examPreview)
             } else if (newPlan != null && draft == null) Box(Modifier.fillMaxWidth()) {
@@ -858,7 +936,7 @@ internal fun HomeScreen(
                 }
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
-            CalendarSwipePager(calendar.view, calendar.anchor, Modifier.fillMaxSize().calendarMovePager(move), calendar::page,
+            CalendarSwipePager(calendar.view, calendar.anchor, Modifier.fillMaxSize().calendarMovePager(move), ::pageCalendar,
                 onEmptyTap = { if (calendar.view == CalendarView.Month) calendar.expandAgenda(false) },
                 onSwipeUp = if (calendar.view == CalendarView.Month) ({ calendar.expandAgenda(true) }) else null,
                 onSwipeDown = if (overviewShown || (calendar.view == CalendarView.Month && calendar.agendaExpanded)) ({
@@ -907,7 +985,7 @@ internal fun HomeScreen(
                                 if (calendar.view == finished.fromView && calendar.anchor == finished.fromAnchor) {
                                     val targetScroll = if (finished.toDay) calendar.dayScroll else calendar.weekScroll
                                     targetScroll.dispatchRawDelta((finished.scroll - targetScroll.value).toFloat())
-                                    browseView(if (finished.toDay) CalendarView.Day else CalendarView.Week, finished.date)
+                                    browseView(if (finished.toDay) CalendarView.Day else CalendarView.Week, finished.date, preserveTime = true)
                                     scope.launch { withFrameNanos { }; targetScroll.scrollTo(finished.scroll) }
                                 }
                                 timedZoom = null
@@ -955,12 +1033,27 @@ internal fun HomeScreen(
 
 @Composable
 private fun CalendarQuickAction(icon: CalendarIcon, label: String, enabled: Boolean, onClick: () -> Unit) {
-    Surface(onClick = onClick, enabled = enabled, shape = CircleShape, color = CalendarActionStyle.background,
-        shadowElevation = CalendarActionStyle.elevation,
-        modifier = Modifier.size(CalendarActionStyle.size).semantics { contentDescription = label }) {
-        Box(contentAlignment = Alignment.Center) {
-            CalendarIconGlyph(icon, color = if (enabled) CalendarActionStyle.foreground else Color(0xFFAAAAAA))
+    CalendarQuickActionLabel(label, onClick, enabled) {
+        Surface(onClick = onClick, enabled = enabled, shape = CircleShape, color = CalendarActionStyle.background,
+            shadowElevation = CalendarActionStyle.elevation,
+            modifier = Modifier.size(CalendarActionStyle.size).semantics { contentDescription = label }) {
+            Box(contentAlignment = Alignment.Center) {
+                CalendarIconGlyph(icon, color = if (enabled) CalendarActionStyle.foreground else Color(0xFFAAAAAA))
+            }
         }
+    }
+}
+
+@Composable
+private fun CalendarQuickActionLabel(label: String, onClick: () -> Unit, enabled: Boolean = true,
+    icon: @Composable () -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Surface(onClick = onClick, enabled = enabled, shape = RoundedCornerShape(12.dp),
+            color = CalendarActionStyle.background, shadowElevation = CalendarActionStyle.elevation) {
+            Text(label, Modifier.padding(horizontal = 12.dp, vertical = 8.dp), fontSize = 14.sp,
+                color = if (enabled) CalendarActionStyle.foreground else Color(0xFFAAAAAA))
+        }
+        icon()
     }
 }
 

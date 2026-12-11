@@ -119,7 +119,7 @@ start and exam date with D-N, overall progress against the expected progress
 counts by report status, time per topic, and the collapsible session list. A
 status filters the list; a session opens its week outlined, with a button back
 to the detail. Topics open their own progress and sessions. 주별 일정 · 계획 관리
-is gone; the plan management box at the bottom offers 이 계획 다시 만들기 and, for the plan just made, 입력 바꿔 새 계획 만들기. The drawer marks a
+is gone; plan management offers 이 계획 다시 만들기 and 입력 바꿔 새 계획 만들기 for every saved plan. The drawer marks a
 plan that is behind with a red dot.
 
 Progress counts work rather than rows. A session's workload is its scheduled
@@ -231,28 +231,41 @@ Demo sessions can also be deleted locally, with the same 8-second 실행 취소 
 that restores the unchanged session and its report. Demo follow-up creation remains unavailable.
 
 Long-press a study session of an adjustable plan and drag it to move it; an
-unreported session can be picked up only until it starts, a reported one (done,
-partly or missed) at any time. Month view proposes the date under the finger and keeps the time; week and day
+unreported session can be picked up on today's date or later, even after its
+start time, and a reported one (done, partly or missed) at any time. Month view proposes the date under the finger and keeps the time; week and day
 views move it in 15-minute steps from its own time, also across days. Resting
 in a side zone for 0.8 s pages the calendar. The session blinks at its proposed
 place while the bottom sheet shows the target date, the before and after times,
 the date's entries in month view and cancel/confirm. Confirm is unavailable for
-a time in the past for an unreported session, before the preparation start,
+a date before today (except moving a reported historical session within its own date), before the preparation start,
 ending after the exam date or overlapping another study session of the plan. A
-reported session moves only within its own date: other dates are dimmed in month
-view and refused with 「기록한 일정은 같은 날 안에서만 옮길 수 있어요.」, and on its
+reported historical session moves only within its own date: other dates are dimmed in month
+view and refused with 「지난 날짜에 기록한 일정은 같은 날 안에서만 옮길 수 있어요.」, and on its
 own date it may go to an earlier time that has already passed. Confirming sends
 the move through the same chosen-time flow as 시간 직접 옮기기, including the
 calendar overlap review and the one-time outside-window question; the sheet shows
 its progress. The destination and the source are checked again at the moment of
-sending: a destination in the past of a reported session is sent as one `batch`
-`moves` entry instead of the manual request, and an unreported session that has
-started meanwhile is refused with 「이미 시작한 일정은 기록한 뒤에 옮길 수 있어요.」.
+sending: a permitted destination earlier than the current minute is sent as one
+`batch` `moves` entry instead of the manual request. An unreported source that
+has become yesterday's session while reviewing must be recorded first.
+When a confirmed move changes a recorded session's date to tomorrow or later,
+that session becomes unreported (미확인), rather than an explicit 0% report.
+Same-date time changes and other sessions keep their reports. Previews,
+cancellation and rejected moves do not clear records; verified reload after an
+uncertain move uses the same rule. This applies to both Demo and Live and is
+persisted with the accepted rows, without a server API change.
+Before confirming a move that would clear reports, a dialog explains that future
+sessions cannot be reported and moving resets the recorded progress to 미확인.
+취소 (including Back/outside dismissal) keeps the proposal and reports; only
+초기화하고 이동하기 proceeds to the existing move/overlap flow. Single calendar
+moves, date-only moves, day-edit batches, conflict-batch confirmation and the
+chosen-time editor use the same notice. Consent is tied to the source records,
+destinations and current date, and is cleared when the move is cancelled.
 If that move would cut a longer study block so that a future block falls under
 30 minutes, 「30분보다 짧아지는 일정이 생겨요.」 lists each interval before anything
 is saved or sent; 옮기기 sends one `batch` with exactly that list as
 `confirm_shortened_sessions`, 취소 sends and saves nothing. 자동 수정하기 on the
-calendar suggests a time for a reported session only on its own date, including a
+calendar suggests a time for a reported historical session only on its own date, including a
 time that has passed, and reads phone events from the day before so an event
 crossing midnight is respected. In month view,
 tap a date or swipe up on the calendar to see its sessions below the grid.
@@ -911,14 +924,25 @@ were replaced. A base week without windows reads 기본 시간 없음 instead of
 Older saved collections show the same summary, and listing them rewrites nothing.
 The summary wraps at large text sizes, and the whole card remains one tap target.
 
-**Making a new plan from a plan's inputs.** While a new plan's inputs are still
-held, its plan view offers 입력 바꿔 새 계획 만들기, which reopens those inputs at
-공부 시간. On that route the generate button reads 새 계획 만들기, with the note
-계획 N은 그대로 두고 새 계획을 만들어요 above it; editing inputs or going back
-through earlier steps keeps both. Generating adds a new numbered plan and leaves
-the source plan unchanged. Starting 계획 생성 from home, resuming or discarding a
-draft, or registering the new plan returns the button to 계획 만들기. The route is
-not saved, so after the process ends the step reads 계획 만들기 again.
+**Making a new plan from a plan's inputs.** Every saved plan offers
+입력 바꿔 새 계획 만들기, including after process death, another generation, or
+creation-form edits. This reads that plan's stored request rather than the
+current form or its adjusted schedule rows: certification, self-assessment,
+submitted diagnostic questions/answers, preparation/exam dates, minute-precise
+base windows and whole-week replacements (including explicit rest weeks).
+The adaptive request stores its submitted baseline only; follow-up answers and
+expired attempt tokens are not reconstructed. Unknown legacy level descriptions
+or missing answers reopen the necessary input step for correction; an elapsed
+exam reopens dates. Other complete plans reopen 공부 선호 시간.
+
+The generate button reads 새 계획 만들기 and the fixed footer says
+계획 N은 그대로 두고 새 계획을 만들어요. New generation appends a separate
+numbered plan and server identity, with no inherited check-ins, while the source
+plan, schedules, records and other plans remain unchanged. Back/cancel or a
+failed generation does not replace or delete the source. Copying itself performs
+no network request or plan-store write. Busy or unsaved operations disable the
+visible button until they finish; they do not hide it. A saved draft remains on
+disk until the learner explicitly saves or discards creation inputs.
 
 **Local storage.** The list is saved on the device, so it survives rotation,
 navigation, closing the app and process death. Each entry keeps its number,

@@ -64,16 +64,17 @@ class StudyTimeEditorUiTest {
         },
         onCancel: () -> Unit = {},
         onConfirm: (WeekWindows) -> Unit = {},
-    ) = compose.setContent { StudyTimeEditor(initial, overrides, today, impact, busy = false, onCancel = onCancel, onConfirm = onConfirm) }
+    ) = compose.setContent { StudyTimeEditor(initial, overrides, today, { impact(it.base) }, busy = false, onCancel = onCancel, onConfirm = { onConfirm(it.base) }) }
 
     @Test fun opensWithExactlyTheCurrentTimesAndClosingChangesNothing() {
         var cancelled = 0
         var confirmed = 0
         show(onCancel = { cancelled++ }, onConfirm = { confirmed++ })
         compose.onNodeWithContentDescription("주간 공부 시간표: 월 19:00–21:00; 수 20:00–22:00").assertIsDisplayed()
-        compose.onNodeWithTag("study-time-total").assertTextContains("주 2일 · 4시간")
+        compose.onNodeWithText("주 2일 · 4시간").assertIsDisplayed()
         compose.onNodeWithTag("study-time-impact").assertTextContains("지금 공부 시간과 같아요.")
-        compose.onNodeWithText("확인").performClick()
+        compose.onNodeWithText("변경 예정 보기").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("계획으로 돌아가기").performClick()
         compose.runOnIdle {
             assertEquals(1, cancelled)
             assertEquals(0, confirmed)
@@ -84,11 +85,12 @@ class StudyTimeEditorUiTest {
         var confirmed = 0
         var cancelled = 0
         show(onCancel = { cancelled++ }, onConfirm = { confirmed++ })
-        compose.onNodeWithText("분 단위로 직접 입력하기").performClick()
+        compose.onNodeWithText("설정").performClick()
         compose.onNodeWithContentDescription("월요일 시간대 1 삭제").performScrollTo().performClick()
         compose.onNodeWithContentDescription("수요일 시간대 1 삭제").performScrollTo().performClick()
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
         compose.onNodeWithTag("study-time-impact").assertTextContains("공부 시간을 한 곳 이상 넣어 주세요.")
-        compose.onNodeWithText("확인").performClick()
+        compose.onNodeWithText("변경 예정 보기").assertIsNotEnabled()
         compose.runOnIdle {
             assertEquals(0, confirmed)
             assertEquals(0, cancelled)
@@ -98,25 +100,29 @@ class StudyTimeEditorUiTest {
     @Test fun aChangedWeekIsConfirmedWithTheDrawnTimes() {
         var confirmed: WeekWindows? = null
         show(onConfirm = { confirmed = it })
-        compose.onNodeWithText("분 단위로 직접 입력하기").performClick()
+        compose.onNodeWithText("설정").performClick()
         compose.onNodeWithContentDescription("수요일 시간대 1 삭제").performScrollTo().performClick()
-        compose.onNodeWithText("확인").performClick()
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        compose.onNodeWithText("저장하기").performClick()
         compose.runOnIdle { assertEquals(mapOf(Weekday.MONDAY to initial.getValue(Weekday.MONDAY)), confirmed) }
     }
 
-    @Test fun weeksWithTheirOwnTimesAreNamedOnlyWhenTheyStillApply() {
-        show(overrides = mapOf(
-            LocalDate.of(2026, 11, 2) to initial, // already over
-            LocalDate.of(2026, 11, 16) to initial, // the current week
-            LocalDate.of(2026, 11, 23) to initial,
-        ))
-        compose.onNodeWithTag("study-time-override-notice").assertIsDisplayed()
-            .assertTextContains("따로 공부 시간을 정한 주 2개", substring = true)
+    @Test fun weeksWithTheirOwnTimesCanBeViewedAndEdited() {
+        show(overrides = mapOf(today.plusWeeks(1) to initial))
+        compose.onNodeWithContentDescription("다음 주").performClick()
+        compose.onNodeWithTag("availability-palette").performClick()
+        compose.onNodeWithText("이번 주 추가").assertIsDisplayed()
+        compose.onNodeWithTag("availability-palette").performClick()
+        compose.onNodeWithText("이번 주 쉬어요").assertIsDisplayed()
+        compose.onNodeWithContentDescription("이전 주").performClick()
     }
 
-    @Test fun noNoticeWithoutReplacementWeeks() {
-        show()
-        compose.onAllNodesWithText("따로 공부 시간을 정한 주", substring = true).assertCountEquals(0)
+    @Test fun paletteSelectionAloneDoesNotSubmitChanges() {
+        var submitted = 0
+        show(onConfirm = { submitted++ })
+        repeat(3) { compose.onNodeWithTag("availability-palette").performClick() }
+        compose.onNodeWithText("변경 예정 보기").assertIsNotEnabled()
+        compose.runOnIdle { assertEquals(0, submitted) }
     }
 
     private fun plan(demo: Boolean) = SessionPlan.register(1,

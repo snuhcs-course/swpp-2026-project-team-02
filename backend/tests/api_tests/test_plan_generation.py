@@ -192,6 +192,10 @@ class PlanGenerationHttpTests(unittest.TestCase):
                 self.assertEqual(len(self.replies), 3)
                 self.assertEqual(len(body["tool_calls"]), 3)
                 self.assertTrue(body["agent_summary"])
+                explanation = body["allocation_explanation"]
+                self.assertEqual(explanation["kind"], "generation")
+                self.assertEqual(explanation["after_total_minutes"], sum(planned_minutes_by_date(body["schedules"]).values()))
+                self.assertTrue(all(topic["reasons"] for topic in explanation["topics"]))
                 csv_name = Path(body["schedule_csv_file"]).name
                 metadata_name = Path(csv_name).stem + ".meta.json"
                 self.assertEqual(self.saved_files(), sorted([csv_name, metadata_name]))

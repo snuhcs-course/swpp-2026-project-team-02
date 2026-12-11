@@ -135,6 +135,7 @@ fun AvailabilityScreen(
     inputEditSource: Int? = null,
     onClose: (() -> Unit)? = null,
     existingBusy: List<com.swpp.licenseplanner.domain.AvailabilityBusy> = emptyList(),
+    editor: AvailabilityEditorOptions? = null,
 ) {
     var editing by rememberSaveable(stateSaver = WindowTargetSaver) { mutableStateOf<AvailabilityWindowTarget?>(null) }
     val week = form.shownWeek(selectedWeek)
@@ -146,7 +147,7 @@ fun AvailabilityScreen(
     }
     AvailabilityCalendarPage(form, selectedWeek, generating, plansSaved, calendarRead, actions,
         onBack, onGenerate, onReadCalendar, onOpenCalendarSettings, inputEditSource, onClose,
-        onEditWindow = { editing = it }, existingBusy = existingBusy)
+        onEditWindow = { editing = it }, existingBusy = existingBusy, editor = editor)
 
     editing?.let { target ->
         key(target) {

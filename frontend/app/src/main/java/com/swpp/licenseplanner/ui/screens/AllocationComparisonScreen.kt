@@ -38,7 +38,7 @@ internal fun AllocationComparisonScreen(name: String, changes: List<AllocationCh
     val beforeColor = Color(0xFF9CA4AE)
     val afterColor = Color(0xFF518967)
     val maximum = changes.maxOfOrNull { maxOf(it.before, it.after) }?.coerceAtLeast(1) ?: 1L
-    AppScreen("주제별 배정 시간 비교", onNav = onBack, aboveAction = { AgentCommentButton(agentSummary) }, footer = {
+    AppScreen("주제별 배정 시간 비교", trailing = { ContextHelpButton(ContextHelpTopic.ALLOCATION) }, onNav = onBack, aboveAction = { AgentCommentButton(agentSummary) }, footer = {
         PrimaryButton("달력에서 변경 예정 일정 보기", onPreview, intent = ButtonIntent.Preview)
         Note("마지막 적용 전까지 실제 일정은 바뀌지 않아요.")
     }) {

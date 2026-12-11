@@ -127,25 +127,6 @@ internal fun planViewAlert(plan: SessionPlan): PlanViewAlert? = when {
     else -> null
 }
 
-/** The plan view's creation action, if any. */
-internal enum class PlanInputAction(val label: String) {
-    /** Opens 공부 시간 with the inputs that produced this plan; generating adds a new plan. */
-    EditInputs("입력 바꿔 새 계획 만들기"),
-    /** Starts creation as Home does; offered only for a plan without study sessions. */
-    NewPlan("새 계획 만들기"),
-}
-
-/**
- * The input action is offered only while the creation form still holds the inputs of plan
- * [ordinal] ([generatedPlan] is cleared by any later form change). An empty plan without held
- * inputs offers a new creation instead; other plans offer neither.
- */
-internal fun planInputAction(ordinal: Int, generatedPlan: Int?, hasSessions: Boolean): PlanInputAction? = when {
-    generatedPlan == ordinal -> PlanInputAction.EditInputs
-    !hasSessions -> PlanInputAction.NewPlan
-    else -> null
-}
-
 /** Index of the week holding [scheduleId], or -1. */
 private fun weekIndexHolding(weeks: List<WeekPlan>, scheduleId: String): Int =
     weeks.indexOfFirst { week -> week.days.any { day -> day.sessions.any { it.scheduleId == scheduleId } } }
@@ -166,7 +147,6 @@ private fun weekIndexHolding(weeks: List<WeekPlan>, scheduleId: String): Int =
 @Composable
 fun PlanScreen(
     plan: SessionPlan,
-    generatedPlan: Int?,
     exportCount: Int,
     exportBlock: ExportBlock?,
     onExport: () -> Unit,
@@ -174,7 +154,7 @@ fun PlanScreen(
     regenerationReason: String? = null,
     onBack: () -> Unit,
     onEditInputs: () -> Unit,
-    onCreate: () -> Unit,
+    inputEditReason: String? = null,
     onHome: () -> Unit,
     onAdjust: () -> Unit,
     checkIns: CheckInRows,
@@ -218,9 +198,8 @@ fun PlanScreen(
         }
     }
     val week = weeks.getOrNull(weekIndex.coerceIn(0, (weeks.size - 1).coerceAtLeast(0)))
-    val summary = response.agentSummary?.takeIf { it.isNotBlank() }
+    val summary = response.commentSummary?.takeIf { it.isNotBlank() }
     val alert = planViewAlert(plan)
-    val inputAction = planInputAction(plan.ordinal, generatedPlan, hasSessions = weeks.isNotEmpty())
 
     Scaffold(
         containerColor = com.swpp.licenseplanner.ui.components.ScreenBackground,
@@ -305,12 +284,10 @@ fun PlanScreen(
             item { SecondaryButton("일정 조정하기", onAdjust, enabled = !deleting) }
             // With no sessions export is disabled, so starting over is the next step unless a storage retry is.
             val inputActionLeads = week == null && storage == PlanStorage.Ready
-            inputAction?.let { action ->
-                val onInput = if (action == PlanInputAction.EditInputs) onEditInputs else onCreate
-                item {
-                    if (inputActionLeads) PrimaryButton(action.label, onInput, enabled = !deleting)
-                    else SecondaryButton(action.label, onInput, enabled = !deleting)
-                }
+            item {
+                if (inputActionLeads) PrimaryButton("입력 바꿔 새 계획 만들기", onEditInputs, enabled = !deleting && inputEditReason == null)
+                else SecondaryButton("입력 바꿔 새 계획 만들기", onEditInputs, enabled = !deleting && inputEditReason == null)
+                inputEditReason?.let { Note(it) }
             }
             item { SecondaryButton("처음으로", onHome, enabled = !deleting) }
             item {
