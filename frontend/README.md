@@ -2227,3 +2227,19 @@ adb shell am start -n com.swpp.licenseplanner.demo/com.swpp.licenseplanner.ui.sc
 각 시나리오를 선택한 뒤 미리보기의 ‘적용하기’를 누르세요. ‘처음부터’는 테스트 데이터만 초기화합니다.
 `RequestTransmissionTest`는 별도로 실제 TLS 핸드셰이크 실패와 전송 후 연결 종료를 검증합니다.
 테스트 리소스 `localhost-retry.p12`는 localhost 전용 공개 테스트 인증서이며 앱에 포함되지 않습니다.
+
+### 공휴일 캘린더와 바쁜 시간
+
+공휴일 전용 캘린더의 종일 일정은 달력에 표시하되, 충돌 검사 및 계획 생성·조정의
+`busy_schedules`에서는 제외합니다. Google의 `#holiday@group.v.calendar.google.com`으로
+끝나는 캘린더 식별자 또는 읽기 전용 캘린더의 정확한 공휴일 이름을 사용합니다
+(`CalendarHolidayPolicy.kt`의 허용 목록). 캘린더 이름은 기기 안에서만 판별하며 서버로 보내지 않습니다.
+일정 제목으로 공휴일을 추측하지 않고, 일반 종일 약속과 출처를 식별할 수 없는 일정은
+기존처럼 바쁜 시간으로 유지합니다. OEM별 임의 이름의 공휴일 피드는 추가 식별 정보가 필요할 수 있습니다.
+`CalendarHolidayPolicyTest`, `CalendarMoveTest`, 실제 Calendar Provider를 사용하는
+`CalendarProviderIntegrationTest`에서 표시·충돌·배정 경로와 일반 종일 약속 보존을 검증합니다.
+
+공부 선호 시간 구성 화면은 기본 달력과 같은 일요일–토요일 순서로 표시합니다.
+표시 주는 일요일부터 시작하지만 서버의 주별 예외 키는 기존 월요일 기준을 유지합니다.
+`AvailabilityWeekDisplay.kt`에서 각 열의 실제 날짜를 저장 주로 변환하므로, 일요일·월요일을
+함께 칠해도 각 날짜의 추가·휴식 설정과 한 번의 실행 취소가 보존됩니다.

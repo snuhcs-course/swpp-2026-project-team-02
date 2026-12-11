@@ -43,6 +43,17 @@ class CalendarMoveTest {
 
     private fun draft(start: LocalDateTime, timed: Boolean = true) = CalendarMoveDraft(study1, start, timed)
 
+    @Test fun informationalHolidayDisplaysWithoutCreatingCalendarConflicts() {
+        val holiday = com.swpp.licenseplanner.data.CalendarDisplayEvent("holiday", "공휴일",
+            study1.start.toLocalDate().atStartOfDay(), study1.start.toLocalDate().plusDays(1).atStartOfDay(), true, false)
+        val shown = calendarEntries(listOf(plan), phone = listOf(holiday))
+        assertFalse(shown.single { it.phone }.blocksTime)
+        assertTrue(calendarConflicts(shown, now).isEmpty())
+        assertEquals(1, calendarConflicts(shown.map { if (it.phone) it.copy(blocksTime = true) else it }, now).size)
+        val timedInfo = shown.single { it.phone }.copy(allDay = false, start = study1.start, end = study1.end)
+        assertTrue(calendarMoveOverlaps(draft(study1.start), listOf(timedInfo)).isEmpty())
+    }
+
     @Test fun dateOnlyMoveKeepsTheOriginalTimeAndDurationOnTheChosenDate() {
         val original = draft(LocalDateTime.of(2026, 12, 1, 21, 30)).copy(origin = CalendarMoveOrigin.Detail, auto = true)
         val dateOnly = dateOnlyCalendarMove(original)

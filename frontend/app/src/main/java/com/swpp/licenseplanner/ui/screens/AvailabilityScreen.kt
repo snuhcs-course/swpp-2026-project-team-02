@@ -365,7 +365,7 @@ internal fun StudyWindowDialog(
                 if (adding) {
                     FieldLabel("같은 시간에 공부할 요일")
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        for (day in Weekday.entries) {
+                        for (day in availabilityDisplayDays) {
                             WeekdayChip(
                                 day = day,
                                 selected = day in chosen,
@@ -503,7 +503,7 @@ internal fun dateAvailabilityLabel(context: StudyAvailability?, date: LocalDate)
 
 internal fun originalAvailabilityLabels(context: StudyAvailability?): List<String> {
     if (context == null) return listOf("공부 가능 시간 정보가 없어요.")
-    fun labels(week: WeekWindows): String = Weekday.entries.mapNotNull { day ->
+    fun labels(week: WeekWindows): String = availabilityDisplayDays.mapNotNull { day ->
         week[day]?.takeIf { it.isNotEmpty() }?.let { windows ->
             "${day.label} ${windows.joinToString(" · ", transform = ::windowRangeLabel)}"
         }

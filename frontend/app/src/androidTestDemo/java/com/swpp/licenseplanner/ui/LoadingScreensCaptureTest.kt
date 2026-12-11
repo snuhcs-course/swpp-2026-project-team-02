@@ -151,11 +151,13 @@ class LoadingScreensCaptureTest {
         compose.onNodeWithText("공부 시간 바꾸기").assertIsDisplayed()
         compose.onNodeWithText("변경 예정 보기").assertIsNotEnabled()
         fun stroke(hour: String) {
-            val rail = compose.onNodeWithText(hour).bounds()
+            // The Sunday date is also "6"; anchor both strokes to the unambiguous 5pm rail.
+            val rail = compose.onNodeWithText("5").bounds()
             val metrics = InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics
-            val x = rail.right + (metrics.widthPixels - rail.right) / 7f * 1.5f
-            val y = rail.top + 12 * metrics.density
-            val end = rail.top + 42 * metrics.density
+            val x = compose.onNodeWithText("화").bounds().exactCenterX()
+            val hourOffset = if (hour == "6") 60 * metrics.density else 0f
+            val y = rail.top + hourOffset + 12 * metrics.density
+            val end = rail.top + hourOffset + 42 * metrics.density
             val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
             val down = SystemClock.uptimeMillis()
             for ((action, at) in listOf(MotionEvent.ACTION_DOWN to y, MotionEvent.ACTION_MOVE to end, MotionEvent.ACTION_UP to end)) {
@@ -182,7 +184,7 @@ class LoadingScreensCaptureTest {
         check(submitted == null)
         capture("study-time-editor-week-specific-preferences")
         compose.onNodeWithText("다음 주").performClick()
-        compose.onNodeWithText("12월 14일 – 12월 20일").assertIsDisplayed()
+        compose.onNodeWithText("12월 13일 – 12월 19일").assertIsDisplayed()
         compose.onNodeWithText("이전 주").performClick()
         compose.onNodeWithText("공부 시간 변경 도움말 · 공부 시간 안내").performClick()
         capture("study-time-editor-help")
@@ -385,7 +387,7 @@ class LoadingScreensCaptureTest {
                     rows.forEach { entry ->
                         CalendarEntryChip(entry, day, day,
                             Modifier.width(180.dp).height(java.time.Duration.between(entry.start, entry.end).toMinutes().toInt().dp),
-                            onClick = {}, lines = 2, size = chipSize)
+                            onClick = {}, size = chipSize)
                     }
                 }
             }
@@ -1670,6 +1672,9 @@ class LoadingScreensCaptureTest {
         val hintBounds = compose.onNodeWithText(hintText).bounds()
         val paletteBounds = compose.onNodeWithText("시간 설정 팔레트").bounds()
         check(hintBounds.right + 32 <= paletteBounds.left)
+        val dayColumns = listOf("일", "월", "화", "수", "목", "금", "토").map { compose.onNodeWithText(it).bounds() }
+        check(dayColumns.zipWithNext().all { (left, right) -> left.left < right.left })
+        compose.onNodeWithText("12월 6일 – 12월 12일").assertIsDisplayed()
         check(!compose.hasVisibleText("이번 주 휴식")) { "The persistent legend should be in help, not above the calendar" }
         compose.onNodeWithText("공부 시간 안내").performClick()
         listOf("매주 반복", "이번 주 추가", "이번 주 휴식").forEach { compose.onNodeWithText(it).assertIsDisplayed() }
@@ -1693,9 +1698,10 @@ class LoadingScreensCaptureTest {
             val density = InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.density
             val startY = hourTop + 12 * density
             val endY = hourTop + 42 * density
+            val x = compose.onNodeWithText("화").bounds().exactCenterX()
             val down = SystemClock.uptimeMillis()
             for ((action, y) in listOf(MotionEvent.ACTION_DOWN to startY, MotionEvent.ACTION_MOVE to endY, MotionEvent.ACTION_UP to endY)) {
-                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, 300f, y, 0)
+                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0)
                 check(automation.injectInputEvent(event, true)); event.recycle()
             }
             SystemClock.sleep(350)
@@ -1728,7 +1734,7 @@ class LoadingScreensCaptureTest {
         check(form.availability == base)
         compose.onNodeWithText("다음 주").performClick()
         SystemClock.sleep(350)
-        compose.onNodeWithText("12월 14일 – 12월 20일").assertIsDisplayed()
+        compose.onNodeWithText("12월 13일 – 12월 19일").assertIsDisplayed()
         compose.onNodeWithText("설정").performClick()
         compose.onNodeWithText("공부 시간 추가 설정").assertIsDisplayed()
     }
@@ -2031,6 +2037,74 @@ class LoadingScreensCaptureTest {
         capture("110-session-add-ready")
     }
 
+    @Test fun captureOutsideNoticeUnfoldingOnTheCalendar() {
+        val start = today.plusDays(2).atTime(16, 0)
+        val calendar = state().apply { pendingMove = CalendarMoveRequest(1, "study-1", start) }
+        var selection by mutableStateOf(AdjustmentSelection())
+        compose.setContent { LicensePlannerTheme {
+            Calendar(calendar, adjustment = selection, moveSubmit = { ordinal, id, destination ->
+                selection = AdjustmentSelection(ordinal, id,
+                    AdjustmentState.Failure(com.swpp.licenseplanner.data.ApiError.ManualMoveRejected(ManualMoveRejection.OutsideStudyWindows)),
+                    manual = ManualDraft(destination))
+                true
+            })
+        } }
+        compose.onNodeWithText("적용하기").assertIsDisplayed()
+        compose.onNodeWithText("상세 일정 접기").performClick()
+        SystemClock.sleep(400)
+        compose.onNodeWithText("이동 안내 펼치기").assertIsDisplayed()
+        capture("outside-notice-calendar-before")
+        compose.onNodeWithText("적용하기").performClick()
+        compose.onNodeWithText(CalendarMoveText.OUTSIDE).assertIsDisplayed()
+        SystemClock.sleep(500)
+        val oldTime = compose.onNodeWithText("18:00–19:00").bounds()
+        val newTime = compose.onNodeWithText("16:00–17:00").bounds()
+        val button = compose.onNodeWithText("이동하기").buttonBounds()
+        val density = InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.density
+        check(oldTime.height() >= 17 * density && newTime.height() >= 17 * density)
+        check(oldTime.bottom < button.top && newTime.bottom < button.top)
+        compose.onNodeWithText("상세 일정 접기").assertIsDisplayed()
+        capture("outside-notice-calendar-after")
+    }
+
+    @Test fun outsideMoveNoticeUnfoldsAndKeepsFullTimeCardsAbovePinnedActions() {
+        var timeline by mutableStateOf(true)
+        var progress by mutableStateOf<CalendarMoveProgress?>(null)
+        var confirmations = 0
+        val entry = calendarEntries(listOf(plan)).first { it.id == "study-1" }
+        val draft = CalendarMoveDraft(entry, entry.start.plusDays(1).minusHours(2), timed = true)
+        val state = CalendarMoveState().apply { sheetExpanded = true; resizeSheet(false, true) }
+        compose.setContent { LicensePlannerTheme {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+                CalendarMoveSheet(state, draft, listOf(entry), null, progress, timeline,
+                    {}, {}, { confirmations++ }, {}, {}, {})
+            }
+        } }
+        check(!state.sheetExpanded && state.sheetMinimal)
+        compose.runOnIdle { progress = CalendarMoveProgress.OutsideWindows }
+        SystemClock.sleep(400)
+        val density = InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.density
+        fun checkTimes() {
+            compose.onNodeWithText(CalendarMoveText.OUTSIDE).assertIsDisplayed()
+            val before = compose.onNodeWithText(calendarMoveTimes(entry.start, entry.end)).bounds()
+            val after = compose.onNodeWithText(calendarMoveTimes(draft.start, draft.end)).bounds()
+            val button = compose.onNodeWithText("이동하기").buttonBounds()
+            check(before.height() >= 17 * density && after.height() >= 17 * density) { "Clipped time cards: $before / $after" }
+            check(before.bottom <= button.top && after.bottom <= button.top)
+        }
+        check(state.sheetExpanded && !state.sheetMinimal)
+        checkTimes()
+        capture("outside-move-notice-expanded-timeline")
+        compose.onNodeWithText("이동하기").performClick()
+        check(confirmations == 1)
+        compose.runOnIdle { timeline = false; progress = null; state.resizeSheet(false, false) }
+        compose.runOnIdle { progress = CalendarMoveProgress.OutsideWindows }
+        SystemClock.sleep(400)
+        check(state.sheetExpanded && !state.sheetMinimal)
+        checkTimes()
+        capture("outside-move-notice-expanded-month")
+    }
+
     @Test fun moveWarningsShareHeaderAboveTimeComparison() {
         var timeline by mutableStateOf(false)
         var problem by mutableStateOf<CalendarMoveProblem?>(null)
@@ -2084,6 +2158,68 @@ class LoadingScreensCaptureTest {
         compose.onNodeWithText("학습 진행률 저장 중").assertIsDisplayed()
         SystemClock.sleep(350)
         capture("08-today-report-saving")
+    }
+
+    @Test fun todayScheduleListScrollsWhileHeaderAndActionsStayFixed() {
+        val original = calendarEntries(listOf(plan)).first { it.id == "study-2" }
+        val entries = (1..8).map { original.copy(id = "today-$it", title = "오늘 학습 $it") }
+        compose.setContent { LicensePlannerTheme {
+            TodaySessionsDialog(today, entries, emptyList(), { _, _ -> true },
+                percentFor = { _, _ -> null }, onReport = { true }, onOpen = {}, onClose = {}, onDiagnose = {})
+        } }
+        val title = compose.onNodeWithText("오늘의 일정").bounds()
+        val diagnose = compose.onNodeWithText("자가 진단").buttonBounds()
+        val save = compose.onNodeWithText("저장하기").buttonBounds()
+        compose.onNodeWithText("오늘 학습 1").assertIsDisplayed()
+        compose.scrollToText("오늘 학습 8")
+        compose.onNodeWithText("오늘 학습 8").assertIsDisplayed()
+        check(title == compose.onNodeWithText("오늘의 일정").bounds())
+        check(diagnose == compose.onNodeWithText("자가 진단").buttonBounds())
+        check(save == compose.onNodeWithText("저장하기").buttonBounds())
+        capture("today-fixed-footer-scrolled-list")
+    }
+
+    @Test fun todayDiagnosisSavesStagedProgressBeforeOpeningThePlanPicker() {
+        var choosing by mutableStateOf(false)
+        var selected: Int? = null
+        val saved = mutableMapOf<Pair<Int, String>, Int>()
+        val finish = CompletableDeferred<Boolean>()
+        val entry = calendarEntries(listOf(plan)).first { it.id == "study-2" }
+        compose.setContent { LicensePlannerTheme {
+            if (choosing) TodayDiagnosisDialog(listOf(plan), { null }, { selected = it }, { choosing = false })
+            else TodaySessionsDialog(today, listOf(entry), emptyList(), { _, _ -> true },
+                percentFor = { _, _ -> null }, onReport = { edits -> saved.putAll(edits); finish.await() },
+                onOpen = {}, onClose = {}, onDiagnose = { choosing = true })
+        } }
+        compose.onNodeWithText("일부 했어요").performClick()
+        compose.onNodeWithText("자가 진단").assertIsDisplayed()
+        compose.onNodeWithText("자가 진단").performClick()
+        compose.onNodeWithText("학습 진행률 저장 중").assertIsDisplayed()
+        check(!choosing && saved == mapOf((1 to "study-2") to 50))
+        compose.runOnIdle { finish.complete(true) }
+        SystemClock.sleep(300)
+        compose.onNodeWithText("어떤 계획을 진단할까요?").assertIsDisplayed()
+        compose.onNodeWithText("취소").performClick()
+        compose.onNodeWithText("오늘의 일정").assertIsDisplayed()
+        // With no staged changes, the same fixed-label button opens the picker immediately.
+        compose.onNodeWithText("자가 진단").performClick()
+        compose.onNodeWithText(plan.displayName).performClick()
+        check(selected == plan.ordinal)
+    }
+
+    @Test fun todayDiagnosisDoesNotNavigateWhenProgressCannotBeSaved() {
+        var opened = false
+        val entry = calendarEntries(listOf(plan)).first { it.id == "study-2" }
+        compose.setContent { LicensePlannerTheme {
+            TodaySessionsDialog(today, listOf(entry), emptyList(), { _, _ -> true },
+                percentFor = { _, _ -> null }, onReport = { false }, onOpen = {}, onClose = {},
+                onDiagnose = { opened = true })
+        } }
+        compose.onNodeWithText("다 했어요").performClick()
+        compose.onNodeWithText("자가 진단").performClick()
+        compose.onNodeWithText("저장하지 못했어요. 잠시 후 다시 확인해 주세요.").assertIsDisplayed()
+        compose.onNodeWithText("자가 진단").assertIsDisplayed()
+        check(!opened)
     }
 
     @Test fun todayReportsWaitForConfirmationAndKeepSpinnerInButton() {
@@ -2305,6 +2441,29 @@ class LoadingScreensCaptureTest {
 
     @Test fun weekOverlapPreviewSharesWidths() = overlapPreviewWidths(CalendarView.Week)
     @Test fun dayOverlapPreviewSharesWidths() = overlapPreviewWidths(CalendarView.Day)
+
+    @Test fun weekTitlesUseMoreThanTwoLinesWithoutGrowingTheTimeSlot() { tallChipTitle(CalendarView.Week) }
+    @Test fun dayTitlesUseMoreThanTwoLinesWithoutGrowingTheTimeSlot() { tallChipTitle(CalendarView.Day) }
+
+    private fun tallChipTitle(view: CalendarView) {
+        val date = today.plusDays(3)
+        val title = "데이터베이스 관계형 모델과 정규화 원리 및 SQL 활용을 학습하고 기출 문제 풀이와 오답 분석으로 핵심 개념을 복습합니다."
+        val entry = CalendarEntry(1, "long-title", title, date.atTime(18, 0), date.atTime(20, 0))
+        val scroll = androidx.compose.foundation.ScrollState(0)
+        compose.setContent { LicensePlannerTheme {
+            TimedCalendar(view.range(date), today, listOf(entry), emptySet(), scroll, Modifier.fillMaxSize(),
+                onDay = {}, onEntry = {}, periodEnd = today.plusMonths(1))
+        } }
+        val density = InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.density
+        compose.runOnIdle { scroll.dispatchRawDelta(17 * 60 * density) }
+        val text = compose.onNodeWithText(title).bounds()
+        val chip = compose.onNodeWithText(entry.accessibilityLabel()).bounds()
+        val lineHeight = if (view == CalendarView.Day) 18.9f else 13.5f
+        check(text.height() > 2 * lineHeight * density + 1) { "Still limited to two lines: $text" }
+        check(text.top >= chip.top && text.bottom <= chip.bottom) { "Title clipped vertically: $text / $chip" }
+        check(kotlin.math.abs(chip.height() - 120 * density) <= 2) { "Time slot height changed: $chip" }
+        capture(if (view == CalendarView.Week) "week-title-wraps-to-slot-height" else "day-title-wraps-to-slot-height")
+    }
 
     @Test fun weekTitlesHideWhenTooShortAndDoNotShowTimes() { timedChipTitles(CalendarView.Week) }
     @Test fun dayTitlesHideWhenTooShortAndDoNotShowTimes() { timedChipTitles(CalendarView.Day) }

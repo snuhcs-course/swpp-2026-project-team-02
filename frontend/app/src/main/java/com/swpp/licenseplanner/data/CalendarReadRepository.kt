@@ -48,6 +48,7 @@ class CalendarDisplayEvent(
     val start: LocalDateTime,
     val end: LocalDateTime,
     val allDay: Boolean,
+    val blocksTime: Boolean = true,
 )
 
 sealed interface CalendarDisplayOutcome {
@@ -90,15 +91,21 @@ internal class ProviderInstanceRow(
     val selfAttendeeStatus: Int?,
     val description: String?,
     val title: String? = null,
+    val informationalHoliday: Boolean = false,
 ) {
     /**
      * Busy and tentative occurrences block time. Canceled, deleted, free and self-declined ones do not,
      * nor do events this app exported itself. An absent optional value is not a reason to drop a row.
      */
-    fun blocksTime(): Boolean =
+    fun blocksTime(): Boolean = !informationalHoliday && visibleOccurrence() &&
+        availability != CalendarContract.Events.AVAILABILITY_FREE
+
+    fun shouldDisplay(): Boolean = visibleOccurrence() &&
+        (informationalHoliday || availability != CalendarContract.Events.AVAILABILITY_FREE)
+
+    private fun visibleOccurrence(): Boolean =
         status != CalendarContract.Events.STATUS_CANCELED &&
             !deleted &&
-            availability != CalendarContract.Events.AVAILABILITY_FREE &&
             selfAttendeeStatus != CalendarContract.Attendees.ATTENDEE_STATUS_DECLINED &&
             !CalendarExport.isExportedDescription(description)
 }
@@ -110,13 +117,13 @@ internal fun eligibleInstances(rows: Sequence<ProviderInstanceRow>): List<Provid
 internal fun mapDisplayInstances(rows: List<ProviderInstanceRow>, window: CalendarReadWindow): List<CalendarDisplayEvent> {
     val startOfRange = window.start.atStartOfDay()
     val endOfRange = window.endExclusive.atStartOfDay()
-    return rows.asSequence().filter { it.blocksTime() }.mapNotNull { row ->
+    return rows.asSequence().filter { it.shouldDisplay() }.mapNotNull { row ->
         val instance = row.instance
         if (instance.eventId <= 0 || instance.endMillis <= instance.beginMillis) return@mapNotNull null
         val (start, end) = instance.localInterval()
         if (start >= endOfRange || end <= startOfRange) return@mapNotNull null
         CalendarDisplayEvent(timingKey("display/${instance.eventId}/${instance.beginMillis}"),
-            row.title?.takeIf { it.isNotBlank() } ?: "휴대폰 일정", start, end, instance.allDay)
+            row.title?.takeIf { it.isNotBlank() } ?: "휴대폰 일정", start, end, instance.allDay, row.blocksTime())
     }.distinctBy { it.key }.sortedWith(compareBy({ it.start }, { it.end }, { it.key })).toList()
 }
 

@@ -51,15 +51,24 @@ internal fun AvailabilityCalendarPage(
 ) {
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var brush by rememberSaveable { mutableStateOf(TimeBrush.Weekly) }
-    val weeks = form.studyWeeks
-    val week = form.shownWeek(selectedWeek)
-    val source = week?.let(form::weekSource) ?: WeekSource.BASE
-    val editWeek = week?.takeIf { source != WeekSource.BASE }
-    val days = editWeek?.let(form.availabilityOverrides::get) ?: form.availability
+    val weeks = availabilityDisplayWeeks(form)
+    var selectedSunday by rememberSaveable { mutableStateOf<LocalDate?>(null) }
+    val week = selectedSunday?.takeIf { it in weeks }
+        ?: availabilitySunday(maxOf(selectedWeek ?: form.preparationStart, form.preparationStart)).takeIf { it in weeks }
+        ?: weeks.firstOrNull()
+    fun showWeek(sunday: LocalDate) {
+        selectedSunday = sunday
+        val stored = sunday.plusDays(1).takeIf { it in form.studyWeeks }
+            ?: StudyAvailability.mondayOf(maxOf(sunday, form.preparationStart))
+        actions.onShowWeek(stored)
+    }
     val reading = calendarRead == CalendarReadState.RequestingPermission ||
         calendarRead == CalendarReadState.AwaitingPermission || calendarRead == CalendarReadState.Loading
     val enabled = !generating && !reading && plansSaved
-    val totals = weekTotals(week?.let { form.studyAvailability.weekFor(it) } ?: form.studyAvailability.base)
+    val totals = weekTotals(week?.let { sunday -> availabilityDisplayDays.mapNotNull { day ->
+        val date = availabilityDisplayDate(sunday, day)
+        form.studyAvailability.weekFor(StudyAvailability.mondayOf(date))[day]?.let { day to it }
+    }.toMap() } ?: form.studyAvailability.base)
     val color by animateColorAsState(brush.color,
         animationSpec = tween(280, easing = FastOutSlowInEasing), label = "availability-palette-color")
     val error = form.availabilityError
@@ -80,12 +89,12 @@ internal fun AvailabilityCalendarPage(
         if (week != null) {
             val index = weeks.indexOf(week)
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                WeekArrow("‹", "이전 주", enabled && index > 0) { actions.onShowWeek(weeks[index - 1]) }
+                WeekArrow("‹", "이전 주", enabled && index > 0) { showWeek(weeks[index - 1]) }
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("${week.year}년 ${week.monthValue}월", fontSize = 12.sp, color = Color(0xFF8A8D8B))
                     Text("${monthDay(week)} – ${monthDay(week.plusDays(6))}", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                 }
-                WeekArrow("›", "다음 주", enabled && index < weeks.lastIndex) { actions.onShowWeek(weeks[index + 1]) }
+                WeekArrow("›", "다음 주", enabled && index < weeks.lastIndex) { showWeek(weeks[index + 1]) }
             }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -100,12 +109,12 @@ internal fun AvailabilityCalendarPage(
         if (error != null) Text(conflict?.let { "${it.title} ${it.body}" } ?: error, Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
             fontSize = 12.sp, color = Color(0xFFBD4252))
         week?.let { shown ->
-            form.incomingWindows(shown).forEach { incoming ->
-                Text(incomingText(incoming), Modifier.padding(horizontal = 20.dp, vertical = 3.dp), fontSize = 10.sp, color = Color(0xFF888888))
+            form.incomingWindows(shown.plusDays(1)).forEach { incoming ->
+                Text(incomingText(incoming).replace("지난주 설정", "이전 날짜 설정"), Modifier.padding(horizontal = 20.dp, vertical = 3.dp), fontSize = 10.sp, color = Color(0xFF888888))
             }
         }
         StudyTimeGrid(form, week, enabled,
-                onPaint = { selected, cells, paint -> week?.let { actions.onPaint(it, selected, cells, paint) } },
+                onPaint = actions.onPaint,
                 onRestore = actions.onRestorePainting, modifier = Modifier.weight(1f), fullscreen = true,
                 brush = brush, existingBusy = existingBusy,
                 paintColor = color.copy(alpha = .28f), footerAction = {
@@ -145,9 +154,12 @@ internal fun AvailabilityCalendarPage(
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("공부 시간 추가 설정", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
             Text("분 단위로 직접 입력하기", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            if (source == WeekSource.EMPTY) Text("이번 주 쉬기를 해제하면 시간을 편집할 수 있어요.", fontSize = 12.sp)
-            else Weekday.entries.forEach { day ->
-                DayRow(day, days[day] ?: DayAvailability(), enabled,
+            availabilityDisplayDays.forEach { day ->
+                val stored = week?.let { StudyAvailability.mondayOf(availabilityDisplayDate(it, day)) }
+                val source = stored?.let(form::weekSource) ?: WeekSource.BASE
+                val editWeek = stored?.takeIf { source != WeekSource.BASE }
+                val days = editWeek?.let(form.availabilityOverrides::get) ?: form.availability
+                DayRow(day, days[day] ?: DayAvailability(), enabled && source != WeekSource.EMPTY,
                     onEdit = { index -> actions.onCapture(day, index, editWeek)?.let(onEditWindow) },
                     onRemove = { index -> actions.onCapture(day, index, editWeek)?.let(actions.onRemove) })
             }

@@ -329,7 +329,7 @@ internal fun TimedCalendar(
                         CalendarEntryChip(entry, date, today, Modifier.offset(x = left, y = top)
                             .width(chipWidth).height(height)
                             .calendarMoveHandle(move, entry, timed = true, enabled = canMove(entry)),
-                            onClick = { onEntry(entry) }, lines = 2, size = chipSize)
+                            onClick = { onEntry(entry) }, size = chipSize)
                         }
                     }
                     if (now != null && now.toLocalDate() == date) {

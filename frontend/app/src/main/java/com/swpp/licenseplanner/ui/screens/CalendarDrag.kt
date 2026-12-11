@@ -73,6 +73,12 @@ internal class CalendarMoveState {
     var sheetFullyExpanded by mutableStateOf(false)
         private set
 
+    /** A confirmation/refusal must be readable even when the learner last folded the preview. */
+    fun revealNotice() {
+        sheetMinimal = false
+        sheetExpanded = true
+    }
+
     /** Month previews have minimal, normal and tall list sizes. Timelines keep two sizes. */
     fun resizeSheet(up: Boolean, timeline: Boolean) {
         if (up) {
