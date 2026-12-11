@@ -231,28 +231,41 @@ Demo sessions can also be deleted locally, with the same 8-second 실행 취소 
 that restores the unchanged session and its report. Demo follow-up creation remains unavailable.
 
 Long-press a study session of an adjustable plan and drag it to move it; an
-unreported session can be picked up only until it starts, a reported one (done,
-partly or missed) at any time. Month view proposes the date under the finger and keeps the time; week and day
+unreported session can be picked up on today's date or later, even after its
+start time, and a reported one (done, partly or missed) at any time. Month view proposes the date under the finger and keeps the time; week and day
 views move it in 15-minute steps from its own time, also across days. Resting
 in a side zone for 0.8 s pages the calendar. The session blinks at its proposed
 place while the bottom sheet shows the target date, the before and after times,
 the date's entries in month view and cancel/confirm. Confirm is unavailable for
-a time in the past for an unreported session, before the preparation start,
+a date before today (except moving a reported historical session within its own date), before the preparation start,
 ending after the exam date or overlapping another study session of the plan. A
-reported session moves only within its own date: other dates are dimmed in month
-view and refused with 「기록한 일정은 같은 날 안에서만 옮길 수 있어요.」, and on its
+reported historical session moves only within its own date: other dates are dimmed in month
+view and refused with 「지난 날짜에 기록한 일정은 같은 날 안에서만 옮길 수 있어요.」, and on its
 own date it may go to an earlier time that has already passed. Confirming sends
 the move through the same chosen-time flow as 시간 직접 옮기기, including the
 calendar overlap review and the one-time outside-window question; the sheet shows
 its progress. The destination and the source are checked again at the moment of
-sending: a destination in the past of a reported session is sent as one `batch`
-`moves` entry instead of the manual request, and an unreported session that has
-started meanwhile is refused with 「이미 시작한 일정은 기록한 뒤에 옮길 수 있어요.」.
+sending: a permitted destination earlier than the current minute is sent as one
+`batch` `moves` entry instead of the manual request. An unreported source that
+has become yesterday's session while reviewing must be recorded first.
+When a confirmed move changes a recorded session's date to tomorrow or later,
+that session becomes unreported (미확인), rather than an explicit 0% report.
+Same-date time changes and other sessions keep their reports. Previews,
+cancellation and rejected moves do not clear records; verified reload after an
+uncertain move uses the same rule. This applies to both Demo and Live and is
+persisted with the accepted rows, without a server API change.
+Before confirming a move that would clear reports, a dialog explains that future
+sessions cannot be reported and moving resets the recorded progress to 미확인.
+취소 (including Back/outside dismissal) keeps the proposal and reports; only
+초기화하고 이동하기 proceeds to the existing move/overlap flow. Single calendar
+moves, date-only moves, day-edit batches, conflict-batch confirmation and the
+chosen-time editor use the same notice. Consent is tied to the source records,
+destinations and current date, and is cleared when the move is cancelled.
 If that move would cut a longer study block so that a future block falls under
 30 minutes, 「30분보다 짧아지는 일정이 생겨요.」 lists each interval before anything
 is saved or sent; 옮기기 sends one `batch` with exactly that list as
 `confirm_shortened_sessions`, 취소 sends and saves nothing. 자동 수정하기 on the
-calendar suggests a time for a reported session only on its own date, including a
+calendar suggests a time for a reported historical session only on its own date, including a
 time that has passed, and reads phone events from the day before so an event
 crossing midnight is respected. In month view,
 tap a date or swipe up on the calendar to see its sessions below the grid.

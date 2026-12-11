@@ -356,7 +356,8 @@ class CalendarKeepViewModelTest {
         assertTrue(inputs.last().manualMove!!.confirmExternalOverlap)
         assertEquals("2031/03/04/14/00", store.snapshot.plans[0].current.schedules.first().startDate)
         assertEquals(1, store.snapshot.plans[0].keptConflicts.size)
-        assertEquals(source.plans[0].checkIns, store.snapshot.plans[0].checkIns)
+        assertNull(store.snapshot.plans[0].checkInFor("study-1"))
+        assertEquals(source.plans[1].checkIns, store.snapshot.plans[1].checkIns)
     }
 
     @Test fun retriedManualReadWithoutOverlapMovesWithoutExternalConsent() = runTest(dispatcher) {

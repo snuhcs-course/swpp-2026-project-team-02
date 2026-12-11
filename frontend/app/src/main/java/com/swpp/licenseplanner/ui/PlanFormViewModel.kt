@@ -2079,7 +2079,7 @@ class PlanFormViewModel(
             when (outcome) {
                 is ReassessmentOutcome.Committed -> {
                     updatePlan(ordinal) {
-                        val adopted = it.withRows(outcome.response)
+                        val adopted = it.withAppliedRows(outcome.response)
                         adopted.copy(recovery = PlanRecovery.Ready, recoveryScheduleId = null)
                     }
                     if (_adjustment.value.planOrdinal == ordinal) _adjustment.value = AdjustmentSelection(planOrdinal = ordinal)
@@ -2160,7 +2160,7 @@ class PlanFormViewModel(
             } else received
             when (outcome) {
                 is AdjustmentOutcome.Success -> {
-                    updatePlan(ordinal) { it.withRows(outcome.response).copy(recovery = PlanRecovery.Ready, recoveryScheduleId = null) }
+                    updatePlan(ordinal) { it.withAppliedRows(outcome.response).copy(recovery = PlanRecovery.Ready, recoveryScheduleId = null) }
                     if (_adjustment.value.planOrdinal == ordinal) _adjustment.value = AdjustmentSelection(planOrdinal = ordinal)
                     pendingAdjustment = null
                     acceptedManualReview = null
@@ -2254,7 +2254,7 @@ class PlanFormViewModel(
             val saveOrder = if (requireConflictFree) commitOrder.mapNotNull(originals::get) else live + originals.values.filter { it.isDemo }
             for (source in saveOrder) {
                 if (source.isDemo) {
-                    updatePlan(source.ordinal) { it.withRows(it.current.copy(schedules = candidates.getValue(source.ordinal).current.schedules,
+                    updatePlan(source.ordinal) { it.withAppliedRows(it.current.copy(schedules = candidates.getValue(source.ordinal).current.schedules,
                         scheduleCsv = "", agentSummary = null, allocationExplanation = null)) }
                     accepted++
                     continue
@@ -2277,7 +2277,7 @@ class PlanFormViewModel(
                 when (val result = planEditRepository.moveSessions(source, edits.filter { it.ordinal == source.ordinal },
                     confirmOutside = acceptWarnings, confirmExternal = acceptWarnings, busy = phone + otherBusy)) {
                     is PlanEditOutcome.Success -> {
-                        updatePlan(source.ordinal) { it.withRows(result.value).copy(recovery = PlanRecovery.Ready, recoveryScheduleId = null) }
+                        updatePlan(source.ordinal) { it.withAppliedRows(result.value).copy(recovery = PlanRecovery.Ready, recoveryScheduleId = null) }
                         accepted++
                     }
                     is PlanEditOutcome.Failure -> {
@@ -2700,7 +2700,7 @@ class PlanFormViewModel(
             }
             _examChange.value = ExamChangeState.Saving(plan.ordinal, preview.examDate, preview, preview.kind)
             viewModelScope.launch {
-                updatePlan(plan.ordinal) { it.withRows(it.current.copy(schedules = preview.preview.rows,
+                updatePlan(plan.ordinal) { it.withAppliedRows(it.current.copy(schedules = preview.preview.rows,
                     scheduleCsv = "", agentSummary = null, allocationExplanation = null)) }
                 if (!commit(_plans.value)) {
                     finishTask(TrackedTask.RemainingStudy, TaskResult.Failure, TaskReason.LocalStorage)
@@ -2772,7 +2772,7 @@ class PlanFormViewModel(
         viewModelScope.launch {
             if (plan.isDemo) {
                 updatePlan(ordinal) { source ->
-                    val updated = preview?.let { source.withRows(source.current.copy(schedules = it.preview.rows,
+                    val updated = preview?.let { source.withAppliedRows(source.current.copy(schedules = it.preview.rows,
                         scheduleCsv = "", agentSummary = null, allocationExplanation = null)) } ?: source
                     updated.copy(original = if (wire == null) updated.original else updated.original.copy(examDate = wire))
                 }
@@ -2805,7 +2805,7 @@ class PlanFormViewModel(
             when (val outcome = applied) {
                 is PlanEditOutcome.Success -> {
                     updatePlan(ordinal) {
-                        it.withRows(outcome.value).copy(
+                        it.withAppliedRows(outcome.value).copy(
                             original = when {
                                 availability != null -> it.original.withWindows(availability)
                                 wire != null -> it.original.copy(examDate = wire)
@@ -2998,7 +2998,7 @@ class PlanFormViewModel(
                     if (plan.isDemo) {
                         // Undo only hid the row; after its deadline, save this demo edit locally.
                         updatePlan(pending.ordinal) { current ->
-                            current.withRows(current.current.copy(
+                            current.withAppliedRows(current.current.copy(
                                 schedules = current.current.schedules.filterNot { it.scheduleId == pending.scheduleId },
                                 scheduleCsv = "", agentSummary = null, allocationExplanation = null), setOf(pending.scheduleId))
                         }
@@ -3061,7 +3061,7 @@ class PlanFormViewModel(
                         .any { it.start < addition.end && addition.start < it.end }) {
                     return SessionEditResult.Consent(false, true, "휴대폰 캘린더나 다른 계획의 일정과 겹쳐요. 그래도 추가할까요?")
                 }
-                updatePlan(plan.ordinal) { it.withRows(it.current.copy(schedules = checked.schedules,
+                updatePlan(plan.ordinal) { it.withAppliedRows(it.current.copy(schedules = checked.schedules,
                     scheduleCsv = checked.csv, agentSummary = null, allocationExplanation = null)) }
                 return if (commit(_plans.value, newSessionReminder = reminder)) SessionEditResult.Saved
                     else SessionEditResult.Failed("이 기기에 저장하지 못했어요. 다시 저장하기를 눌러주세요.")
@@ -3130,7 +3130,7 @@ class PlanFormViewModel(
         val busyTimes = if (additions.isEmpty()) emptyList() else examChangeBusy(ordinal, now, until)
         return when (val outcome = planEditRepository.editSessions(plan, additions, deletions, confirmOutside, confirmOverlap, busyTimes)) {
             is PlanEditOutcome.Success -> {
-                updatePlan(ordinal) { it.withRows(outcome.value, deletions.toSet()).copy(recovery = PlanRecovery.Ready, recoveryScheduleId = null) }
+                updatePlan(ordinal) { it.withAppliedRows(outcome.value, deletions.toSet()).copy(recovery = PlanRecovery.Ready, recoveryScheduleId = null) }
                 if (_adjustment.value.planOrdinal == ordinal) _adjustment.value = AdjustmentSelection(planOrdinal = ordinal)
                 pendingAdjustment = null
                 acceptedManualReview = null
@@ -3453,7 +3453,7 @@ class PlanFormViewModel(
                         return@launch
                     }
                     updatePlan(ordinal) {
-                        val reloaded = it.withRows(it.current.copy(schedules = outcome.schedules, scheduleCsv = "", agentSummary = null, allocationExplanation = null)).copy(
+                        val reloaded = it.withAppliedRows(it.current.copy(schedules = outcome.schedules, scheduleCsv = "", agentSummary = null, allocationExplanation = null)).copy(
                             recovery = PlanRecovery.Ready,
                             recoveryScheduleId = null,
                             uncertainContextEdit = false,
@@ -3925,6 +3925,10 @@ class PlanFormViewModel(
         _planDeletion.value = PlanDeletion(ordinal, PlanDeletionStatus.Deleted)
     }
 
+    /** Only confirmed results and verified reloads adopt rows; previews retain their reports. */
+    private fun SessionPlan.withAppliedRows(response: StudyPlanResponse, deleted: Set<String> = emptySet()): SessionPlan =
+        withMovedRows(response, currentMinute().toLocalDate(), deleted)
+
     /**
      * Changes only the entry [ordinal]; every other plan stays as it is. A legacy minutes report whose
      * row the change shows again becomes a percent report in the same update.
@@ -3977,7 +3981,7 @@ class PlanFormViewModel(
             when (outcome) {
                 is AdjustmentOutcome.Success -> {
                     // Replace only the captured plan; keep its ordinal, identity and creation request.
-                    updatePlan(ordinal) { it.withRows(outcome.response.copy(scheduleCsvFile = it.current.scheduleCsvFile)) }
+                    updatePlan(ordinal) { it.withAppliedRows(outcome.response.copy(scheduleCsvFile = it.current.scheduleCsvFile)) }
                     if (_keepFeedback.value?.let { it.ordinal == ordinal && it.scheduleId == input.scheduleId } == true) {
                         _keepFeedback.value = null
                     }

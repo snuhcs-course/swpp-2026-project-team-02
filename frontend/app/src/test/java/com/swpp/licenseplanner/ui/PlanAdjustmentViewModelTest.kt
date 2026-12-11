@@ -1963,6 +1963,56 @@ class PlanAdjustmentViewModelTest {
         }
     }
 
+    @Test fun recordedSessionMovedToTomorrowResetsOnlyAfterSuccessAndPersistsUnknown() = runTest(dispatcher) {
+        for (demo in listOf(false, true)) for (percent in listOf(0, 40, 100)) {
+            val initial = routePlan(reportedRows, setOf("study-1", "study-2"), live = !demo).copy(
+                checkIns = mapOf("study-1" to StudyCheckIn(StudyCheckIn.statusFor(percent), percent),
+                    "study-2" to StudyCheckIn(StudyCheckInStatus.Done, 100)))
+            val route = Route(initial, at(15, 0))
+            val destination = at(18, 0, day = 6)
+            route.adjustment.queue += AdjustmentOutcome.Success(StudyPlanResponse(movedRows(reportedRows, "study-1", destination)))
+            val vm = with(route) { open() }
+            assertTrue(vm.moveFromCalendar(1, "study-1", destination))
+            assertEquals(initial.checkIns, vm.plan(1).checkIns)
+            vm.onManualPermission(true)
+            advanceUntilIdle()
+            assertTrue(vm.adjustment.value.state is AdjustmentState.Success)
+            assertNull(vm.plan(1).checkInFor("study-1"))
+            assertEquals(initial.checkInFor("study-2"), vm.plan(1).checkInFor("study-2"))
+            assertNull(route.store.snapshot.plans.single().checkInFor("study-1"))
+        }
+    }
+
+    @Test fun cancellingOrRejectingATomorrowMovePreservesTheRecordedProgress() = runTest(dispatcher) {
+        val initial = routePlan(reportedRows, setOf("study-1"))
+        val route = Route(initial, at(15, 0))
+        val vm = with(route) { open() }
+        assertTrue(vm.moveFromCalendar(1, "study-1", at(18, 0, day = 6)))
+        vm.cancelManualReview()
+        advanceUntilIdle()
+        assertEquals(initial.checkIns, vm.plan(1).checkIns)
+        assertEquals(initial.checkIns, route.store.snapshot.plans.single().checkIns)
+        route.adjustment.queue += AdjustmentOutcome.Failure(ApiError.PlanConflict)
+        dragOnCalendar(vm, "study-1", at(18, 0, day = 6))
+        assertEquals(initial.checkIns, vm.plan(1).checkIns)
+        assertEquals(initial.checkIns, route.store.snapshot.plans.single().checkIns)
+    }
+
+    @Test fun reloadingAnUncertainMoveToTomorrowResetsOnlyTheMovedReport() = runTest(dispatcher) {
+        val initial = routePlan(reportedRows, setOf("study-1", "study-2"))
+            .copy(recovery = PlanRecovery.ReloadRequired, recoveryScheduleId = "study-1")
+        val route = Route(initial, at(15, 0))
+        route.adjustment.reloads += ReloadOutcome.Loaded(movedRows(reportedRows, "study-1", at(18, 0, day = 6)))
+        val vm = with(route) { open() }
+        assertTrue(vm.selectPlan(1))
+        assertTrue(vm.reloadPlan())
+        advanceUntilIdle()
+        assertEquals(PlanRecovery.Ready, vm.plan(1).recovery)
+        assertNull(vm.plan(1).checkInFor("study-1"))
+        assertEquals(initial.checkInFor("study-2"), vm.plan(1).checkInFor("study-2"))
+        assertEquals(vm.plan(1).checkIns, route.store.snapshot.plans.single().checkIns)
+    }
+
     @Test fun unreportedEarlierTodayUsesOneBatchMove() = runTest(dispatcher) {
         val route = Route(routePlan(reportedRows, emptySet()), at(15, 0))
         val vm = with(route) { open() }

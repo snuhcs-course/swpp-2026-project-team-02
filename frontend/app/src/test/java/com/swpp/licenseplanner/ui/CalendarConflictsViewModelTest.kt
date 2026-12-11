@@ -143,6 +143,35 @@ class CalendarConflictsViewModelTest {
     @Before fun before() = Dispatchers.setMain(dispatcher)
     @After fun after() = Dispatchers.resetMain()
 
+    @Test fun batchMovesToTomorrowClearOnlyConfirmedMovedReportsInDemoAndLive() = runTest(dispatcher) {
+        for (demo in listOf(false, true)) {
+            val initial = source.copy(plans = source.plans.map { it.copy(isDemo = demo) })
+            val store = Store(initial)
+            var requests = 0
+            val edits = object : PlanEditRepository by UnavailablePlanEdit {
+                override suspend fun moveSessions(plan: SessionPlan, moves: List<CalendarTimeEdit>, confirmOutside: Boolean,
+                    confirmExternal: Boolean, busy: List<BusyInterval>): PlanEditOutcome<StudyPlanResponse> {
+                    requests++
+                    return PlanEditOutcome.Success(plansAfterTimeEdits(listOf(plan), moves).single().current)
+                }
+            }
+            val vm = model(store, Reader(), now = day.atTime(17, 0), edits = edits)
+            advanceUntilIdle()
+            val before = vm.plans.value.toList()
+            val moves = listOf(CalendarTimeEdit(1, "study-1", day.plusDays(1).atTime(18, 0)))
+            val preview = plansAfterTimeEdits(before, moves)
+            assertEquals(before[0].checkIns, preview[0].checkIns)
+            assertEquals(before, vm.plans.value)
+            val result = vm.applyCalendarTimeEdits(before, moves, true)
+            assertTrue(result.applied)
+            assertNull(result.message)
+            assertNull(vm.plans.value[0].checkInFor("study-1"))
+            assertEquals(before[1].checkIns, vm.plans.value[1].checkIns)
+            assertEquals(vm.plans.value, store.snapshot.plans)
+            assertEquals(if (demo) 0 else 1, requests)
+        }
+    }
+
     @Test fun calendarBatchStaleRevisionStillRequiresReloadWithoutSendingMutation() = runTest(dispatcher) {
         val server = MockWebServer()
         server.start()

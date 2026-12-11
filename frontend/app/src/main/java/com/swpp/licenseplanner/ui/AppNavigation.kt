@@ -1119,6 +1119,28 @@ fun AppNavigation(
             if (plan == null) {
                 LaunchedEffect(entry) { nav.goBackAfterResume(entry) }
             } else {
+                var resetApproval by remember { mutableStateOf<com.swpp.licenseplanner.ui.screens.CalendarReportResetConsent?>(null) }
+                var resetPrompt by remember(plan, selection.manual?.newStart, freeTimeSearch?.selected) {
+                    mutableStateOf<com.swpp.licenseplanner.ui.screens.CalendarReportResetPrompt?>(null)
+                }
+                fun withMoveResetWarning(target: String?, start: java.time.LocalDateTime?, proceed: () -> Unit) {
+                    val consent = if (target != null && start != null)
+                        com.swpp.licenseplanner.ui.screens.calendarReportResetConsent(listOf(plan),
+                            listOf(com.swpp.licenseplanner.domain.CalendarTimeEdit(plan.ordinal, target, start)),
+                            viewModel.currentLocalDateTime().toLocalDate()) else null
+                    if (consent != null && consent != resetApproval)
+                        resetPrompt = com.swpp.licenseplanner.ui.screens.CalendarReportResetPrompt(consent, proceed)
+                    else proceed()
+                }
+                resetPrompt?.let { prompt -> com.swpp.licenseplanner.ui.screens.CalendarReportResetDialog(prompt.consent.count,
+                    onCancel = { resetPrompt = null }, onMove = {
+                        val pending = resetPrompt
+                        resetPrompt = null
+                        if (pending != null) {
+                            resetApproval = pending.consent
+                            pending.proceed()
+                        }
+                    }) }
                 // Going back leaves the flow; a check-in or the chosen-time editor opened from here does not.
                 fun leave() {
                     if (!nav.canGoBack(entry)) return
@@ -1150,13 +1172,17 @@ fun AppNavigation(
                     canSearchFreeTime = viewModel.canSearchFreeTime(),
                     onSearchFreeTime = { viewModel.startFreeTimeSearch() },
                     onFreeTimeSelect = viewModel::selectFreeTime,
-                    onFreeTimeConfirm = { viewModel.confirmFreeTime() },
+                    onFreeTimeConfirm = {
+                        val search = freeTimeSearch
+                        val suggestion = search?.selected?.let { search.suggestions.getOrNull(it) }
+                        withMoveResetWarning(search?.targetId, suggestion?.start) { viewModel.confirmFreeTime() }
+                    },
                     onFreeTimeManual = { viewModel.chooseTimeManually() },
                     onFreeTimeRetry = viewModel::retryFreeTimeSearch,
                     onFreeTimeBack = viewModel::cancelFreeTimeSearch,
                     onManual = { viewModel.startManualMove() },
                     onManualPick = viewModel::setManualStart,
-                    onManualSubmit = { viewModel.submitManualMove() },
+                    onManualSubmit = { withMoveResetWarning(selection.failedScheduleId, selection.manual?.newStart) { viewModel.submitManualMove() } },
                     onManualConfirm = { viewModel.confirmOutsideAvailability() },
                     onManualRevise = viewModel::reviseManualMove,
                     onManualCancel = viewModel::cancelManualMove,

@@ -398,6 +398,25 @@ class LoadingScreensCaptureTest {
         capture(if (chipSize == ChipSize.Day) "short-day-actual-height" else "short-week-actual-height")
     }
 
+    @Test fun movingARecordedSessionToTomorrowWaitsForResetConsentAndCancelKeepsPreview() {
+        val recorded = plan.copy(checkIns = mapOf("study-2" to StudyCheckIn(StudyCheckInStatus.Partly, 40)))
+        val calendar = state().apply { pendingMove = CalendarMoveRequest(1, "study-2", today.plusDays(1).atTime(20, 0)) }
+        var submitted = 0
+        compose.setContent { LicensePlannerTheme { Calendar(calendar, shownPlans = listOf(recorded),
+            moveSubmit = { _, id, _ -> check(id == "study-2"); submitted++; true }) } }
+        compose.onNodeWithText("적용하기").performClick()
+        compose.onNodeWithText("학습률 초기화 안내").assertIsDisplayed()
+        compose.onNodeWithText("미래 일정에는 학습률을 기록할 수 없어요.").assertIsDisplayed()
+        check(submitted == 0 && recorded.checkInFor("study-2")!!.percent == 40)
+        capture("recorded-session-future-move-warning")
+        compose.onNodeWithText("취소").performClick()
+        compose.onNodeWithText("적용하기").assertIsDisplayed()
+        check(submitted == 0)
+        compose.onNodeWithText("적용하기").performClick()
+        compose.onNodeWithText("초기화하고 이동하기").performClick()
+        check(submitted == 1)
+    }
+
     private val today = LocalDate.of(2026, 12, 5)
     private val request = StudyPlanRequest(Certifications.all.first().id, "2026/12/05/00/00", "2026/12/31/00/00", "beginner",
         AssessmentResults(Certifications.all.first().id, emptyList()), 7,
