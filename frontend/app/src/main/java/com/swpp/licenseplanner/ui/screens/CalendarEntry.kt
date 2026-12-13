@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.material3.LocalTextStyle
@@ -34,6 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -186,7 +188,7 @@ internal fun CalendarEntryChip(entry: CalendarEntry, date: LocalDate, today: Loc
         else -> calendarStudyInk(entry.status, date < today)
     }
     val warningOverlap = entry.preview && entry.moveOverlap
-    Box(modifier
+    BoxWithConstraints(modifier
         .clickable(onClick = onClick)
         .drawWithContent {
             drawContent()
@@ -244,14 +246,16 @@ internal fun CalendarEntryChip(entry: CalendarEntry, date: LocalDate, today: Loc
                     cornerRadius = androidx.compose.ui.geometry.CornerRadius(corner.toPx()),
                     style = androidx.compose.ui.graphics.drawscope.Stroke(4.dp.toPx()))
             })
+        val titleSize = when (size) { ChipSize.Month -> 9.5.sp; ChipSize.Week -> 10.sp; ChipSize.Day -> 14.sp }
+        val lineHeight = with(LocalDensity.current) { (titleSize * 1.35f).toDp() }
+        val verticalSpace = ((maxHeight - lineHeight) / 2).coerceAtLeast(0.dp)
         val padding = when (size) {
             ChipSize.Month -> Modifier.padding(horizontal = 3.dp)
-            ChipSize.Week -> Modifier.padding(horizontal = 3.dp, vertical = 5.dp)
-            ChipSize.Day -> Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+            ChipSize.Week -> Modifier.padding(horizontal = 3.dp, vertical = minOf(5.dp, verticalSpace))
+            ChipSize.Day -> Modifier.padding(horizontal = 12.dp, vertical = minOf(10.dp, verticalSpace))
         }
         Column(Modifier.matchParentSize().clipToBounds().alpha(pulse * (1f - compactFraction)).then(padding)
             .padding(end = if (entry.moveOverlap && size != ChipSize.Month) 13.dp else 0.dp)) {
-            val titleSize = when (size) { ChipSize.Month -> 9.5.sp; ChipSize.Week -> 10.sp; ChipSize.Day -> 14.sp }
             val titleModifier = Modifier.fillMaxWidth()
                 .then(if (entry.phone) Modifier.background(Color(0xBDF4F4F5), RoundedCornerShape(1.dp)) else Modifier)
             if (size == ChipSize.Month) {
@@ -261,18 +265,19 @@ internal fun CalendarEntryChip(entry: CalendarEntry, date: LocalDate, today: Loc
                 val measurer = rememberTextMeasurer()
                 val style = LocalTextStyle.current.merge(TextStyle(fontSize = titleSize,
                     lineHeight = titleSize * 1.35f, fontWeight = FontWeight.Medium))
-                // Show only complete title lines; short slots retain their full accessibility label.
+                // Keep wrapping complete lines, but always draw a title even in a short slot.
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val titleConstraints = Constraints(maxWidth = constraints.maxWidth)
                     val wrapped = measurer.measure(entry.title, style = style, constraints = titleConstraints)
                     val completeLines = (0 until wrapped.lineCount)
                         .takeWhile { wrapped.getLineBottom(it) <= constraints.maxHeight }.size
-                    // Ellipsis and font padding must fit too; never grow the time-based event bounds.
+                    // Prefer complete lines without growing the time-based event bounds.
                     val shown = fittingTitleLines(completeLines) { count ->
                         measurer.measure(entry.title, style = style, maxLines = count, overflow = TextOverflow.Ellipsis,
                             constraints = titleConstraints).size.height <= constraints.maxHeight
                     }
-                    if (shown != null) Text(entry.title, titleModifier, style = style, maxLines = shown,
+                    Text(entry.title, titleModifier.wrapContentHeight(Alignment.CenterVertically, unbounded = true),
+                        style = style, maxLines = shown,
                         overflow = TextOverflow.Ellipsis, color = textColor)
                 }
             }
@@ -290,9 +295,10 @@ internal fun CalendarEntryChip(entry: CalendarEntry, date: LocalDate, today: Loc
 
 /**
  * The most title lines, from [maxLines] down to one, whose ellipsized text [fits] the entry;
- * null when not even one complete line fits, in which case the title is hidden.
+ * Always retain one line in short slots; the chip clips the text to its actual time bounds.
  */
-internal fun fittingTitleLines(maxLines: Int, fits: (Int) -> Boolean): Int? = (maxLines downTo 1).firstOrNull(fits)
+internal fun fittingTitleLines(maxLines: Int, fits: (Int) -> Boolean): Int =
+    (maxLines downTo 1).firstOrNull(fits) ?: 1
 
 /** The prototype's red circular warning with a white rim. */
 @Composable

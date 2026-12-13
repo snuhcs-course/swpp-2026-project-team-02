@@ -4,7 +4,6 @@ import com.swpp.licenseplanner.domain.StudyCheckInStatus
 import java.time.LocalDateTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertNull
 import org.junit.Test
 
 class CalendarEntryStyleTest {
@@ -33,7 +32,8 @@ class CalendarEntryStyleTest {
     @Test fun aTitleThatOnlyFitsOneLineIsShownOnOneLineInsteadOfDisappearing() {
         assertEquals(1, fittingTitleLines(2) { lines -> lines == 1 })
         assertEquals(2, fittingTitleLines(2) { true })
-        assertNull(fittingTitleLines(2) { false })
+        assertEquals(1, fittingTitleLines(2) { false })
+        assertEquals(1, fittingTitleLines(0) { error("No complete line to measure") })
     }
 
     @Test fun theMostLinesThatFitAreUsedAndNoMoreThanAllowedAreTried() {
