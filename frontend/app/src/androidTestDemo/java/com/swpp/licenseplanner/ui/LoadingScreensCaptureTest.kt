@@ -2465,8 +2465,8 @@ class LoadingScreensCaptureTest {
         capture(if (view == CalendarView.Week) "week-title-wraps-to-slot-height" else "day-title-wraps-to-slot-height")
     }
 
-    @Test fun weekTitlesHideWhenTooShortAndDoNotShowTimes() { timedChipTitles(CalendarView.Week) }
-    @Test fun dayTitlesHideWhenTooShortAndDoNotShowTimes() { timedChipTitles(CalendarView.Day) }
+    @Test fun weekTitlesRemainInShortSlotsAndDoNotShowTimes() { timedChipTitles(CalendarView.Week) }
+    @Test fun dayTitlesRemainInShortSlotsAndDoNotShowTimes() { timedChipTitles(CalendarView.Day) }
 
     private fun timedChipTitles(view: CalendarView) {
         val date = today.plusDays(3)
@@ -2482,10 +2482,14 @@ class LoadingScreensCaptureTest {
         } }
         val density = InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.density
         compose.runOnIdle { scroll.dispatchRawDelta(17 * 60 * density) }
-        check(!compose.hasVisibleText(shortTitle))
+        check(compose.hasVisibleText(shortTitle))
         check(compose.hasVisibleText(tallTitle))
         check(!compose.hasVisibleText("18:00–18:15") && !compose.hasVisibleText("19:00–20:00"))
         compose.onNodeWithText(short.accessibilityLabel()).assertIsDisplayed()
+        val shortBounds = compose.onNodeWithText(short.accessibilityLabel()).bounds()
+        check(kotlin.math.abs(shortBounds.height() - 15 * density) <= 2) {
+            "Short time slot height changed: $shortBounds"
+        }
         capture(if (view == CalendarView.Week) "36-week-chip-titles" else "37-day-chip-titles")
     }
 
