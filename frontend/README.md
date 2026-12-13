@@ -296,12 +296,19 @@ restores the exact earlier windows for 6 s and disappears when the week, its
 source or the edited week changes or the day is edited another way;
 분 단위로 직접 입력하기 opens the exact window editor) with optional
 per-week changes (see [Study availability](#study-availability)) → generate a
-plan. The new plan opens on the calendar month of its first session, every
-session blinking, with 새 학습 계획 미리보기 below: 확정 keeps it; 취소 asks
-first and then deletes it from the server and this device (the plan is saved as
-soon as it is generated) and returns to 공부 시간 with every entered input and
-the earlier availability kept, no draft written; a failed or uncertain deletion
-keeps the preview with its message. The drawer and 저장된 계획 open the plan detail.
+plan. After the generated plan is saved, 학습 계획 요약 shows the total study
+time and the breakdown by topic. Tap 일정 미리보기 to open the calendar week of
+the first study session. The new plan's sessions blink on the calendar above
+the 새 학습 계획 미리보기 panel. 확정 keeps the plan and returns to the calendar.
+이전 단계 or Android Back returns to the summary.
+
+From 학습 계획 요약, tap 이전 단계 and then 삭제하고 돌아가기 to delete the
+generated plan (from the server and device in live mode, or from the device in
+demo mode) and return to 선호 시간 설정. The certification, assessment results,
+dates, and availability are preserved in the editing form without writing a
+draft. The dialog's 취소 keeps the plan and returns to the summary. If deletion
+fails or cannot be confirmed, the dialog shows the error. The drawer and 저장된
+계획 open the plan detail.
 Adjustment starts there:
 일정 조정하기 → 일정 조정 → mark one missed study session → see the updated
 plan, or move that session to a time you choose (시간 직접 옮기기); Back returns
